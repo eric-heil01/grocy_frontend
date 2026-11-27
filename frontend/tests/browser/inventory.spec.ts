@@ -57,7 +57,7 @@ test('addition requires review and confirmation and updates stock without grocer
 test('consumption explicitly selects a batch and confirms before changing it', async ({ page }) => {
   await page.goto('/#inventory')
   await page.getByRole('button', { name: 'Use some Milk', exact: true }).click()
-  await page.getByLabel('Which batch did you use?').selectOption('202')
+  await page.getByRole('radio', { name: /Cupboard/i }).check()
   await page.getByLabel('Quantity used', { exact: false }).fill('0.5')
   await page.getByRole('button', { name: 'Review use', exact: true }).click()
   const review = page.getByRole('region', { name: 'Review inventory change' })
@@ -79,11 +79,20 @@ test('consumption explicitly selects a batch and confirms before changing it', a
 test('insufficient selected-batch quantity cannot be confirmed', async ({ page }) => {
   await page.goto('/#inventory')
   await page.getByRole('button', { name: 'Use some Milk', exact: true }).click()
-  await page.getByLabel('Which batch did you use?').selectOption('202')
+  await page.getByRole('radio', { name: /Cupboard/i }).check()
   await page.getByLabel('Quantity used', { exact: false }).fill('2')
   await page.getByRole('button', { name: 'Review use', exact: true }).click()
   await expect(page.getByLabel('Quantity used', { exact: false })).toBeFocused()
   await expect(page.getByRole('button', { name: 'Confirm use', exact: true })).toHaveCount(0)
+  expect((await state(page)).requests.filter(([method]: string[]) => method !== 'GET')).toEqual([])
+})
+
+test('bought-more shortcut on canister opens I bought some pre-selected without writing', async ({ page }) => {
+  await page.goto('/#inventory')
+  await page.getByRole('button', { name: 'Bought more Milk', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'I bought some', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('Selected: Milk', { exact: true })).toBeVisible()
+  await expect(page.getByText('Currently have:', { exact: false })).toContainText('3 bottle')
   expect((await state(page)).requests.filter(([method]: string[]) => method !== 'GET')).toEqual([])
 })
 

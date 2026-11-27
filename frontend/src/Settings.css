@@ -1,0 +1,163 @@
+.settings-stack {
+  display: grid;
+  gap: var(--gap-grid);
+  max-width: 960px;
+}
+
+.settings-sublabel {
+  margin-bottom: 10px;
+}
+
+.theme-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 10px;
+  padding: 12px;
+  background: var(--bg-subtle);
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-md);
+  font-weight: 400;
+}
+
+.theme-tile.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--bg-surface);
+}
+
+.theme-swatch-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  height: 46px;
+  padding: 7px 8px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.swatch-dots {
+  display: flex;
+  gap: 5px;
+}
+
+.swatch-dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 2px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+}
+
+.swatch-mode {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.theme-tile-copy strong {
+  display: block;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+
+.theme-tile-copy small {
+  font-size: 0.82rem;
+  line-height: 1.38;
+}
+
+.pref-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.pref-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.household-name-field {
+  max-width: 420px;
+  margin-bottom: 22px;
+}
+
+.dash-section-list {
+  border-top: 1px solid var(--border-soft);
+}
+
+.dash-section-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: var(--pad-row) 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.dash-section-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.dash-section-copy strong {
+  display: block;
+  font-size: 0.96rem;
+}
+
+.dash-section-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.move-btn {
+  min-width: 38px;
+  padding: 5px 8px;
+}
+
+.scope-callout {
+  margin-top: 18px;
+  padding: 12px 14px;
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--border-soft);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-sm);
+  font-size: 0.87rem;
+  color: var(--ink-muted);
+}
+
+.scope-callout strong {
+  color: var(--ink);
+}
+
+@media (max-width: 780px) {
+  .theme-picker-grid,
+  .pref-two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .dash-section-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .dash-section-controls {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

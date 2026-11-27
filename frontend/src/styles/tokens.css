@@ -1,0 +1,96 @@
+/* ==========================================================================
+   PANTRYBOX — Base Semantic Design Tokens & Scales
+   Components must consume semantic tokens only; never hardcode palette hexes.
+   ========================================================================== */
+
+:root {
+  /* Typography */
+  --font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+
+  /* Geometry & Borders */
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --border-w: 2px;
+  --border-w-thin: 1px;
+
+  /* Density & Spacing (overridden by [data-density="compact"]) */
+  --pad-panel: 18px;
+  --pad-row: 12px;
+  --gap-grid: 16px;
+  --control-h: 46px;
+  --control-h-sm: 38px;
+  --page-max: 1180px;
+
+  /* Safe fallback palette (matches Slate & Cobalt before theme loads) */
+  --bg-canvas: #edf1f5;
+  --bg-surface: #ffffff;
+  --bg-bar: #e2e8f0;
+  --bg-subtle: #f6f8fb;
+
+  --ink: #0f172a;
+  --ink-muted: #475569;
+  --ink-inverse: #ffffff;
+
+  --border-strong: #1e293b;
+  --border-soft: #cbd5e1;
+
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-ink: #ffffff;
+  --accent-soft: #eff6ff;
+  --accent-soft-border: #93c5fd;
+
+  --brand-bg: #0f172a;
+  --brand-ink: #ffffff;
+  --nav-active-bg: #0f172a;
+  --nav-active-ink: #ffffff;
+  --nav-active-accent: transparent;
+
+  --bar-featured-bg: #1d4ed8;
+  --bar-featured-ink: #ffffff;
+  --bar-alert-bg: #c2410c;
+  --bar-alert-ink: #ffffff;
+
+  --loc-cold: #0369a1;
+  --loc-cold-bg: #f0f9ff;
+  --loc-dry: #334155;
+  --loc-dry-bg: #f1f5f9;
+
+  --status-ok: #0f766e;
+  --status-ok-bg: #f0fdfa;
+  --status-ok-ink: #ffffff;
+  --status-warn: #c2410c;
+  --status-warn-bg: #fff7ed;
+  --status-danger: #b91c1c;
+  --status-danger-bg: #fef2f2;
+
+  --focus-ring: #d97706;
+  --backdrop: rgba(15, 23, 42, 0.62);
+
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  color: var(--ink);
+  background: var(--bg-canvas);
+}
+
+/* Level 1 Accessibility & Density Modifiers */
+:root[data-text-size="large"] {
+  font-size: 18px;
+}
+
+:root[data-text-size="larger"] {
+  font-size: 20px;
+}
+
+:root[data-density="compact"] {
+  --pad-panel: 13px;
+  --pad-row: 8px;
+  --gap-grid: 12px;
+  --control-h: 42px;
+  --control-h-sm: 34px;
+}

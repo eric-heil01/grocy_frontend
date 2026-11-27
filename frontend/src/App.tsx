@@ -1,90 +1,480 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { formatDay, getDashboard } from './api'
-import type { Dashboard, MealDay } from './api'
+import type { Dashboard, MealDay, ProductOption } from './api'
 import './App.css'
 import Groceries from './Groceries'
 import Meals from './Meals'
 import Products from './Products'
 import { ProductCreationDialog } from './ProductCreationDialog'
 import AppHeader from './AppHeader'
-import Icon from './Icon'
 import Inventory from './Inventory'
+import Settings from './Settings'
+import { PreferencesProvider } from './theme/PreferencesContext'
+import { usePreferences } from './theme/usePreferences'
+import type { DashboardSectionId } from './theme/preferences'
+
+export interface StockPrefill {
+  id: number
+  product: ProductOption
+  amount: number
+}
 
 function MealNames({ day }: { day: MealDay }) {
   if (!day.available) return <span className="muted">Dinner information unavailable</span>
   if (!day.planned) return <span className="muted">Nothing planned</span>
-  return <>{day.meals.map(meal => <span className="meal-name" key={meal.id}>{meal.name}</span>)}</>
+  return (
+    <>
+      {day.meals.map(meal => (
+        <span className="meal-name" key={meal.id}>
+          {meal.name}
+        </span>
+      ))}
+    </>
+  )
 }
 
-function DashboardHome({ active }: { active: boolean }) {
+function DashboardHome({ active, onAddProduct }: { active: boolean; onAddProduct: () => void }) {
+  const { preferences } = usePreferences()
   const [data, setData] = useState<Dashboard | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [attempt, setAttempt] = useState(0)
+
   const refresh = () => {
     setLoading(true)
     setError('')
     setAttempt(n => n + 1)
   }
+
   useEffect(() => {
     if (!active) return
     const controller = new AbortController()
-    getDashboard(controller.signal).then(result => { setData(result); setError('') }).catch(() => {
-      if (!controller.signal.aborted) setError('Unable to load your household. Please try again.')
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    getDashboard(controller.signal)
+      .then(result => {
+        setData(result)
+        setError('')
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Unable to load your household. Please try again.')
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
     return () => controller.abort()
   }, [attempt, active])
 
-  return <main tabIndex={-1}>
-    <div className="page-toolbar"><span>Your home, made simpler</span><button disabled={loading} onClick={refresh}>Refresh</button></div>
-    <div className="intro"><p className="eyebrow">A LITTLE LESS TO THINK ABOUT</p><h1 tabIndex={-1}>Your household, at a glance.</h1><p>Tonight's dinner. The next shop. The week ahead.</p></div>
-    {loading && <p role="status" className="message">Loading your household...</p>}
-    {error && <div role="alert" className="message error">{error} <button onClick={refresh}>Try again</button></div>}
-    <nav className="dashboard-shortcuts" aria-label="Household shortcuts">
-      <a className="shortcut" href="#groceries"><Icon name="groceries" /><span><strong>Groceries</strong><small>Make your next shop easier</small></span><span aria-hidden="true">→</span></a>
-      <a className="shortcut" href="#meals"><Icon name="meals" /><span><strong>Plan dinner</strong><small>See what’s on the menu</small></span><span aria-hidden="true">→</span></a>
-      <a className="shortcut" href="#products"><Icon name="products" /><span><strong>Products</strong><small>The things your household uses</small></span><span aria-hidden="true">→</span></a>
-    </nav>
-    {!loading && !error && data && <>
-      <p className="date">{formatDay(data.today, { weekday: 'long', month: 'long', day: 'numeric' })} <span> / {data.timezone}</span></p>
-      {data.notices.length > 0 && <aside className="message" aria-label="Data availability">{data.notices.map(notice => <p key={notice}>{notice}</p>)}</aside>}
-      <div className="dashboard">
-        <section className="card dinner"><p className="eyebrow">THIS EVENING</p><h2>Dinner tonight</h2><div className="dinner-name">{data.dinner_tonight.available && !data.dinner_tonight.planned ? 'Nothing planned for tonight.' : <MealNames day={data.dinner_tonight} />}</div><a className="button" href="#meals">Plan dinners</a></section>
-        <section className="card groceries"><p className="eyebrow">THE NEXT SHOP</p><h2>Grocery list</h2>{data.shopping_list.available ? <><p className="count">{data.shopping_list.remaining_items}<span>items remaining</span></p><p>{data.shopping_list.name} · {data.shopping_list.total_items} total</p></> : <p>Grocery information unavailable.</p>}<a className="button" href="#groceries">View grocery list <span aria-hidden="true">↗</span></a></section>
-        <section className="card week"><p className="eyebrow">MAKE ROOM FOR THE WEEK</p><h2>Upcoming dinners</h2><a className="button" href="#meals">Open meal planner</a><p className="muted">Today and the next six days</p><ol className="days">{data.upcoming_meals.map((day, index) => <li key={day.date}><div className="day"><strong>{index === 0 ? 'Today' : formatDay(day.date, { weekday: 'short' })}</strong><time dateTime={day.date}>{formatDay(day.date, { month: 'short', day: 'numeric' })}</time></div><div><MealNames day={day} /></div></li>)}</ol></section>
-        <section className="card inventory"><p className="eyebrow">IN THE CUPBOARD</p><h2>Running low</h2>{!data.inventory.available ? <p>Inventory information unavailable.</p> : data.inventory.low_stock.length === 0 ? <p>No products below their minimum stock level.</p> : <ul className="stock">{data.inventory.low_stock.map(item => <li key={item.id}><span>{item.name}</span><span>{item.amount_missing} short</span></li>)}</ul>}<a className="button" href="#inventory">See what you have</a></section>
+  const visibleSections = preferences.dashboardSections.filter(section => section.visible)
+
+  function renderSection(id: DashboardSectionId) {
+    if (!data) return null
+    switch (id) {
+      case 'dinner': {
+        const nextPlanned = data.upcoming_meals
+          .slice(1)
+          .filter(day => day.available && day.planned && day.meals.length > 0)
+          .slice(0, 2)
+        return (
+          <section key="dinner" className="panel col-7 dinner" aria-labelledby="dash-dinner-heading">
+            <div className="panel-bar featured">
+              <h2 id="dash-dinner-heading">Dinner tonight</h2>
+              <span>THIS EVENING</span>
+            </div>
+            <div className="panel-body">
+              <div className="dinner-name">
+                {data.dinner_tonight.available && !data.dinner_tonight.planned ? (
+                  'Nothing planned for tonight.'
+                ) : (
+                  <MealNames day={data.dinner_tonight} />
+                )}
+              </div>
+              {nextPlanned.length > 0 && (
+                <p className="muted dinner-next">
+                  Next up:{' '}
+                  {nextPlanned
+                    .map(
+                      day =>
+                        `${formatDay(day.date, { weekday: 'short' })} ${day.meals.map(m => m.name).join(', ')}`
+                    )
+                    .join(' · ')}
+                </p>
+              )}
+              <div className="panel-foot-actions">
+                <a className="panel-cta btn-ink-link" href="#meals">
+                  Plan dinners <span aria-hidden="true">→</span>
+                </a>
+              </div>
+            </div>
+          </section>
+        )
+      }
+
+      case 'groceries': {
+        const remaining = data.shopping_list.remaining_items ?? 0
+        const previewItems = data.shopping_list.items
+          .slice()
+          .sort((a, b) => Number(a.done) - Number(b.done))
+          .slice(0, 3)
+        return (
+          <section key="groceries" className="panel col-5 groceries" aria-labelledby="dash-groceries-heading">
+            <div className="panel-bar">
+              <span id="dash-groceries-heading">
+                Grocery list{data.shopping_list.name ? ` · ${data.shopping_list.name}` : ''}
+              </span>
+              <span>{data.shopping_list.available ? `${remaining} LEFT` : 'UNAVAILABLE'}</span>
+            </div>
+            <div className="panel-body">
+              {data.shopping_list.available ? (
+                <>
+                  <p className="count">
+                    {remaining}
+                    <span>
+                      {remaining === 1 ? 'item remaining' : 'items remaining'} · {data.shopping_list.total_items} total
+                    </span>
+                  </p>
+                  {previewItems.length > 0 && (
+                    <ul className="ticket-preview">
+                      {previewItems.map(item => (
+                        <li key={item.id} className={item.done ? 'is-done' : ''}>
+                          <span>
+                            <strong>{item.name}</strong>
+                            {item.note && item.note !== item.name ? ` · ${item.note}` : ''}
+                          </span>
+                          {item.amount !== null && <span className="mono-qty">{item.amount}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <p>Grocery information unavailable.</p>
+              )}
+              <div className="panel-foot-actions">
+                <a className="panel-cta panel-cta-primary" href="#groceries">
+                  View grocery list <span aria-hidden="true">→</span>
+                </a>
+              </div>
+            </div>
+          </section>
+        )
+      }
+
+      case 'week':
+        return (
+          <section key="week" className="panel col-6 week" aria-labelledby="dash-week-heading">
+            <div className="panel-bar">
+              <span id="dash-week-heading">Upcoming dinners</span>
+              <span>NEXT 7 DAYS</span>
+            </div>
+            <div className="panel-body">
+              <ol className="days">
+                {data.upcoming_meals.map((day, index) => (
+                  <li key={day.date} className={index === 0 ? 'is-today' : ''}>
+                    <div className="day">
+                      <strong>{index === 0 ? 'Today' : formatDay(day.date, { weekday: 'short' })}</strong>
+                      <time dateTime={day.date}>{formatDay(day.date, { month: 'short', day: 'numeric' })}</time>
+                    </div>
+                    <div className="day-meals">
+                      <MealNames day={day} />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              <div className="panel-foot-actions">
+                <a className="panel-cta" href="#meals">
+                  Open meal planner <span aria-hidden="true">→</span>
+                </a>
+              </div>
+            </div>
+          </section>
+        )
+
+      case 'lowstock':
+        return (
+          <section key="lowstock" className="panel col-6 inventory" aria-labelledby="dash-low-heading">
+            <div className={`panel-bar${data.inventory.available && data.inventory.low_stock.length > 0 ? ' alert' : ''}`}>
+              <span id="dash-low-heading">Restock alert · Running low</span>
+              <span>
+                {data.inventory.available ? `${data.inventory.low_stock.length} ITEMS` : 'UNAVAILABLE'}
+              </span>
+            </div>
+            <div className="panel-body">
+              {!data.inventory.available ? (
+                <p>Inventory information unavailable.</p>
+              ) : data.inventory.low_stock.length === 0 ? (
+                <p className="muted">No products below their minimum stock level.</p>
+              ) : (
+                <ul className="stock">
+                  {data.inventory.low_stock.map(item => (
+                    <li key={item.id}>
+                      <strong>{item.name}</strong>
+                      <span className="stamp stamp-warn">{item.amount_missing} short</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="panel-foot-actions">
+                <a className="panel-cta" href="#inventory">
+                  See what you have <span aria-hidden="true">→</span>
+                </a>
+              </div>
+            </div>
+          </section>
+        )
+
+      case 'actions':
+        return (
+          <section key="actions" className="panel col-6" aria-labelledby="dash-actions-heading">
+            <div className="panel-bar">
+              <span id="dash-actions-heading">Quick actions</span>
+              <span>HOUSEHOLD</span>
+            </div>
+            <div className="panel-body">
+              <nav className="dashboard-shortcuts" aria-label="Household shortcuts">
+                <a className="shortcut-btn" href="#groceries">
+                  Add groceries
+                </a>
+                <a className="shortcut-btn" href="#inventory">
+                  Check inventory
+                </a>
+                <a className="shortcut-btn" href="#meals">
+                  Plan dinner
+                </a>
+                <a className="shortcut-btn" href="#products">
+                  Browse products
+                </a>
+              </nav>
+              <div className="quick-secondary">
+                <button type="button" className="btn-sm" onClick={onAddProduct}>
+                  + New product
+                </button>
+                <a className="panel-cta-inline" href="#settings">
+                  Customize board →
+                </a>
+              </div>
+            </div>
+          </section>
+        )
+    }
+  }
+
+  return (
+    <main tabIndex={-1} className="home-page">
+      <div className="header-strip">
+        <div className="header-strip-text">
+          <p className="mono-meta" title={data ? `Household timezone: ${data.timezone}` : undefined}>
+            {data
+              ? `${formatDay(data.today, { weekday: 'short', month: 'short', day: 'numeric' })} · HOUSEHOLD BOARD`
+              : 'HOUSEHOLD BOARD'}
+          </p>
+          <h1 tabIndex={-1}>{preferences.householdName}</h1>
+        </div>
+        <div className="header-strip-actions">
+          <button type="button" className="btn-sm" disabled={loading} onClick={refresh}>
+            Refresh
+          </button>
+        </div>
       </div>
-    </>}
-    <footer>A simpler rhythm for home.</footer>
-  </main>
+
+      {loading && (
+        <p role="status" className="message">
+          Loading your household...
+        </p>
+      )}
+      {error && (
+        <div role="alert" className="message error">
+          <p>{error}</p>
+          <button type="button" onClick={refresh}>
+            Try again
+          </button>
+        </div>
+      )}
+
+      {!loading && !error && data && (
+        <>
+          {data.notices.length > 0 && (
+            <aside className="message" aria-label="Data availability">
+              {data.notices.map(notice => (
+                <p key={notice}>{notice}</p>
+              ))}
+            </aside>
+          )}
+          {visibleSections.length === 0 ? (
+            <section className="panel">
+              <div className="panel-bar">
+                <span>Dashboard customized</span>
+                <span>0 SECTIONS SHOWN</span>
+              </div>
+              <div className="panel-body">
+                <p>All dashboard sections are currently hidden.</p>
+                <div className="panel-foot-actions">
+                  <a className="panel-cta panel-cta-primary" href="#settings">
+                    Open Appearance &amp; Settings →
+                  </a>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <div className="dashboard">{visibleSections.map(section => renderSection(section.id))}</div>
+          )}
+        </>
+      )}
+
+      <footer>Pantrybox // Powered by Grocy</footer>
+    </main>
+  )
 }
 
-export default function App() {
+const VALID_ROUTES = ['#groceries', '#meals', '#products', '#inventory', '#settings']
+
+function currentRoute(): string {
+  return VALID_ROUTES.includes(window.location.hash) ? window.location.hash : '#'
+}
+
+function AppShell() {
+  const { preferences } = usePreferences()
   const [creating, setCreating] = useState(false)
   const [productRevision, setProductRevision] = useState(0)
-  const route = () => ['#groceries', '#meals', '#products', '#inventory'].includes(window.location.hash) ? window.location.hash : '#'
-  const [page, setPage] = useState(route)
-  const [visited, setVisited] = useState(() => new Set([route()]))
+  const [stockPrefill, setStockPrefill] = useState<StockPrefill | null>(null)
+  const initialLandingApplied = useRef(false)
+
+  const [page, setPage] = useState(() => {
+    if (!window.location.hash && preferences.landingScreen !== '#') {
+      return preferences.landingScreen
+    }
+    return currentRoute()
+  })
+  const [visited, setVisited] = useState(() => new Set([page]))
   const [notice, setNotice] = useState('')
+
   useEffect(() => {
-    const titles: Record<string, string> = { '#': 'Home', '#groceries': 'Groceries', '#meals': 'Meals', '#products': 'Products', '#inventory': 'Inventory' }
-    document.title = `${titles[page]} | Grocy`
+    if (!initialLandingApplied.current) {
+      initialLandingApplied.current = true
+      if (!window.location.hash && preferences.landingScreen !== '#') {
+        window.history.replaceState(null, '', preferences.landingScreen)
+      }
+    }
+  }, [preferences.landingScreen])
+
+  useEffect(() => {
+    const titles: Record<string, string> = {
+      '#': 'Home',
+      '#groceries': 'Groceries',
+      '#meals': 'Meals',
+      '#products': 'Products',
+      '#inventory': 'Inventory',
+      '#settings': 'Settings',
+    }
+    document.title = `${titles[page] ?? 'Home'} | Pantrybox`
+
     const onHashChange = () => {
-      if (document.querySelector('dialog[open]')) { window.history.replaceState(null, '', page); return }
-      const next = route()
-      setVisited(previous => new Set([...previous, next])); setPage(next); setNotice('')
-      requestAnimationFrame(() => { document.querySelector<HTMLElement>('.screen:not([hidden]) h1')?.focus(); window.scrollTo(0, 0) })
+      if (document.querySelector('dialog[open]')) {
+        window.history.replaceState(null, '', page)
+        return
+      }
+      const next = currentRoute()
+      setVisited(previous => new Set([...previous, next]))
+      setPage(next)
+      setNotice('')
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('.screen:not([hidden]) h1')?.focus()
+        window.scrollTo(0, 0)
+      })
     }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [page])
-  return <><AppHeader page={page} onAdd={() => { setNotice(''); setCreating(true) }} />
-    <div className={`app-notice${notice ? ' has-notice' : ''}`} role="status">{notice}</div>
-    {visited.has('#') && <div className="screen" hidden={page !== '#'}><DashboardHome active={page === '#'} /></div>}
-    {visited.has('#groceries') && <div className="screen" hidden={page !== '#groceries'}><Groceries productRevision={productRevision} onProductCreated={() => setProductRevision(n => n + 1)} /></div>}
-    {visited.has('#inventory') && <div className="screen" hidden={page !== '#inventory'}><Inventory productRevision={productRevision} onProductCreated={() => setProductRevision(n => n + 1)} /></div>}
-    {visited.has('#meals') && <div className="screen" hidden={page !== '#meals'}><Meals /></div>}
-    {visited.has('#products') && <div className="screen" hidden={page !== '#products'}><Products revision={productRevision} /></div>}
-    {creating && <ProductCreationDialog onCancel={() => setCreating(false)} onChoose={(product, created) => { setProductRevision(n => n + 1); setCreating(false); setNotice(created ? `Product saved: ${product.name}. Ready to use when you need it.` : `${product.name} already exists and is ready to use.`) }} />}
-  </>
+
+  function handlePutAway(product: ProductOption, amount: number) {
+    setStockPrefill({ id: Date.now(), product, amount })
+    setVisited(previous => new Set([...previous, '#inventory']))
+    window.location.hash = '#inventory'
+  }
+
+  return (
+    <>
+      <AppHeader
+        page={page}
+        onAdd={() => {
+          setNotice('')
+          setCreating(true)
+        }}
+      />
+      <div className={`app-notice${notice ? ' has-notice' : ''}`} role="status">
+        {notice}
+      </div>
+      {visited.has('#') && (
+        <div className="screen" hidden={page !== '#'}>
+          <DashboardHome
+            active={page === '#'}
+            onAddProduct={() => {
+              setNotice('')
+              setCreating(true)
+            }}
+          />
+        </div>
+      )}
+      {visited.has('#groceries') && (
+        <div className="screen" hidden={page !== '#groceries'}>
+          <Groceries
+            productRevision={productRevision}
+            onProductCreated={() => setProductRevision(n => n + 1)}
+            onPutAway={handlePutAway}
+          />
+        </div>
+      )}
+      {visited.has('#inventory') && (
+        <div className="screen" hidden={page !== '#inventory'}>
+          <Inventory
+            productRevision={productRevision}
+            onProductCreated={() => setProductRevision(n => n + 1)}
+            prefill={stockPrefill}
+            onPrefillHandled={() => setStockPrefill(null)}
+          />
+        </div>
+      )}
+      {visited.has('#meals') && (
+        <div className="screen" hidden={page !== '#meals'}>
+          <Meals />
+        </div>
+      )}
+      {visited.has('#products') && (
+        <div className="screen" hidden={page !== '#products'}>
+          <Products
+            revision={productRevision}
+            onAddProduct={() => {
+              setNotice('')
+              setCreating(true)
+            }}
+          />
+        </div>
+      )}
+      {visited.has('#settings') && (
+        <div className="screen" hidden={page !== '#settings'}>
+          <Settings />
+        </div>
+      )}
+      {creating && (
+        <ProductCreationDialog
+          onCancel={() => setCreating(false)}
+          onChoose={(product, created) => {
+            setProductRevision(n => n + 1)
+            setCreating(false)
+            setNotice(
+              created
+                ? `Product saved: ${product.name}. Ready to use when you need it.`
+                : `${product.name} already exists and is ready to use.`
+            )
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+export default function App() {
+  return (
+    <PreferencesProvider>
+      <AppShell />
+    </PreferencesProvider>
+  )
 }

@@ -8,7 +8,7 @@ async function openGroceries(page: Page) {
   await page.goto('/')
   await page.getByRole('link', { name: 'View grocery list' }).click()
   await expect(page.getByRole('heading', { name: 'Your grocery list.' })).toBeVisible()
-  await expect(count(page)).toContainText('1items remaining / 1 total')
+  await expect(count(page)).toContainText('1item remaining / 1 total')
 }
 
 async function state(page: Page) {
@@ -29,7 +29,7 @@ test('opens from dashboard, switches lists, shows units and completed items with
   await expect(page.getByRole('checkbox', { name: 'Mark Paper bags incomplete' })).toBeChecked()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
   await page.getByRole('combobox', { name: 'Shopping list', exact: true }).selectOption('2')
-  await expect(count(page)).toContainText('1items remaining / 1 total')
+  await expect(count(page)).toContainText('1item remaining / 1 total')
   await expect(row(page, 'Paper bags')).toHaveCount(0)
 })
 
@@ -63,7 +63,7 @@ test('adds a free-text item to the selected list and edits its quantity and name
   await add.getByLabel('Item name / note').fill('Sponges')
   await add.getByLabel('Quantity').fill('2')
   await add.getByRole('button', { name: 'Add to list' }).click()
-  await expect(count(page)).toContainText('1items remaining / 2 total')
+  await expect(count(page)).toContainText('1item remaining / 2 total')
   const sponges = row(page, 'Sponges')
   await sponges.getByRole('button', { name: 'Edit Sponges' }).click()
   await sponges.getByLabel('Quantity').fill('4')
@@ -81,7 +81,7 @@ test('completes and undoes, edits only requested fields, confirms removal and di
   await expect(count(page)).toContainText('0items remaining / 1 total')
   await expect(page.getByRole('checkbox', { name: 'Mark Milk incomplete', exact: true })).toBeChecked()
   await page.getByRole('checkbox', { name: 'Mark Milk incomplete', exact: true }).click()
-  await expect(count(page)).toContainText('1items remaining / 1 total')
+  await expect(count(page)).toContainText('1item remaining / 1 total')
   const milk = row(page, 'Milk')
   await milk.getByRole('button', { name: 'Edit Milk' }).click()
   await milk.getByLabel('Quantity').fill('4.5')
@@ -138,7 +138,7 @@ for (const mode of ['write', 'reload']) {
     await expect(add.getByRole('button', { name: 'Add to list' })).toBeDisabled()
     await expect(page.getByText('Item added.', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Refresh lists', exact: true }).click()
-    await expect(count(page)).toContainText(mode === 'write' ? '1items remaining / 1 total' : '2items remaining / 2 total')
+    await expect(count(page)).toContainText(mode === 'write' ? '1item remaining / 1 total' : '2items remaining / 2 total')
     const upstream = await state(page)
     expect(upstream.items.filter((item: { note: string }) => item.note === 'Recovery item')).toHaveLength(mode === 'write' ? 0 : 1)
   })

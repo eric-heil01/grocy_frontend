@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  DEFAULT_PREFERENCES,
+  loadPreferences,
+  normalizeDashboardSections,
+  normalizePreferences,
+  resolveEffectiveAppearance,
+  savePreferences,
+  STORAGE_KEY,
+} from '../src/theme/preferences.ts'
+import { THEMES } from '../src/theme/themes.ts'
+
+test('built-in themes include Slate & Cobalt, Graphite & Copper, and Midnight Pantry', () => {
+  assert.deepEqual(
+    THEMES.map(theme => theme.id),
+    ['slate-cobalt', 'graphite-copper', 'midnight-pantry']
+  )
+})
+
+test('normalizePreferences falls back safely on invalid or partial input', () => {
+  const normalized = normalizePreferences({
+    theme: 'unknown-theme',
+    appearance: 'neon',
+    textSize: 'huge',
+    density: 'micro',
+    householdName: '   ',
+    landingScreen: '#invalid',
+    dashboardSections: [{ id: 'groceries', visible: false }, { id: 'bogus', visible: true }],
+  })
+  assert.equal(normalized.theme, DEFAULT_PREFERENCES.theme)
+  assert.equal(normalized.appearance, DEFAULT_PREFERENCES.appearance)
+  assert.equal(normalized.textSize, DEFAULT_PREFERENCES.textSize)
+  assert.equal(normalized.density, DEFAULT_PREFERENCES.density)
+  assert.equal(normalized.householdName, DEFAULT_PREFERENCES.householdName)
+  assert.equal(normalized.landingScreen, '#')
+  assert.equal(normalized.dashboardSections[0].id, 'groceries')
+  assert.equal(normalized.dashboardSections[0].visible, false)
+  assert.equal(normalized.dashboardSections.length, DEFAULT_PREFERENCES.dashboardSections.length)
+})
+
+test('normalizeDashboardSections deduplicates and preserves missing default sections', () => {
+  const sections = normalizeDashboardSections([
+    { id: 'lowstock', visible: true },
+    { id: 'lowstock', visible: false },
+    { id: 'dinner', visible: false },
+  ])
+  assert.deepEqual(
+    sections.map(item => item.id),
+    ['lowstock', 'dinner', 'groceries', 'week', 'actions']
+  )
+  assert.equal(sections[0].visible, true)
+  assert.equal(sections[1].visible, false)
+})
+
+test('resolveEffectiveAppearance pairs Slate & Cobalt with dark mode and keeps Midnight Pantry dark', () => {
+  assert.equal(resolveEffectiveAppearance('slate-cobalt', 'light', true), 'light')
+  assert.equal(resolveEffectiveAppearance('slate-cobalt', 'dark', false), 'dark')
+  assert.equal(resolveEffectiveAppearance('slate-cobalt', 'system', true), 'dark')
+  assert.equal(resolveEffectiveAppearance('slate-cobalt', 'system', false), 'light')
+  assert.equal(resolveEffectiveAppearance('midnight-pantry', 'light', false), 'dark')
+})
+
+test('loadPreferences and savePreferences round-trip safely through storage without failing on bad JSON', () => {
+  const store = new Map()
+  const mockStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, value),
+  }
+  const custom = normalizePreferences({
+    theme: 'graphite-copper',
+    appearance: 'dark',
+    textSize: 'large',
+    density: 'compact',
+    householdName: 'The Heil Kitchen',
+    landingScreen: '#groceries',
+  })
+  savePreferences(custom, mockStorage)
+  assert.deepEqual(loadPreferences(mockStorage), custom)
+
+  store.set(STORAGE_KEY, '{not-valid-json')
+  assert.deepEqual(loadPreferences(mockStorage), DEFAULT_PREFERENCES)
+})

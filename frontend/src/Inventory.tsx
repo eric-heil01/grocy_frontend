@@ -2,12 +2,23 @@
 import type { FormEvent } from 'react'
 import { addStock, consumeStock, formatDay, getInventory, getStockDetails, InventoryRequestError } from './api'
 import type { InventoryOverview, ProductOption, StockAdd, StockConsume, StockDetails, StockEntry } from './api'
+import type { StockPrefill } from './App'
 import ProductPicker from './ProductPicker'
 import useUnsavedChanges from './useUnsavedChanges'
 import './Inventory.css'
 
-type Review = { action: 'add'; id: number; name: string; unit: string; location: string; entry: StockAdd; remaining: number }
-  | { action: 'consume'; id: number; name: string; unit: string; location: string; entry: StockConsume; remaining: number; batch: StockEntry }
+type Review =
+  | { action: 'add'; id: number; name: string; unit: string; location: string; entry: StockAdd; remaining: number }
+  | {
+      action: 'consume'
+      id: number
+      name: string
+      unit: string
+      location: string
+      entry: StockConsume
+      remaining: number
+      batch: StockEntry
+    }
 
 function expiry(entry: StockEntry, today: string, tracked: boolean) {
   if (!tracked) return 'Dates are not tracked'
@@ -17,7 +28,22 @@ function expiry(entry: StockEntry, today: string, tracked: boolean) {
   return `${entry.due_date < today ? 'Past package date: ' : 'Package date: '}${day}`
 }
 
-export default function Inventory({ productRevision, onProductCreated }: { productRevision: number; onProductCreated: () => void }) {
+function isColdLocation(name: string | null): boolean {
+  if (!name) return false
+  return /\b(fridge|refrigerator|freezer|chiller|cold)\b/i.test(name)
+}
+
+export default function Inventory({
+  productRevision,
+  onProductCreated,
+  prefill,
+  onPrefillHandled,
+}: {
+  productRevision: number
+  onProductCreated: () => void
+  prefill?: StockPrefill | null
+  onPrefillHandled?: () => void
+}) {
   const [inventory, setInventory] = useState<InventoryOverview | null>(null)
   const [mode, setMode] = useState<'browse' | 'add' | 'consume'>('browse')
   const [search, setSearch] = useState('')
@@ -37,52 +63,130 @@ export default function Inventory({ productRevision, onProductCreated }: { produ
   const [status, setStatus] = useState('')
   const [review, setReview] = useState<Review | null>(null)
   const [lastAttempt, setLastAttempt] = useState<Review | null>(null)
+  const [pendingPrefill, setPendingPrefill] = useState<StockPrefill | null>(null)
+
   const pending = useRef(false)
   const confirmButton = useRef<HTMLButtonElement>(null)
   const reviewButton = useRef<HTMLButtonElement>(null)
   const formHeading = useRef<HTMLHeadingElement>(null)
-  useUnsavedChanges(Boolean(product || query || amount !== '1' || due || never || note))
+  const amountInput = useRef<HTMLInputElement>(null)
+  const lastPrefillId = useRef<number | null>(null)
+
+  const hasDraft = Boolean(product || query || amount !== '1' || due || never || note)
+  useUnsavedChanges(hasDraft)
 
   useEffect(() => {
     const controller = new AbortController()
-    getInventory(controller.signal).then(setInventory).catch(() => {
-      if (!controller.signal.aborted) { setError('Inventory could not be loaded. Refresh inventory to try again.'); setLocked(true) }
-    }).finally(() => { if (!controller.signal.aborted) setBusy(false) })
+    getInventory(controller.signal)
+      .then(setInventory)
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setError('Inventory could not be loaded. Refresh inventory to try again.')
+          setLocked(true)
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false)
+      })
     return () => controller.abort()
   }, [])
+
   useEffect(() => {
     if (!product) return
     const controller = new AbortController()
-    getStockDetails(product.id, controller.signal).then(result => {
-      setDetails(result)
-      setLocation(previous => previous || String(result.product.default_location_id ?? ''))
-    }).catch(() => {
-      if (!controller.signal.aborted) { setError('Product stock could not be loaded. Refresh inventory before changing it.'); setLocked(true) }
-    })
+    getStockDetails(product.id, controller.signal)
+      .then(result => {
+        setDetails(result)
+        setLocation(previous => previous || String(result.product.default_location_id ?? ''))
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setError('Product stock could not be loaded. Refresh inventory before changing it.')
+          setLocked(true)
+        }
+      })
     return () => controller.abort()
   }, [product, productRevision])
-  useEffect(() => { if (review) confirmButton.current?.focus() }, [review])
+
+  useEffect(() => {
+    if (review) confirmButton.current?.focus()
+  }, [review])
+
+  function applyPrefill(next: StockPrefill) {
+    setMode('add')
+    setQuery(next.product.name)
+    setProduct(next.product)
+    setDetails(null)
+    setAmount(String(next.amount > 0 ? next.amount : 1))
+    setLocation('')
+    setDue('')
+    setNever(false)
+    setNote('')
+    setBatch('')
+    setReview(null)
+    setError('')
+    setPendingPrefill(null)
+    setStatus(`Ready to record ${next.amount} ${next.product.unit_name ?? 'units'} of ${next.product.name}. Choose the storage place and package date, then review.`)
+    requestAnimationFrame(() => formHeading.current?.focus())
+  }
+
+  useEffect(() => {
+    if (!prefill || prefill.id === lastPrefillId.current) return
+    const timer = setTimeout(() => {
+      if (prefill.id === lastPrefillId.current) return
+      lastPrefillId.current = prefill.id
+      if (hasDraft) {
+        setPendingPrefill(prefill)
+      } else {
+        applyPrefill(prefill)
+      }
+      onPrefillHandled?.()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [prefill, hasDraft, onPrefillHandled])
 
   function choose(nextQuery: string, next: ProductOption | null) {
-    setQuery(nextQuery); setProduct(next); setDetails(null); setReview(null); setBatch('')
+    setQuery(nextQuery)
+    setProduct(next)
+    setDetails(null)
+    setReview(null)
+    setBatch('')
   }
+
   function open(action: 'browse' | 'add' | 'consume') {
     if (pending.current || productBusy) return
-    setMode(action); setReview(null)
+    setMode(action)
+    setReview(null)
     if (action !== 'browse') requestAnimationFrame(() => formHeading.current?.focus())
   }
+
   async function refresh() {
     if (pending.current || productBusy) return
-    pending.current = true; setBusy(true); setError(''); setReview(null)
+    pending.current = true
+    setBusy(true)
+    setError('')
+    setReview(null)
     try {
       const next = await getInventory()
       const current = product ? await getStockDetails(product.id) : null
-      setInventory(next); setDetails(current); setLocked(false)
+      setInventory(next)
+      setDetails(current)
+      setLocked(false)
       if (current && !current.product.entries.some(entry => String(entry.id) === batch)) setBatch('')
-      setStatus(lastAttempt ? 'Inventory refreshed. Compare the quantities with your previous change before recording it again.' : 'Inventory refreshed.')
-    } catch { setLocked(true); setError('Inventory could not be refreshed. Changes remain paused. Try Refresh inventory again.') }
-    finally { pending.current = false; setBusy(false) }
+      setStatus(
+        lastAttempt
+          ? 'Inventory refreshed. Compare the quantities with your previous change before recording it again.'
+          : 'Inventory refreshed.'
+      )
+    } catch {
+      setLocked(true)
+      setError('Inventory could not be refreshed. Changes remain paused. Try Refresh inventory again.')
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
   }
+
   function prepare(event: FormEvent) {
     event.preventDefault()
     if (busy || locked || pending.current || !details || !product || details.product.manage_reason) return
@@ -92,21 +196,52 @@ export default function Inventory({ productRevision, onProductCreated }: { produ
     const common = { id: product.id, name: details.product.name, unit: details.product.unit_name ?? 'units' }
     if (mode === 'add') {
       const place = details.locations.find(option => String(option.id) === location)
-      if (!place) { setError('Choose a storage location.'); return }
-      setReview({ ...common, action: 'add', location: place.name, remaining: details.product.amount + quantity, entry: {
-        ...base, location_id: place.id, note: note.trim(), ...(details.track_dates ? never ? { never_expires: true } : { best_before_date: due } : {}),
-      } })
+      if (!place) {
+        setError('Choose a storage location.')
+        return
+      }
+      setReview({
+        ...common,
+        action: 'add',
+        location: place.name,
+        remaining: details.product.amount + quantity,
+        entry: {
+          ...base,
+          location_id: place.id,
+          note: note.trim(),
+          ...(details.track_dates ? (never ? { never_expires: true } : { best_before_date: due }) : {}),
+        },
+      })
     } else {
-      const entry = details.product.entries.find(entry => String(entry.id) === batch)
-      if (!entry?.selectable || quantity > entry.amount) { setError('Choose an available batch and a quantity no greater than what is in that batch.'); return }
-      setReview({ ...common, action: 'consume', location: entry.location_name ?? 'Location unavailable', batch: entry,
-        entry: { ...base, entry_id: entry.id }, remaining: details.product.amount - quantity })
+      const entry = details.product.entries.find(e => String(e.id) === batch)
+      if (!entry?.selectable) {
+        setError('Choose the exact batch you used.')
+        return
+      }
+      if (quantity > entry.amount) {
+        setError('There is not enough in the selected batch. Choose a smaller quantity.')
+        amountInput.current?.focus()
+        return
+      }
+      setReview({
+        ...common,
+        action: 'consume',
+        location: entry.location_name ?? 'Location unavailable',
+        batch: entry,
+        entry: { ...base, entry_id: entry.id },
+        remaining: details.product.amount - quantity,
+      })
     }
     setError('')
   }
+
   async function confirm() {
     if (!review || pending.current || busy || locked) return
-    pending.current = true; setBusy(true); setError(''); setStatus(''); setLastAttempt(review)
+    pending.current = true
+    setBusy(true)
+    setError('')
+    setStatus('')
+    setLastAttempt(review)
     let saved = false
     try {
       if (review.action === 'add') await addStock(review.id, review.entry)
@@ -114,77 +249,551 @@ export default function Inventory({ productRevision, onProductCreated }: { produ
       saved = true
       const next = await getInventory()
       const current = await getStockDetails(review.id)
-      setInventory(next); setDetails(current); setReview(null); setLastAttempt(null); setBatch('')
-      setStatus(`${review.action === 'add' ? 'Added' : 'Used'} ${review.entry.amount} ${review.unit} of ${review.name}. You now have ${current.product.amount} ${current.product.unit_name ?? 'units'}.`)
-      setAmount('1'); setNote(''); setDue(''); setNever(false)
+      setInventory(next)
+      setDetails(current)
+      setReview(null)
+      setLastAttempt(null)
+      setBatch('')
+      setStatus(
+        `${review.action === 'add' ? 'Added' : 'Used'} ${review.entry.amount} ${review.unit} of ${review.name}. You now have ${current.product.amount} ${current.product.unit_name ?? 'units'}.`
+      )
+      setAmount('1')
+      setNote('')
+      setDue('')
+      setNever(false)
       requestAnimationFrame(() => formHeading.current?.focus())
     } catch (failure) {
-      const known = failure instanceof InventoryRequestError && ['validation', 'insufficient', 'unsupported', 'configuration'].includes(failure.code)
+      const known =
+        failure instanceof InventoryRequestError &&
+        ['validation', 'insufficient', 'unsupported', 'configuration'].includes(failure.code)
       setReview(null)
       setLocked(!known || saved)
       if (known && !saved) setLastAttempt(null)
-      setError(saved ? 'Your change was saved, but inventory could not be reloaded. Refresh inventory and check the quantity before making another change.' : failure instanceof InventoryRequestError ? failure.message : 'This change may have been saved. Refresh inventory and check the quantities before recording another change.')
-    } finally { pending.current = false; setBusy(false) }
+      setError(
+        saved
+          ? 'Your change was saved, but inventory could not be reloaded. Refresh inventory and check the quantity before making another change.'
+          : failure instanceof InventoryRequestError
+            ? failure.message
+            : 'This change may have been saved. Refresh inventory and check the quantities before recording another change.'
+      )
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
   }
+
   const disabled = busy || locked || productBusy
   const selectedBatch = details?.product.entries.find(entry => String(entry.id) === batch)
-  const products = inventory?.products.filter(item => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) ?? []
-  return <main className="inventory-page" tabIndex={-1}>
-    <div className="page-toolbar"><span>A clear view of what is at home</span><button disabled={busy || productBusy} onClick={() => void refresh()}>Refresh inventory</button></div>
-    <div className="intro"><p className="eyebrow">IN THE CUPBOARD</p><h1 tabIndex={-1}>Your inventory.</h1><p>Add what you bought. Record what you used.</p></div>
-    <nav className="inventory-actions" aria-label="Inventory activities">
-      <button aria-pressed={mode === 'browse'} onClick={() => open('browse')} disabled={busy || productBusy}>What do I have?</button>
-      <button className="primary" aria-pressed={mode === 'add'} onClick={() => open('add')} disabled={busy || productBusy}>I bought some</button>
-      <button aria-pressed={mode === 'consume'} onClick={() => open('consume')} disabled={busy || productBusy}>I used some</button>
-    </nav>
-    {error && <div role="alert" className="message error"><p>{error}</p>{locked && <p>Changes are paused until Refresh inventory succeeds. No change will be retried automatically.</p>}</div>}
-    <p className="inventory-status" role="status">{busy ? 'Loading or saving inventory...' : status}</p>
-    {lastAttempt && <aside className="message" aria-label="Previous change to check"><p>Check your previous change: {lastAttempt.action === 'add' ? 'adding' : 'using'} {lastAttempt.entry.amount} {lastAttempt.unit} of {lastAttempt.name}, {lastAttempt.location}.</p></aside>}
-    {mode !== 'browse' && <section className="card inventory-form-panel" aria-label={mode === 'add' ? 'Add what you bought' : 'Record what you used'}>
-      <h2 ref={formHeading} tabIndex={-1}>{mode === 'add' ? 'I bought some' : 'I used some'}</h2>
-      {!review ? <form onSubmit={prepare}>
-        <fieldset disabled={disabled}>
-          <legend className="sr-only">{mode === 'add' ? 'New stock' : 'Used stock'}</legend>
-          {mode === 'add' ? <ProductPicker query={query} product={product} onChange={choose} disabled={disabled} revision={productRevision} onCreated={onProductCreated} onBusy={setProductBusy} onAfterCreate={() => formHeading.current?.focus()} /> : <label>Which product did you use?<select value={product?.id ?? ''} required onChange={event => {
-            const next = inventory?.products.find(p => String(p.id) === event.target.value)
-            choose(next?.name ?? '', next ? { id: next.id, name: next.name, unit_id: next.unit_id, unit_name: next.unit_name } : null)
-          }}><option value="">Choose a product</option>{inventory?.products.map(p => <option key={p.id} value={p.id}>{p.name} ({p.amount} {p.unit_name})</option>)}</select></label>}
-          {product && !details && <p role="status">Loading product quantities...</p>}
-          {details && <>
-            <p className="stock-current">Currently have: <strong>{details.product.amount} {details.product.unit_name ?? 'Unit unavailable'}</strong></p>
-            {details.product.manage_reason ? <p className="message">{details.product.manage_reason}</p> : <>
-              <label>{mode === 'add' ? 'Quantity bought' : 'Quantity used'}<small>in {details.product.unit_name}</small><input type="number" inputMode="decimal" required min="0.000000001" max={mode === 'consume' ? selectedBatch?.amount ?? 1000000000 : 1000000000} step="any" value={amount} onChange={event => setAmount(event.target.value)} /></label>
-              {mode === 'add' ? <>
-                {details.track_locations ? <label>Where will you keep it?<select value={location} required onChange={event => setLocation(event.target.value)}><option value="">Choose a place</option>{details.locations.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label> : <p>Usual location: {details.locations.find(l => String(l.id) === location)?.name ?? 'Set up a location in Grocy'}</p>}
-                {details.track_dates && <>
-                  <label className="inventory-check"><input type="checkbox" checked={never} onChange={event => setNever(event.target.checked)} />This has no expiry date</label>
-                  {!never && <label>Package date (best before or use by)<input type="date" required max="2998-12-31" value={due} onChange={event => setDue(event.target.value)} /><small>Use the date on the package. No date is guessed.</small></label>}
-                </>}
-                <label>Note (optional)<input value={note} maxLength={2000} onChange={event => setNote(event.target.value)} /></label>
-              </> : <label>Which batch did you use?<select required value={batch} onChange={event => setBatch(event.target.value)}><option value="">Choose a place and package date</option>{details.product.entries.map(entry => <option key={entry.id} value={entry.id} disabled={!entry.selectable}>{entry.location_name ?? 'Location unavailable'} - {entry.amount} {details.product.unit_name} - {expiry(entry, inventory?.today ?? '', details.track_dates)}{entry.opened ? ' - opened' : ''}{entry.note ? ` - ${entry.note}` : ''}</option>)}</select><small>Choose the batch you actually used. Other batches stay unchanged.</small></label>}
-            </>}
-          </>}
-          <div className="inventory-form-actions"><button ref={reviewButton} className="primary" type="submit" disabled={!details || Boolean(details.product.manage_reason)}>Review {mode === 'add' ? 'addition' : 'use'}</button><button type="button" onClick={() => open('browse')}>Back to inventory</button></div>
-        </fieldset>
-      </form> : <section className="inventory-review" aria-label="Review inventory change">
-        <h3>{review.action === 'add' ? 'Add' : 'Use'} {review.entry.amount} {review.unit} of {review.name}?</h3>
-        <p>Location: {review.location}</p>
-        <p>{review.action === 'consume' ? expiry(review.batch, inventory?.today ?? '', details?.track_dates ?? true) : review.entry.never_expires ? 'No expiry date' : review.entry.best_before_date ? `Package date: ${formatDay(review.entry.best_before_date, { month: 'short', day: 'numeric', year: 'numeric' })}` : 'Dates are not tracked in Grocy.'}</p>
-        {review.action === 'add' && review.entry.note && <p>Note: {review.entry.note}</p>}
-        <p>You will have {Number(review.remaining.toFixed(9))} {review.unit} in total.</p>
-        <p className="muted">This changes only your inventory. Your grocery lists stay unchanged.</p>
-        <div className="inventory-form-actions"><button ref={confirmButton} className="primary" disabled={disabled} onClick={() => void confirm()}>Confirm {review.action === 'add' ? 'addition' : 'use'}</button><button disabled={busy} onClick={() => setReview(null)}>Go back</button></div>
-      </section>}
-    </section>}
-    <section className="inventory-overview" aria-label="What you have">
-      <label>Search inventory<input type="search" value={search} maxLength={200} onChange={event => setSearch(event.target.value)} placeholder="Find something at home" /></label>
-      {!busy && inventory && !inventory.products.length ? <section className="card empty"><h2>Your pantry is empty.</h2><p>Add something you have at home.</p><button onClick={() => open('add')}>I bought some</button></section> : inventory && !products.length ? <p>No matching products in your inventory.</p> : <ul className="inventory-cards">{products.map(item => <li className="card" key={item.id}>
-        <div className="stock-card-heading"><h2>{item.name}</h2>{item.running_low && <span className="stock-low">Running low</span>}</div>
-        <p className="stock-total">{item.amount} <span>{item.unit_name ?? 'Unit unavailable'}</span></p>
-        <ul className="stock-batches">{item.entries.map(entry => <li key={entry.id}><strong>{entry.amount} {item.unit_name}</strong> in {entry.location_name ?? 'Location unavailable'}<small>{expiry(entry, inventory?.today ?? '', inventory?.track_dates ?? true)}{entry.opened ? ' - opened' : ''}</small>{entry.note && <small>{entry.note}</small>}</li>)}</ul>
-        {item.manage_reason && <p className="muted">{item.manage_reason}</p>}
-        <button disabled={busy || productBusy || Boolean(item.manage_reason)} onClick={() => { choose(item.name, { id: item.id, name: item.name, unit_id: item.unit_id, unit_name: item.unit_name }); open('consume') }} aria-label={`Use some ${item.name}`}>I used some</button>
-      </li>)}</ul>}
-    </section>
-  </main>
+  const products =
+    inventory?.products.filter(item =>
+      item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
+    ) ?? []
+
+  // Dynamic location counts from actual stocked entries
+  const locationCounts = new Map<string, number>()
+  let lowCount = 0
+  for (const item of inventory?.products ?? []) {
+    if (item.running_low) lowCount += 1
+    const seen = new Set<string>()
+    for (const entry of item.entries) {
+      const place = entry.location_name ?? 'Location unavailable'
+      if (!seen.has(place)) {
+        seen.add(place)
+        locationCounts.set(place, (locationCounts.get(place) ?? 0) + 1)
+      }
+    }
+  }
+
+  return (
+    <main className="inventory-page" tabIndex={-1}>
+      <div className="header-strip">
+        <div className="header-strip-text">
+          <p className="mono-meta">
+            {inventory
+              ? `${inventory.products.length} STOCKED ${inventory.products.length === 1 ? 'PRODUCT' : 'PRODUCTS'} · ${lowCount} RUNNING LOW`
+              : 'PANTRY INVENTORY'}
+          </p>
+          <h1 tabIndex={-1}>Your inventory.</h1>
+        </div>
+        <div className="header-strip-actions">
+          <button type="button" className="btn-sm" disabled={busy || productBusy} onClick={() => void refresh()}>
+            Refresh inventory
+          </button>
+        </div>
+      </div>
+
+      <div className="inv-toolbar">
+        <nav className="seg-box inventory-actions" aria-label="Inventory activities">
+          <button
+            type="button"
+            aria-pressed={mode === 'browse'}
+            onClick={() => open('browse')}
+            disabled={busy || productBusy}
+          >
+            What do I have?
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'add'}
+            onClick={() => open('add')}
+            disabled={busy || productBusy}
+          >
+            I bought some
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'consume'}
+            onClick={() => open('consume')}
+            disabled={busy || productBusy}
+          >
+            I used some
+          </button>
+        </nav>
+      </div>
+
+      {pendingPrefill && (
+        <aside className="message" aria-label="Incoming grocery item">
+          <p>
+            You already have an unsaved inventory draft. Replace it with{' '}
+            <strong>
+              {pendingPrefill.amount} {pendingPrefill.product.unit_name ?? 'units'} of {pendingPrefill.product.name}
+            </strong>
+            ?
+          </p>
+          <div className="inventory-form-actions">
+            <button type="button" className="btn-sm primary" onClick={() => applyPrefill(pendingPrefill)}>
+              Use {pendingPrefill.product.name}
+            </button>
+            <button type="button" className="btn-sm" onClick={() => setPendingPrefill(null)}>
+              Keep current draft
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {error && (
+        <div role="alert" className="message error">
+          <p>{error}</p>
+          {locked && <p>Changes are paused until Refresh inventory succeeds. No change will be retried automatically.</p>}
+        </div>
+      )}
+
+      <p className="inventory-status" role="status">
+        {busy ? 'Loading or saving inventory...' : status}
+      </p>
+
+      {lastAttempt && (
+        <aside className="message" aria-label="Previous change to check">
+          <p>
+            Check your previous change: {lastAttempt.action === 'add' ? 'adding' : 'using'}{' '}
+            {lastAttempt.entry.amount} {lastAttempt.unit} of {lastAttempt.name}, {lastAttempt.location}.
+          </p>
+        </aside>
+      )}
+
+      {mode !== 'browse' && (
+        <section
+          className="panel inventory-form-panel"
+          aria-label={mode === 'add' ? 'Add what you bought' : 'Record what you used'}
+        >
+          <div className="panel-bar featured">
+            <h2 ref={formHeading} tabIndex={-1}>
+              {mode === 'add' ? 'I bought some' : 'I used some'}
+            </h2>
+            <span>{mode === 'add' ? 'RECORD PURCHASE' : 'RECORD USE'}</span>
+          </div>
+          <div className="panel-body">
+            {!review ? (
+              <form onSubmit={prepare}>
+                <fieldset disabled={disabled}>
+                  <legend className="sr-only">{mode === 'add' ? 'New stock' : 'Used stock'}</legend>
+
+                  {mode === 'add' ? (
+                    <ProductPicker
+                      query={query}
+                      product={product}
+                      onChange={choose}
+                      disabled={disabled}
+                      revision={productRevision}
+                      onCreated={onProductCreated}
+                      onBusy={setProductBusy}
+                      onAfterCreate={() => formHeading.current?.focus()}
+                    />
+                  ) : (
+                    <label>
+                      <span className="mono-meta">Which product did you use?</span>
+                      <select
+                        value={product?.id ?? ''}
+                        required
+                        onChange={event => {
+                          const next = inventory?.products.find(p => String(p.id) === event.target.value)
+                          choose(
+                            next?.name ?? '',
+                            next
+                              ? { id: next.id, name: next.name, unit_id: next.unit_id, unit_name: next.unit_name }
+                              : null
+                          )
+                        }}
+                      >
+                        <option value="">Choose a product</option>
+                        {inventory?.products.map(p => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.amount} {p.unit_name})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  {product && !details && <p role="status">Loading product quantities...</p>}
+
+                  {details && (
+                    <>
+                      <p className="stock-current">
+                        Currently have:{' '}
+                        <strong className="mono-qty">
+                          {details.product.amount} {details.product.unit_name ?? 'Unit unavailable'}
+                        </strong>
+                      </p>
+
+                      {details.product.manage_reason ? (
+                        <p className="message">{details.product.manage_reason}</p>
+                      ) : (
+                        <>
+                          {mode === 'consume' && (
+                            <fieldset className="batch-fieldset">
+                              <legend className="mono-meta">Which batch did you use?</legend>
+                              <small className="batch-help">
+                                Tap the exact place and package you used. Other batches stay unchanged.
+                              </small>
+                              <div className="batch-radio-list" role="radiogroup" aria-label="Which batch did you use?">
+                                {details.product.entries.map(entry => {
+                                  const checked = String(entry.id) === batch
+                                  const place = entry.location_name ?? 'Location unavailable'
+                                  return (
+                                    <label
+                                      key={entry.id}
+                                      className={`batch-card${checked ? ' is-selected' : ''}${!entry.selectable ? ' is-disabled' : ''}`}
+                                    >
+                                      <input
+                                        type="radio"
+                                        name="consume-batch"
+                                        value={entry.id}
+                                        checked={checked}
+                                        disabled={!entry.selectable}
+                                        required
+                                        onChange={() => setBatch(String(entry.id))}
+                                      />
+                                      <span className="batch-card-body">
+                                        <span className="batch-card-top">
+                                          <strong className="mono-qty">
+                                            {entry.amount} {details.product.unit_name}
+                                          </strong>
+                                          <span className={`stamp ${isColdLocation(place) ? 'stamp-cold' : 'stamp-dry'}`}>
+                                            {place}
+                                          </span>
+                                          {entry.opened && <span className="stamp stamp-warn">Opened</span>}
+                                        </span>
+                                        <small>
+                                          {expiry(entry, inventory?.today ?? '', details.track_dates)}
+                                          {entry.note ? ` · ${entry.note}` : ''}
+                                          {!entry.selectable ? ' · Unavailable here (manage in Grocy)' : ''}
+                                        </small>
+                                      </span>
+                                    </label>
+                                  )
+                                })}
+                              </div>
+                            </fieldset>
+                          )}
+
+                          <label>
+                            <span className="mono-meta">
+                              {mode === 'add' ? 'Quantity bought' : 'Quantity used'} ({details.product.unit_name})
+                            </span>
+                            <input
+                              ref={amountInput}
+                              type="number"
+                              inputMode="decimal"
+                              required
+                              min="0.000000001"
+                              max={mode === 'consume' ? (selectedBatch?.amount ?? 1000000000) : 1000000000}
+                              step="any"
+                              value={amount}
+                              onChange={event => setAmount(event.target.value)}
+                            />
+                          </label>
+
+                          {mode === 'add' && (
+                            <>
+                              {details.track_locations ? (
+                                <label>
+                                  <span className="mono-meta">Where will you keep it?</span>
+                                  <select
+                                    value={location}
+                                    required
+                                    onChange={event => setLocation(event.target.value)}
+                                  >
+                                    <option value="">Choose a place</option>
+                                    {details.locations.map(l => (
+                                      <option key={l.id} value={l.id}>
+                                        {l.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              ) : (
+                                <p className="muted">
+                                  Usual location:{' '}
+                                  {details.locations.find(l => String(l.id) === location)?.name ??
+                                    'Set up a location in Grocy'}
+                                </p>
+                              )}
+
+                              {details.track_dates && (
+                                <>
+                                  <label className="inventory-check">
+                                    <input
+                                      type="checkbox"
+                                      checked={never}
+                                      onChange={event => setNever(event.target.checked)}
+                                    />
+                                    <span>This has no expiry date</span>
+                                  </label>
+                                  {!never && (
+                                    <label>
+                                      <span className="mono-meta">Package date (best before or use by)</span>
+                                      <input
+                                        type="date"
+                                        required
+                                        max="2998-12-31"
+                                        value={due}
+                                        onChange={event => setDue(event.target.value)}
+                                      />
+                                      <small>Use the date on the package. No date is guessed.</small>
+                                    </label>
+                                  )}
+                                </>
+                              )}
+
+                              <label>
+                                <span className="mono-meta">Note (optional)</span>
+                                <input
+                                  value={note}
+                                  maxLength={2000}
+                                  placeholder="Optional purchase note"
+                                  onChange={event => setNote(event.target.value)}
+                                />
+                              </label>
+                            </>
+                          )}
+                        </>
+                      )}
+                    </>
+                  )}
+
+                  <div className="inventory-form-actions">
+                    <button
+                      ref={reviewButton}
+                      className="primary"
+                      type="submit"
+                      disabled={!details || Boolean(details.product.manage_reason)}
+                    >
+                      Review {mode === 'add' ? 'addition' : 'use'}
+                    </button>
+                    <button type="button" onClick={() => open('browse')}>
+                      Back to inventory
+                    </button>
+                  </div>
+                </fieldset>
+              </form>
+            ) : (
+              <section className="inventory-review" aria-label="Review inventory change">
+                <h3>
+                  {review.action === 'add' ? 'Add' : 'Use'} {review.entry.amount} {review.unit} of {review.name}?
+                </h3>
+                <dl className="review-specs">
+                  <div>
+                    <dt>Location</dt>
+                    <dd>{review.location}</dd>
+                  </div>
+                  <div>
+                    <dt>Package date</dt>
+                    <dd>
+                      {review.action === 'consume'
+                        ? expiry(review.batch, inventory?.today ?? '', details?.track_dates ?? true)
+                        : review.entry.never_expires
+                          ? 'No expiry date'
+                          : review.entry.best_before_date
+                            ? `Package date: ${formatDay(review.entry.best_before_date, { month: 'short', day: 'numeric', year: 'numeric' })}`
+                            : 'Dates are not tracked in Grocy.'}
+                    </dd>
+                  </div>
+                  {review.action === 'add' && review.entry.note && (
+                    <div>
+                      <dt>Note</dt>
+                      <dd>{review.entry.note}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>Expected total</dt>
+                    <dd className="mono-qty">
+                      {Number(review.remaining.toFixed(9))} {review.unit}
+                    </dd>
+                  </div>
+                </dl>
+                <p className="muted">This changes only your inventory. Your grocery lists stay unchanged.</p>
+                <div className="inventory-form-actions">
+                  <button
+                    ref={confirmButton}
+                    type="button"
+                    className="primary"
+                    disabled={disabled}
+                    onClick={() => void confirm()}
+                  >
+                    Confirm {review.action === 'add' ? 'addition' : 'use'}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setReview(null)}>
+                    Go back
+                  </button>
+                </div>
+              </section>
+            )}
+          </div>
+        </section>
+      )}
+
+      <section className="inventory-overview" aria-label="What you have">
+        <div className="overview-toolbar">
+          <label className="overview-search">
+            <span className="mono-meta">Search inventory</span>
+            <input
+              type="search"
+              value={search}
+              maxLength={200}
+              onChange={event => setSearch(event.target.value)}
+              placeholder="Find something at home"
+            />
+          </label>
+          {locationCounts.size > 0 && (
+            <div className="filter-legend" aria-label="Stock locations summary">
+              {[...locationCounts.entries()].map(([place, count]) => (
+                <span key={place} className={`stamp ${isColdLocation(place) ? 'stamp-cold' : 'stamp-dry'}`}>
+                  {place} ({count})
+                </span>
+              ))}
+              {lowCount > 0 && <span className="stamp stamp-warn">Low Stock ({lowCount})</span>}
+            </div>
+          )}
+        </div>
+
+        {!busy && inventory && !inventory.products.length ? (
+          <section className="panel empty-panel">
+            <div className="panel-bar">
+              <span>Pantry status</span>
+              <span>0 ITEMS</span>
+            </div>
+            <div className="panel-body empty">
+              <h2>Your pantry is empty.</h2>
+              <p className="muted">Add something you have at home.</p>
+              <button type="button" className="primary" onClick={() => open('add')}>
+                I bought some
+              </button>
+            </div>
+          </section>
+        ) : inventory && !products.length ? (
+          <p className="muted">No matching products in your inventory.</p>
+        ) : (
+          <ul className="inventory-cards">
+            {products.map(item => {
+              const places = [...new Set(item.entries.map(e => e.location_name ?? 'Location unavailable'))]
+              const primaryCold = places.some(isColdLocation)
+              return (
+                <li className="canister" key={item.id}>
+                  <div className={`canister-stripe${primaryCold ? '' : ' is-dry'}`} aria-hidden="true" />
+                  <div className="canister-main">
+                    <div className="stock-card-heading">
+                      <div className="stock-card-title">
+                        <h2>{item.name}</h2>
+                        <div className="stock-stamps">
+                          {places.map(place => (
+                            <span
+                              key={place}
+                              className={`stamp ${isColdLocation(place) ? 'stamp-cold' : 'stamp-dry'}`}
+                            >
+                              {place}
+                            </span>
+                          ))}
+                          {item.running_low && <span className="stamp stamp-warn">Running low</span>}
+                        </div>
+                      </div>
+                      <p className="stock-total">
+                        {item.amount}{' '}
+                        <span>{item.unit_name ?? 'Unit unavailable'}</span>
+                      </p>
+                    </div>
+
+                    <ul className="stock-batches">
+                      {item.entries.map(entry => (
+                        <li key={entry.id}>
+                          <div className="batch-row-main">
+                            <strong>
+                              {entry.amount} {item.unit_name}
+                            </strong>{' '}
+                            · {entry.location_name ?? 'Location unavailable'}
+                            {entry.opened ? ' · opened' : ''}
+                          </div>
+                          <small>{expiry(entry, inventory?.today ?? '', inventory?.track_dates ?? true)}</small>
+                          {entry.note && <small>{entry.note}</small>}
+                        </li>
+                      ))}
+                    </ul>
+                    {item.manage_reason && <p className="muted manage-reason">{item.manage_reason}</p>}
+                  </div>
+                  <div className="canister-foot">
+                    <button
+                      type="button"
+                      className="canister-buy"
+                      disabled={busy || productBusy || Boolean(item.manage_reason)}
+                      onClick={() => {
+                        choose(item.name, {
+                          id: item.id,
+                          name: item.name,
+                          unit_id: item.unit_id,
+                          unit_name: item.unit_name,
+                        })
+                        setLocation('')
+                        open('add')
+                      }}
+                      aria-label={`Bought more ${item.name}`}
+                    >
+                      + Bought more
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || productBusy || Boolean(item.manage_reason)}
+                      onClick={() => {
+                        choose(item.name, {
+                          id: item.id,
+                          name: item.name,
+                          unit_id: item.unit_id,
+                          unit_name: item.unit_name,
+                        })
+                        open('consume')
+                      }}
+                      aria-label={`Use some ${item.name}`}
+                    >
+                      I used some
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+
+      <footer>Pantrybox // Powered by Grocy</footer>
+    </main>
+  )
 }

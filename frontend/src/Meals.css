@@ -1,20 +1,182 @@
-.meal-page nav { padding: 20px 0; }
-.meal-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.meal-days { display: grid; gap: 20px; padding-bottom: 40px; }
-.meal-day h2 { font-size: 1.3rem; }
-.planned-meal { padding: 18px 0; border-bottom: 1px solid #dce3d8; margin-bottom: 18px; overflow-wrap: anywhere; }
-.planned-meal p { margin: 8px 0; }
-.dinner-form { margin-top: 20px; padding: 18px; background: #f5f6f0; border-radius: 8px; }
-.dinner-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-.dinner-form legend { font-weight: 700; margin-bottom: 14px; }
-.dinner-form label { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; font-weight: 600; }
-.dinner-form input { width: 100%; min-height: 46px; padding: 10px; border: 1px solid #9eafa3; border-radius: 8px; font: inherit; background: white; color: #243b32; }
-.recipe-results { max-height: 240px; overflow: auto; margin: 12px 0; }
-.recipe-results button { width: 100%; text-align: left; margin-bottom: 6px; overflow-wrap: anywhere; }
-.meal-confirm { padding: 12px 0; }
-@media (min-width: 850px) { .meal-days { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
-.meal-page > [role=status]:empty { display: none; }
-.meal-page .intro { padding-bottom: 24px; }
-.meal-day > button { width: 100%; margin-top: 4px; }
-.meal-day > .dinner-form { margin-top: 18px; }
-.meal-page .meal-actions button { min-height: 48px; }
+.meal-status:empty {
+  display: none;
+}
+
+.meal-status {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  background: var(--accent-soft);
+  border: 1.5px solid var(--accent-soft-border);
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.week-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.week-nav {
+  min-width: min(440px, 100%);
+}
+
+.meal-days {
+  display: grid;
+  gap: var(--gap-grid);
+  align-items: start;
+}
+
+.meal-day .panel-bar h2 {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin: 0;
+}
+
+.meal-empty-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.planned-meal {
+  padding: var(--pad-row) 0;
+  border-bottom: 1px solid var(--border-soft);
+  overflow-wrap: anywhere;
+}
+
+.planned-meal:first-child {
+  padding-top: 0;
+}
+
+.planned-meal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.planned-meal-copy strong {
+  display: block;
+  font-size: 1.05rem;
+}
+
+.planned-meal-copy p {
+  font-size: 0.86rem;
+  margin-top: 2px;
+}
+
+.meal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.add-another-btn {
+  margin-top: 12px;
+}
+
+.dinner-form {
+  margin-top: 16px;
+  padding: 16px;
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
+.dinner-form legend {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  margin-bottom: 12px;
+}
+
+.dinner-form-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 12px;
+}
+
+.dinner-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-weight: 700;
+}
+
+.recipe-results {
+  max-height: 220px;
+  overflow: auto;
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-md);
+  margin: -6px 0 14px;
+  background: var(--bg-surface);
+}
+
+.recipe-results li + li {
+  border-top: 1px solid var(--border-soft);
+}
+
+.recipe-results button {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+
+.selected-recipe {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  background: var(--accent-soft);
+  border: 1.5px solid var(--accent-soft-border);
+  border-radius: var(--radius-md);
+}
+
+.meal-confirm {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1.5px solid var(--status-danger);
+  border-radius: var(--radius-md);
+  background: var(--status-danger-bg);
+}
+
+.meal-confirm p {
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+
+@media (min-width: 860px) {
+  .meal-days {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .week-nav {
+    width: 100%;
+  }
+
+  .week-nav button {
+    font-size: 0.72rem;
+    padding: 6px 4px;
+  }
+
+  .dinner-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

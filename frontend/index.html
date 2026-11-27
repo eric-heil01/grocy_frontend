@@ -1,10 +1,30 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="slate-cobalt" data-appearance="light" data-text-size="standard" data-density="comfortable">
   <head>
     <meta charset="UTF-8" />
-    <meta name="theme-color" content="#e7efdf" />
+    <meta name="theme-color" content="#edf1f5" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Grocy | Home</title>
+    <title>Pantrybox | Home</title>
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('pantrybox.preferences.v1');
+          var prefs = raw ? JSON.parse(raw) : {};
+          var themes = ['slate-cobalt', 'graphite-copper', 'midnight-pantry'];
+          var theme = themes.indexOf(prefs.theme) >= 0 ? prefs.theme : 'slate-cobalt';
+          var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var appearance = theme === 'midnight-pantry' ? 'dark'
+            : prefs.appearance === 'dark' ? 'dark'
+            : prefs.appearance === 'light' ? 'light'
+            : (sysDark ? 'dark' : 'light');
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          root.dataset.appearance = appearance;
+          if (prefs.textSize === 'large' || prefs.textSize === 'larger') root.dataset.textSize = prefs.textSize;
+          if (prefs.density === 'compact') root.dataset.density = 'compact';
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

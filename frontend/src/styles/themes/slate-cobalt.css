@@ -1,0 +1,101 @@
+/* ==========================================================================
+   Theme: Slate & Cobalt (Default Light + Midnight Pantry Dark Pair)
+   WCAG 2.2 AA verified contrast ratios across text, controls, and focus rings.
+   ========================================================================== */
+
+:root[data-theme="slate-cobalt"] {
+  --bg-canvas: #edf1f5;
+  --bg-surface: #ffffff;
+  --bg-bar: #e2e8f0;
+  --bg-subtle: #f6f8fb;
+
+  --ink: #0f172a;
+  --ink-muted: #475569;
+  --ink-inverse: #ffffff;
+
+  --border-strong: #1e293b;
+  --border-soft: #cbd5e1;
+
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-ink: #ffffff;
+  --accent-soft: #eff6ff;
+  --accent-soft-border: #93c5fd;
+
+  --brand-bg: #0f172a;
+  --brand-ink: #ffffff;
+  --nav-active-bg: #0f172a;
+  --nav-active-ink: #ffffff;
+  --nav-active-accent: transparent;
+
+  --bar-featured-bg: #1d4ed8;
+  --bar-featured-ink: #ffffff;
+  --bar-alert-bg: #c2410c;
+  --bar-alert-ink: #ffffff;
+
+  --loc-cold: #0369a1;
+  --loc-cold-bg: #f0f9ff;
+  --loc-dry: #334155;
+  --loc-dry-bg: #f1f5f9;
+
+  --status-ok: #0f766e;
+  --status-ok-bg: #f0fdfa;
+  --status-ok-ink: #ffffff;
+  --status-warn: #c2410c;
+  --status-warn-bg: #fff7ed;
+  --status-danger: #b91c1c;
+  --status-danger-bg: #fef2f2;
+
+  --focus-ring: #d97706;
+  --backdrop: rgba(15, 23, 42, 0.62);
+  --radius-md: 4px;
+}
+
+/* Automatic Dark Counterpart for Slate & Cobalt (paired with Midnight Pantry) */
+:root[data-theme="slate-cobalt"][data-appearance="dark"] {
+  --bg-canvas: #101318;
+  --bg-surface: #191e26;
+  --bg-bar: #222934;
+  --bg-subtle: #141820;
+
+  --ink: #f1f5f9;
+  --ink-muted: #94a3b8;
+  --ink-inverse: #08121c;
+
+  --border-strong: #404c5e;
+  --border-soft: #2a3340;
+
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-ink: #08121c;
+  --accent-soft: #11273b;
+  --accent-soft-border: #0284c7;
+
+  --brand-bg: #38bdf8;
+  --brand-ink: #08121c;
+  --nav-active-bg: #222934;
+  --nav-active-ink: #38bdf8;
+  --nav-active-accent: #38bdf8;
+
+  --bar-featured-bg: #0c4a6e;
+  --bar-featured-ink: #f0f9ff;
+  --bar-alert-bg: #9a3412;
+  --bar-alert-ink: #fff7ed;
+
+  --loc-cold: #38bdf8;
+  --loc-cold-bg: #0e2436;
+  --loc-dry: #cbd5e1;
+  --loc-dry-bg: #242c38;
+
+  --status-ok: #34d399;
+  --status-ok-bg: #0f2c24;
+  --status-ok-ink: #062019;
+  --status-warn: #fb923c;
+  --status-warn-bg: #361d10;
+  --status-danger: #f87171;
+  --status-danger-bg: #38161a;
+
+  --focus-ring: #facc15;
+  --backdrop: rgba(5, 8, 12, 0.78);
+  --radius-md: 4px;
+}

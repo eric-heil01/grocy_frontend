@@ -1,0 +1,101 @@
+/* ==========================================================================
+   Theme: Graphite & Copper
+   Neutral cool-gray canvas, near-black borders, burnt-orange copper primary.
+   ========================================================================== */
+
+:root[data-theme="graphite-copper"] {
+  --bg-canvas: #eceeef;
+  --bg-surface: #ffffff;
+  --bg-bar: #dfe3e6;
+  --bg-subtle: #f5f6f7;
+
+  --ink: #121417;
+  --ink-muted: #4b5159;
+  --ink-inverse: #ffffff;
+
+  --border-strong: #181b1f;
+  --border-soft: #c8cdd3;
+
+  --accent: #c2410c;
+  --accent-hover: #9a3412;
+  --accent-ink: #ffffff;
+  --accent-soft: #fff2eb;
+  --accent-soft-border: #f59e6c;
+
+  --brand-bg: #121417;
+  --brand-ink: #ffffff;
+  --nav-active-bg: #121417;
+  --nav-active-ink: #ffffff;
+  --nav-active-accent: transparent;
+
+  --bar-featured-bg: #181b1f;
+  --bar-featured-ink: #ffffff;
+  --bar-alert-bg: #b45309;
+  --bar-alert-ink: #ffffff;
+
+  --loc-cold: #1d4ed8;
+  --loc-cold-bg: #eff6ff;
+  --loc-dry: #3f3f46;
+  --loc-dry-bg: #f4f4f5;
+
+  --status-ok: #166534;
+  --status-ok-bg: #f0fdf4;
+  --status-ok-ink: #ffffff;
+  --status-warn: #b45309;
+  --status-warn-bg: #fef3c7;
+  --status-danger: #b91c1c;
+  --status-danger-bg: #fef2f2;
+
+  --focus-ring: #1d4ed8;
+  --backdrop: rgba(18, 20, 23, 0.65);
+  --radius-md: 3px;
+}
+
+/* Dark Counterpart for Graphite & Copper */
+:root[data-theme="graphite-copper"][data-appearance="dark"] {
+  --bg-canvas: #131416;
+  --bg-surface: #1c1e22;
+  --bg-bar: #26292e;
+  --bg-subtle: #16181b;
+
+  --ink: #f3f4f6;
+  --ink-muted: #a1a8b0;
+  --ink-inverse: #111315;
+
+  --border-strong: #464b53;
+  --border-soft: #2e3238;
+
+  --accent: #fb923c;
+  --accent-hover: #fdba74;
+  --accent-ink: #1a0d05;
+  --accent-soft: #351d10;
+  --accent-soft-border: #c2410c;
+
+  --brand-bg: #fb923c;
+  --brand-ink: #1a0d05;
+  --nav-active-bg: #26292e;
+  --nav-active-ink: #fb923c;
+  --nav-active-accent: #fb923c;
+
+  --bar-featured-bg: #7c2d12;
+  --bar-featured-ink: #fff7ed;
+  --bar-alert-bg: #92400e;
+  --bar-alert-ink: #fef3c7;
+
+  --loc-cold: #60a5fa;
+  --loc-cold-bg: #15253d;
+  --loc-dry: #d4d4d8;
+  --loc-dry-bg: #27272a;
+
+  --status-ok: #4ade80;
+  --status-ok-bg: #132c1d;
+  --status-ok-ink: #071e10;
+  --status-warn: #fbbf24;
+  --status-warn-bg: #36260b;
+  --status-danger: #f87171;
+  --status-danger-bg: #38161a;
+
+  --focus-ring: #60a5fa;
+  --backdrop: rgba(6, 7, 8, 0.78);
+  --radius-md: 3px;
+}

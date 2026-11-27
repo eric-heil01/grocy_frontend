@@ -5,10 +5,24 @@ import { createProduct, editProduct, getProductCatalog, getProductDetails, getPr
 import type { NewProduct, ProductDetails, ProductFields, ProductSetup } from './api'
 import './Products.css'
 
-
-
-export default function Products({ embedded = false, initialName = '', onChoose, onCancel, onBusy, onSaved, revision = 0 }: {
-  embedded?: boolean; initialName?: string; onChoose?: (product: ProductDetails) => void; onCancel?: () => void; onBusy?: (busy: boolean) => void; onSaved?: (product: ProductDetails) => void; revision?: number
+export default function Products({
+  embedded = false,
+  initialName = '',
+  onChoose,
+  onCancel,
+  onBusy,
+  onSaved,
+  onAddProduct,
+  revision = 0,
+}: {
+  embedded?: boolean
+  initialName?: string
+  onChoose?: (product: ProductDetails) => void
+  onCancel?: () => void
+  onBusy?: (busy: boolean) => void
+  onSaved?: (product: ProductDetails) => void
+  onAddProduct?: () => void
+  revision?: number
 }) {
   const [catalog, setCatalog] = useState<ProductDetails[]>([])
   const [setup, setSetup] = useState<ProductSetup | null>(null)
@@ -22,74 +36,341 @@ export default function Products({ embedded = false, initialName = '', onChoose,
   const [conflict, setConflict] = useState<ProductRequestError | null>(null)
   const [confirmed, setConfirmed] = useState<ProductDetails | null>(null)
   const confirmation = useRef<HTMLHeadingElement>(null)
-  useEffect(() => { if (confirmed) confirmation.current?.focus() }, [confirmed])
+  useEffect(() => {
+    if (confirmed) confirmation.current?.focus()
+  }, [confirmed])
   const pending = useRef(false)
   const active = useRef(true)
+
   useEffect(() => {
     if (!revision) return
     const controller = new AbortController()
-    getProductCatalog(controller.signal).then(setCatalog).catch(() => {
-      if (!controller.signal.aborted) setError('Products could not be refreshed. Refresh products to try again.')
-    })
+    getProductCatalog(controller.signal)
+      .then(setCatalog)
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Products could not be refreshed. Refresh products to try again.')
+      })
     return () => controller.abort()
   }, [revision])
+
   const load = useCallback(async (keepEditor = false) => {
     if (pending.current) return
-    pending.current = true; setBusy(true); setError('')
+    pending.current = true
+    setBusy(true)
+    setError('')
     try {
       const [products, options] = await Promise.all([getProductCatalog(), getProductSetup()])
-      if (active.current) { setCatalog(products); setSetup(options); setLocked(false); setConflict(null); setDetail(null); setConfirmed(null); if (!keepEditor) setEditor(null) }
+      if (active.current) {
+        setCatalog(products)
+        setSetup(options)
+        setLocked(false)
+        setConflict(null)
+        setDetail(null)
+        setConfirmed(null)
+        if (!keepEditor) setEditor(null)
+      }
     } catch {
-      if (active.current) { setError('Products could not be loaded. Refresh products to try again.'); setLocked(true) }
-    } finally { pending.current = false; if (active.current) setBusy(false) }
+      if (active.current) {
+        setError('Products could not be loaded. Refresh products to try again.')
+        setLocked(true)
+      }
+    } finally {
+      pending.current = false
+      if (active.current) setBusy(false)
+    }
   }, [])
+
   useEffect(() => {
     active.current = true
     const timer = setTimeout(() => void load(true), 0)
-    return () => { clearTimeout(timer); active.current = false }
+    return () => {
+      clearTimeout(timer)
+      active.current = false
+    }
   }, [load])
+
   async function choose(product: ProductDetails) {
     if (pending.current || locked) return
-    pending.current = true; setBusy(true); onBusy?.(true); setError('')
+    pending.current = true
+    setBusy(true)
+    onBusy?.(true)
+    setError('')
     try {
       const current = await getProductDetails(product.id)
       if (active.current) {
         if (embedded && current.active && onChoose) onChoose(current)
-        else { setDetail(current); setEditor(null); setConflict(null) }
+        else {
+          setDetail(current)
+          setEditor(null)
+          setConflict(null)
+        }
       }
     } catch {
-      if (active.current) { setError('This product could not be loaded. Refresh products to try again.'); setLocked(true) }
-    } finally { pending.current = false; if (active.current) { setBusy(false); onBusy?.(false) } }
+      if (active.current) {
+        setError('This product could not be loaded. Refresh products to try again.')
+        setLocked(true)
+      }
+    } finally {
+      pending.current = false
+      if (active.current) {
+        setBusy(false)
+        onBusy?.(false)
+      }
+    }
   }
+
   async function save(fields: NewProduct | ProductFields) {
     if (pending.current || locked || !editor) return
-    pending.current = true; setBusy(true); onBusy?.(true); setError(''); setStatus(''); setConflict(null)
+    pending.current = true
+    setBusy(true)
+    onBusy?.(true)
+    setError('')
+    setStatus('')
+    setConflict(null)
     try {
-      const saved = editor === 'new' ? await createProduct(fields as NewProduct) : await editProduct(editor.id, editor.version, fields)
+      const saved =
+        editor === 'new'
+          ? await createProduct(fields as NewProduct)
+          : await editProduct(editor.id, editor.version, fields)
       // Both the write response and catalog reload must succeed before offering another write.
       const products = await getProductCatalog()
-      if (active.current) { setCatalog(products); setDetail(saved); setEditor(null); setConfirmed(saved); onSaved?.(saved); setStatus('Product saved. Nothing was added to your cupboards or shopping list.') }
+      if (active.current) {
+        setCatalog(products)
+        setDetail(saved)
+        setEditor(null)
+        setConfirmed(saved)
+        onSaved?.(saved)
+        setStatus('Product saved. Nothing was added to your cupboards or shopping list.')
+      }
     } catch (e) {
       if (active.current) {
-        const failure = e instanceof ProductRequestError ? e : new ProductRequestError('Unable to confirm your change. Refresh products before saving again.')
-        setError(failure.message); setConflict(failure)
+        const failure =
+          e instanceof ProductRequestError
+            ? e
+            : new ProductRequestError('Unable to confirm your change. Refresh products before saving again.')
+        setError(failure.message)
+        setConflict(failure)
         if (!['duplicate', 'similar', 'validation', 'configuration'].includes(failure.code)) setLocked(true)
       }
-    } finally { pending.current = false; if (active.current) { setBusy(false); onBusy?.(false) } }
+    } finally {
+      pending.current = false
+      if (active.current) {
+        setBusy(false)
+        onBusy?.(false)
+      }
+    }
   }
+
   const disabled = busy || locked
-  const content = <>
-    {(!embedded || locked || !setup || detail) && <div className="product-actions">{!busy && (!embedded || locked) && <button onClick={() => void load(embedded)}>Refresh products</button>}{embedded && <button disabled={busy && Boolean(setup)} onClick={onCancel}>Return to previous screen</button>}</div>}
-    <p role="status" className="product-status">{busy ? 'Loading or saving products...' : status}</p>
-    {error && <div role="alert" className="message error">{error}{locked && <p>Saving is paused until Refresh products succeeds. Review the current list before trying again.</p>}</div>}
-    {conflict?.matches.length ? <aside aria-label="Products to review"><p>Review these existing products:</p><ul>{conflict.matches.map(match => <li key={match.id}><button disabled={disabled} onClick={() => { const p = catalog.find(p => p.id === match.id); if (p) choose(p) }}>Open {match.name}</button></li>)}</ul>{conflict.code === 'similar' && <p>If yours is different, confirm below that yours is a different product.</p>}</aside> : null}
-    {setup && editor && <ProductForm key={editor === 'new' ? 'new' : editor.id} product={editor === 'new' ? null : editor} initialName={initialName} setup={setup} catalog={catalog} disabled={disabled} similarRequired={conflict?.code === 'similar'} onSave={fields => void save(fields)} onCancel={() => { if (embedded) onCancel?.(); else setEditor(null); setError(''); setConflict(null) }} onChoose={choose} />}
-    {detail && !editor && <section className="card product-detail" aria-label="Product details"><h2 ref={confirmation} tabIndex={-1}>{detail.name}</h2><p>Usually kept in: {detail.location_name ?? 'Place unavailable'}</p><p>Count or measure in: {detail.unit_name ?? 'Unit unavailable'}</p><p>Usually bought in: {detail.purchase_unit_name ?? 'Unit unavailable'}</p><p>Low-supply reminder: {detail.min_stock_amount} {detail.unit_name}</p><p>Suggested best-before days: {detail.default_best_before_days}</p>{!detail.active && <p>This product is inactive. It can be reviewed here but cannot be selected for groceries.</p>}<div className="product-actions"><button hidden={embedded} disabled={disabled} onClick={() => { setEditor(detail); setConfirmed(null); setError(''); setConflict(null) }}>Edit product</button>{embedded && detail.active && <button disabled={disabled} onClick={() => onChoose?.(detail)}>{confirmed ? 'Continue with this product' : 'Use this product'}</button>}</div></section>}
-    {!embedded && <section className="card product-browser" aria-label="Browse products"><h2>Find a product</h2><label>Search products<input type="search" value={query} maxLength={200} onChange={e => setQuery(e.target.value)} /></label>
-      <ul>{catalog.filter(p => key(p.name).includes(key(query))).map(p => <li key={p.id}><button disabled={disabled} onClick={() => choose(p)}><strong>{p.name}</strong><span>{p.location_name ?? 'Place unavailable'} / {p.unit_name ?? 'Unit unavailable'}{!p.active ? ' / inactive' : ''}</span></button></li>)}</ul>
-      {!busy && !locked && !catalog.some(p => key(p.name).includes(key(query))) && <p>No products found. Choose Add product to save a new one.</p>}
-    </section>}
-  </>
-  if (embedded) return <section className="product-page embedded-products" aria-label="Create or choose a product">{content}</section>
-  return <main tabIndex={-1} className="product-page"><div className="intro"><p className="eyebrow">MAKE IT FAMILIAR</p><h1 tabIndex={-1}>Your products.</h1><p>Save the things your household uses, and where you keep them.</p></div>{content}</main>
+  // Sort active products ahead of inactive ones while keeping alphabetical order inside each group
+  const filtered = catalog
+    .filter(p => key(p.name).includes(key(query)))
+    .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name))
+
+  const content = (
+    <>
+      {embedded && (locked || !setup || detail) && (
+        <div className="product-actions">
+          {!busy && locked && (
+            <button type="button" className="btn-sm" onClick={() => void load(true)}>
+              Refresh products
+            </button>
+          )}
+          <button type="button" className="btn-sm" disabled={busy && Boolean(setup)} onClick={onCancel}>
+            Return to previous screen
+          </button>
+        </div>
+      )}
+
+      <p role="status" className="product-status">
+        {busy ? 'Loading or saving products...' : status}
+      </p>
+
+      {error && (
+        <div role="alert" className="message error">
+          <p>{error}</p>
+          {locked && <p>Saving is paused until Refresh products succeeds. Review the current list before trying again.</p>}
+        </div>
+      )}
+
+      {conflict?.matches.length ? (
+        <aside className="message" aria-label="Products to review">
+          <p>Review these existing products:</p>
+          <ul className="conflict-list">
+            {conflict.matches.map(match => (
+              <li key={match.id}>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  disabled={disabled}
+                  onClick={() => {
+                    const p = catalog.find(item => item.id === match.id)
+                    if (p) void choose(p)
+                  }}
+                >
+                  Open {match.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {conflict.code === 'similar' && <p>If yours is different, confirm below that yours is a different product.</p>}
+        </aside>
+      ) : null}
+
+      {setup && editor && (
+        <ProductForm
+          key={editor === 'new' ? 'new' : editor.id}
+          product={editor === 'new' ? null : editor}
+          initialName={initialName}
+          setup={setup}
+          catalog={catalog}
+          disabled={disabled}
+          similarRequired={conflict?.code === 'similar'}
+          onSave={fields => void save(fields)}
+          onCancel={() => {
+            if (embedded) onCancel?.()
+            else setEditor(null)
+            setError('')
+            setConflict(null)
+          }}
+          onChoose={p => void choose(p)}
+        />
+      )}
+
+      {detail && !editor && (
+        <section className="panel product-detail" aria-label="Product details">
+          <div className="panel-bar featured">
+            <h2 ref={confirmation} tabIndex={-1}>
+              {detail.name}
+            </h2>
+            <span>{detail.active ? 'ACTIVE' : 'INACTIVE'}</span>
+          </div>
+          <div className="panel-body">
+            <dl className="detail-specs">
+              <div>
+                <dt>Usually kept in: </dt>
+                <dd>{detail.location_name ?? 'Place unavailable'}</dd>
+              </div>
+              <div>
+                <dt>Count or measure in: </dt>
+                <dd>{detail.unit_name ?? 'Unit unavailable'}</dd>
+              </div>
+              <div>
+                <dt>Usually bought in: </dt>
+                <dd>{detail.purchase_unit_name ?? 'Unit unavailable'}</dd>
+              </div>
+              <div>
+                <dt>Low-supply reminder: </dt>
+                <dd>
+                  {detail.min_stock_amount} {detail.unit_name}
+                </dd>
+              </div>
+              <div>
+                <dt>Suggested best-before days: </dt>
+                <dd>{detail.default_best_before_days}</dd>
+              </div>
+            </dl>
+            {!detail.active && (
+              <p className="message">This product is inactive. It can be reviewed here but cannot be selected for groceries.</p>
+            )}
+            <div className="product-actions">
+              <button
+                type="button"
+                className="primary btn-sm"
+                hidden={embedded}
+                disabled={disabled}
+                onClick={() => {
+                  setEditor(detail)
+                  setConfirmed(null)
+                  setError('')
+                  setConflict(null)
+                }}
+              >
+                Edit product
+              </button>
+              {embedded && detail.active && (
+                <button type="button" className="primary btn-sm" disabled={disabled} onClick={() => onChoose?.(detail)}>
+                  {confirmed ? 'Continue with this product' : 'Use this product'}
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {!embedded && (
+        <section className="panel product-browser" aria-label="Browse products">
+          <div className="panel-bar">
+            <span>Find a product</span>
+            <span>{filtered.length} SHOWN</span>
+          </div>
+          <div className="panel-body">
+            <label className="catalog-search">
+              <span className="mono-meta">Search products</span>
+              <input
+                type="search"
+                value={query}
+                maxLength={200}
+                placeholder="Search milk, tea, pasta..."
+                onChange={e => setQuery(e.target.value)}
+              />
+            </label>
+            <ul className="catalog-list">
+              {filtered.map(p => (
+                <li key={p.id}>
+                  <button type="button" disabled={disabled} onClick={() => void choose(p)}>
+                    <span className="catalog-item-top">
+                      <strong>{p.name}</strong>
+                      {!p.active && <span className="stamp">Inactive</span>}
+                    </span>
+                    <span className="catalog-item-meta">
+                      {p.location_name ?? 'Place unavailable'} / {p.unit_name ?? 'Unit unavailable'}
+                      {!p.active ? ' / inactive' : ''}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {!busy && !locked && filtered.length === 0 && (
+              <div className="catalog-empty">
+                <p className="muted">No products found. Choose Add product to save a new one.</p>
+                {onAddProduct && (
+                  <button type="button" className="btn-sm primary" onClick={onAddProduct}>
+                    + Add product
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <section className="product-page embedded-products" aria-label="Create or choose a product">
+        {content}
+      </section>
+    )
+  }
+
+  return (
+    <main tabIndex={-1} className="product-page">
+      <div className="header-strip">
+        <div className="header-strip-text">
+          <p className="mono-meta">HOUSEHOLD CATALOG · {catalog.length} DEFINITIONS</p>
+          <h1 tabIndex={-1}>Your products.</h1>
+          <p className="header-strip-sub">Save the things your household uses, and where you keep them.</p>
+        </div>
+        <div className="header-strip-actions">
+          <button type="button" className="btn-sm" disabled={busy} onClick={() => void load(false)}>
+            Refresh products
+          </button>
+        </div>
+      </div>
+      {content}
+      <footer>Pantrybox // Powered by Grocy</footer>
+    </main>
+  )
 }
