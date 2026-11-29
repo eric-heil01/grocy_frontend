@@ -18,6 +18,18 @@
 .cooking-columns li p { margin: .25rem 0; }
 .cooking-columns li label { display: flex; align-items: center; gap: .75rem; min-height: 44px; cursor: pointer; }
 .cooking-columns li input { width: 1.4rem; height: 1.4rem; flex-shrink: 0; }
+.shopping-queue :is(button, select, .panel-cta, input:not([type="checkbox"])) { min-height: 44px; }
+.shopping-queue .panel-cta { display: inline-flex; align-items: center; }
+.queue-candidates { list-style: none; padding: 0; margin: 0; }
+.queue-candidates li { border-top: 1px solid var(--border-soft); padding-block: .5rem; }
+.queue-candidates li p, .queue-item p, .queue-uncertain p { margin: .25rem 0; }
+.queue-candidates label { display: flex; align-items: center; gap: .75rem; min-height: 44px; cursor: pointer; }
+.queue-candidates input[type="checkbox"] { width: 1.4rem; height: 1.4rem; flex-shrink: 0; }
+.queue-entries { margin: .25rem 0; padding-left: 1.25rem; }
+.queue-item h2, .queue-uncertain h2 { margin: 0; }
+.queue-item.is-complete { border-left: 4px solid var(--border-strong); }
+.queue-item .add-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .8rem; }
+.queue-status:empty { display: none; }
 .cooking-columns .recipe-instructions { font-size: inherit; line-height: 1.65; white-space: pre-wrap; }
 
 .recipe-editor, .recipe-recovery {

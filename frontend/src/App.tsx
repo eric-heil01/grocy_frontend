@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatDay, getDashboard, getProductDetails } from './api'
 import type { Dashboard, MealDay, ProductOption, RecipeOption } from './api'
 import './App.css'
@@ -11,6 +11,9 @@ import CookingMode from './CookingMode'
 import { cookingRoute, isCookingRoute, openCooking, restoreCooking } from './cookingSession'
 import type { CookingSession } from './cookingSession'
 import IngredientReview from './IngredientReview'
+import ShoppingQueueView from './ShoppingQueue'
+import { openQueue, queueRoute, restoreQueues } from './shoppingQueueState'
+import type { ShoppingQueue } from './shoppingQueueState'
 import Products from './Products'
 import { ProductCreationDialog } from './ProductCreationDialog'
 import AppHeader from './AppHeader'
@@ -20,9 +23,9 @@ import { PreferencesProvider } from './theme/PreferencesContext'
 import { usePreferences } from './theme/usePreferences'
 import type { DashboardSectionId } from './theme/preferences'
 import type { DinnerHandoff, GroceryHandoff, InventoryHandoff, WorkflowOrigin } from './workflows'
-import { asProductOption, ingredientReviewId, restoreDinnerHandoff, restoreDinnerReview, restoreRecipeSuggestion, reviewToken, validAmount } from './workflows'
+import { asProductOption, ingredientReviewId, restoreDinnerHandoff, restoreDinnerReview, restoreRecipeSuggestion, reviewToken, shoppingQueueId, validAmount } from './workflows'
 import type { DinnerReview } from './workflows'
-import { useSessionDraft } from './sessionDraft'
+import { saveSessionDraftNow, sessionStorageAvailable, useSessionDraft } from './sessionDraft'
 
 function MealNames({ day }: { day: MealDay }) {
   if (!day.available) return <span className="muted">Dinner information unavailable</span>
@@ -332,6 +335,7 @@ function DashboardHome({ active, onAddProduct, onShopFor }: { active: boolean; o
   )
 }
 
+const QUEUES_KEY = 'recipes.shoppingQueues'
 const VALID_ROUTES = ['#groceries', '#meals', '#recipes', '#recipes/new', '#products', '#inventory', '#settings']
 
 function recipeDetailId(hash: string): number | null {
@@ -343,7 +347,7 @@ function recipeDetailId(hash: string): number | null {
 
 function currentRoute(): string {
   const hash = window.location.hash
-  return isCookingRoute(hash) || VALID_ROUTES.includes(hash) || recipeDetailId(hash) !== null || editId(hash) !== null || ingredientReviewId(hash) !== null ? hash : '#'
+  return isCookingRoute(hash) || shoppingQueueId(hash) !== null || VALID_ROUTES.includes(hash) || recipeDetailId(hash) !== null || editId(hash) !== null || ingredientReviewId(hash) !== null ? hash : '#'
 }
 
 function editId(hash: string) {
@@ -370,6 +374,14 @@ function AppShell() {
     setCooking(previous => ({ ...previous, [route]: openCooking(previous[route], recipeId, dinner, back, initial) }))
     window.location.hash = route
   }
+  const [queues, setQueues] = useSessionDraft<Record<string, ShoppingQueue>>(QUEUES_KEY, {}, restoreQueues)
+  const [storageAvailable] = useState(sessionStorageAvailable)
+  const [groceryRevision, setGroceryRevision] = useState(0)
+  function openShoppingQueue(recipeId: number, origin: string, servings: string | null) {
+    const token = Object.values(queues).find(queue => queue.origin === origin && queue.recipeId === recipeId)?.token ?? reviewToken()
+    setQueues(previous => ({ ...previous, [token]: openQueue(previous[token], token, recipeId, origin, servings) }))
+    window.location.hash = queueRoute(recipeId, token)
+  }
   const nextRequest = useRef(groceryHandoff?.requestId ?? 0)
   const [reviews, setReviews] = useSessionDraft<Record<string, DinnerReview>>('meals.ingredientReviews', {}, value => {
     const result: Record<string, DinnerReview> = {}
@@ -391,6 +403,12 @@ function AppShell() {
   const [visited, setVisited] = useState(() => new Set([page]))
   const [notice, setNotice] = useState('')
   const detailId = recipeDetailId(page)
+  const queueToken = shoppingQueueId(page) ? page.split('/').at(-1)! : ''
+  const updateQueue = useCallback((change: (queue: ShoppingQueue) => ShoppingQueue) => setQueues(previous => {
+    if (!previous[queueToken]) return previous
+    const next = change(previous[queueToken])
+    return next === previous[queueToken] ? previous : { ...previous, [queueToken]: next }
+  }), [queueToken, setQueues])
   const mountedDetail = detailId ?? (page === '#meals' ? planningDetail : null)
 
   useEffect(() => {
@@ -413,7 +431,7 @@ function AppShell() {
       '#inventory': 'Inventory',
       '#settings': 'Settings',
     }
-    document.title = `${isCookingRoute(page) ? 'Cooking mode' : ingredientReviewId(page) ? 'Check ingredients' : editId(page) !== null ? 'Edit recipe' : detailId !== null ? 'Recipe details' : titles[page] ?? 'Home'} | Pantrybox`
+    document.title = `${isCookingRoute(page) ? 'Cooking mode' : shoppingQueueId(page) ? 'Shopping queue' : ingredientReviewId(page) ? 'Check ingredients' : editId(page) !== null ? 'Edit recipe' : detailId !== null ? 'Recipe details' : titles[page] ?? 'Home'} | Pantrybox`
 
     const onHashChange = () => {
       if (document.querySelector('dialog[open]')) {
@@ -435,7 +453,9 @@ function AppShell() {
       setNotice('')
       requestAnimationFrame(() => {
         // Keep the user's place when retracing a recipe browsing session.
-        const returnLink = next === '#recipes' && detailId !== null
+        const returnLink = shoppingQueueId(page) && queues[page.split('/').at(-1) ?? '']?.origin === next
+          ? document.querySelector<HTMLElement>('.screen:not([hidden]) [data-queue-open]')
+          : next === '#recipes' && detailId !== null
           ? document.getElementById(`recipe-link-${detailId}`)
           : ingredientReviewId(page) && recipeDetailId(next) === ingredientReviewId(page) ? document.getElementById(`check-ingredients-${recipeDetailId(next)}`)
           : next === '#meals' && page === '#recipes' ? document.getElementById('browse-recipes')
@@ -452,7 +472,7 @@ function AppShell() {
     }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
-  }, [page, detailId, plannedSource, reviews, cooking, setPlannedSource])
+  }, [page, detailId, plannedSource, reviews, cooking, queues, setPlannedSource])
 
   function planDinner(recipe: RecipeOption) {
     setPlanningDetail(recipe.id)
@@ -521,6 +541,7 @@ function AppShell() {
             prefill={page === '#groceries' ? groceryHandoff : null}
             onPrefillHandled={() => setGroceryHandoff(null)}
             onReturn={origin => { window.location.hash = origin }}
+            listRevision={groceryRevision}
           />
         </div>
       )}
@@ -538,9 +559,25 @@ function AppShell() {
       )}
       {isCookingRoute(page) && <div className="screen">
         {cooking[page] ? <CookingMode key={page} session={cooking[page]}
+          onQueue={() => openShoppingQueue(cooking[page].recipeId, page, cooking[page].servings)}
           update={change => setCooking(previous => ({ ...previous, [page]: change(previous[page]) }))}/>
           : <main><h1 tabIndex={-1}>Cooking session unavailable</h1><p>Open cooking again from your recipe or dinner. Reload recovery requires session storage in this tab.</p>
             <nav className="meal-actions" aria-label="Cooking recovery"><a href="#meals">Back to dinners</a><a href="#recipes">Browse recipes</a></nav></main>}
+      </div>}
+      {shoppingQueueId(page) && <div className="screen">
+        {queues[queueToken]?.recipeId === shoppingQueueId(page) ? <ShoppingQueueView key={page} queue={queues[queueToken]}
+          update={updateQueue} storage={storageAvailable}
+          checkpoint={queue => {
+            // Written synchronously so a reload during the request still shows the uncertainty.
+            saveSessionDraftNow(QUEUES_KEY, { ...queues, [queue.token]: queue })
+            setQueues(previous => ({ ...previous, [queue.token]: queue }))
+          }}
+          onIndividual={(product, amount) => handleGroceryAction(product, page as WorkflowOrigin, amount)}
+          onListChanged={() => setGroceryRevision(n => n + 1)} />
+          : <main className="recipe-page"><h1 tabIndex={-1}>Shopping queue unavailable</h1>
+            <p>This tab could not restore the shopping queue. Reload recovery requires session storage in this tab. If an addition was interrupted, check the list in Groceries before adding it again.</p>
+            <nav className="meal-actions" aria-label="Shopping queue recovery"><a href={`#recipes/${shoppingQueueId(page)}/ingredients`}>Back to ingredient review</a>
+              <a href="#groceries">Open groceries</a><a href="#meals">Back to dinners</a></nav></main>}
       </div>}
       {visited.has('#meals') && (
         <div className="screen" hidden={page !== '#meals'}>
@@ -582,6 +619,7 @@ function AppShell() {
           <p>This tab could not restore the original dinner. Open it again from the planner.</p><a href="#meals">Back to dinners</a></main>
         if (reviewId) return <div key={route} className="screen" hidden={page !== route}>
           <IngredientReview id={reviewId} active={page === route} onShop={handleGroceryAction} context={context}
+            onQueue={servings => openShoppingQueue(reviewId, route, servings)}
             onCook={servings => startCooking(reviewId, context, route, servings)}
             onContextServings={servings => { if (context) setReviews(previous => ({ ...previous, [context.token]: { ...context, servings } })) }} />
         </div>

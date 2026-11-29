@@ -41,15 +41,27 @@ export interface GroceryEntries {
 export interface GroceryCreate { product_id: number | null; amount: number; note: string; expected_unit_id?: number }
 export interface GroceryUpdate { amount?: number; note?: string; done?: boolean }
 
+/**
+ * `definite` marks the backend's own pre-write rejections (unknown list or
+ * product, changed stock unit, invalid input). Every other failure, including a
+ * lost response, may have happened after Grocy stored the change.
+ */
+export class GroceryRequestError extends Error {
+  status: number | null
+  definite: boolean
+  constructor(message: string, status: number | null) {
+    super(message); this.status = status; this.definite = status === 404 || status === 409 || status === 422
+  }
+}
 async function groceryRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${path}`, {
     ...options, headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
   })
   if (!response.ok) {
-    if (response.status === 409) throw new Error('The product changed. Review its current stock unit and quantity before adding.')
-    if (response.status === 422) throw new Error('Check the quantity, selected product, and note. Quantities must be greater than zero.')
-    if (response.status === 404) throw new Error('That list or item is no longer available. Refresh and try again.')
-    throw new Error('Unable to confirm the request. Refresh the list before trying again.')
+    if (response.status === 409) throw new GroceryRequestError('The product changed. Review its current stock unit and quantity before adding.', 409)
+    if (response.status === 422) throw new GroceryRequestError('Check the quantity, selected product, and note. Quantities must be greater than zero.', 422)
+    if (response.status === 404) throw new GroceryRequestError('That list or item is no longer available. Refresh and try again.', 404)
+    throw new GroceryRequestError('Unable to confirm the request. Refresh the list before trying again.', response.status)
   }
   return response.json()
 }

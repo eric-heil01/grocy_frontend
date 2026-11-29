@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { RecipeIngredient } from './api'
 
-interface Requirement {
+export interface Requirement {
   product_id: number | null
   product_name: string
   unit_id: number | null
@@ -17,7 +17,7 @@ interface Requirement {
   shopping_entries: number
 }
 
-interface Assessment {
+export interface Assessment {
   recipe_id: number
   recipe_name: string
   base_servings: string | null

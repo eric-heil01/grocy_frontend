@@ -7,6 +7,7 @@ import type { DinnerReview, IngredientOrigin } from './workflows'
 type Props = {
   context: DinnerReview | null
   onCook: (servings: string | null) => void
+  onQueue: (servings: string | null) => void
   onContextServings: (value: string) => void
   id: number
   active: boolean
@@ -23,12 +24,12 @@ function StandaloneReview(props: Props) {
     value => typeof value === 'string' ? value.slice(0, 40) : null)
   return <ReviewSession {...props} servings={servings} setServings={setServings} />
 }
-function ReviewSession({ id, active, onShop, onCook, context, servings, setServings }: Props & {
+function ReviewSession({ id, active, onShop, onCook, onQueue, context, servings, setServings }: Props & {
   servings: string | null; setServings: (value: string) => void
 }) {
   const returnProduct = useRef<number | null>(null)
   // Unmount the assessment when hidden. Returning always starts with a fresh read.
-  return active && <Review id={id} onCook={() => onCook(servings)} context={context} servings={servings} onServings={setServings}
+  return active && <Review id={id} onCook={() => onCook(servings)} onQueue={() => onQueue(servings)} context={context} servings={servings} onServings={setServings}
     onLoaded={() => {
       if (returnProduct.current !== null) {
         const card = document.getElementById(`requirement-${id}-${returnProduct.current}`)
@@ -42,9 +43,10 @@ function ReviewSession({ id, active, onShop, onCook, context, servings, setServi
     }}/>
 }
 
-function Review({ id, onCook, context, servings, onServings, onChoose, onLoaded }: {
+function Review({ id, onCook, onQueue, context, servings, onServings, onChoose, onLoaded }: {
   context: DinnerReview | null
   onCook: () => void
+  onQueue: () => void
   id: number; servings: string | null; onServings: (value: string) => void
   onChoose: (product: ProductOption, amount?: number) => void; onLoaded: () => void
 }) {
@@ -62,6 +64,7 @@ function Review({ id, onCook, context, servings, onServings, onChoose, onLoaded 
       <label>Servings to check<input inputMode="decimal" maxLength={40} value={servings ?? data?.requested_servings ?? ''}
         onChange={event => onServings(event.target.value)} /></label>
       <button type="button" onClick={onCook}>Start cooking</button>
+      <button type="button" data-queue-open onClick={onQueue}>Review missing groceries</button>
       <button type="button" onClick={refresh}>Refresh ingredients</button>
     </div>
     {!valid ? <p role="alert">Enter a positive serving count up to 1,000,000,000.</p>

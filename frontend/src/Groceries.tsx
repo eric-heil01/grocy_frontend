@@ -7,7 +7,7 @@ import ProductPicker from './ProductPicker'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asProduct, asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import type { GroceryHandoff, WorkflowOrigin } from './workflows'
-import { ingredientReviewId, restoreRecipeSuggestion, validAmount } from './workflows'
+import { ingredientReviewId, restoreRecipeSuggestion, shoppingQueueId, validAmount } from './workflows'
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Unable to complete the request. Please refresh the list.'
@@ -353,6 +353,7 @@ export default function Groceries({
   prefill,
   onPrefillHandled,
   onReturn,
+  listRevision = 0,
 }: {
   productRevision: number
   onProductCreated: () => void
@@ -360,6 +361,8 @@ export default function Groceries({
   prefill?: GroceryHandoff | null
   onPrefillHandled?: () => void
   onReturn?: (origin: WorkflowOrigin) => void
+  /** Changes when another screen may have changed shopping entries. */
+  listRevision?: number
 }) {
   const [drafts, setDrafts] = useSessionDraft<Record<number, GroceryDraft>>('groceries.items', {}, normalizeDrafts)
   useUnsavedChanges(Object.values(drafts).some(draft => Boolean(draft.query || draft.note || draft.amount !== '1')))
@@ -369,7 +372,7 @@ export default function Groceries({
   const [pendingPrefill, setPendingPrefill] = useSessionDraft<GroceryHandoff | null>('groceries.incoming', null, restoreRecipeSuggestion)
   const [activeHandoff, setActiveHandoff] = useSessionDraft<GroceryHandoff | null>('groceries.suggestion', null, restoreRecipeSuggestion)
   const [returnOrigin, setReturnOrigin] = useSessionDraft<WorkflowOrigin | null>('groceries.return', null, value =>
-    typeof value === 'string' && (['#', '#groceries', '#products', '#inventory'].includes(value) || ingredientReviewId(value))
+    typeof value === 'string' && (['#', '#groceries', '#products', '#inventory'].includes(value) || ingredientReviewId(value) || shoppingQueueId(value))
       ? value as WorkflowOrigin : null)
   const [draftEpoch, setDraftEpoch] = useState(0)
   const lastPrefillId = useRef<number | null>(null)
@@ -456,7 +459,7 @@ export default function Groceries({
       lastPrefillId.current = prefill.requestId
       setReturnOrigin(prefill.origin)
       setActiveHandoff(null)
-      if (ingredientReviewId(prefill.origin)) {
+      if (ingredientReviewId(prefill.origin) || shoppingQueueId(prefill.origin)) {
         setLoading(true)
         setEntries(null)
         setReload(n => n + 1)
@@ -494,6 +497,14 @@ export default function Groceries({
       })
     return () => controller.abort()
   }, [selected, reload, setNeedsRefresh])
+
+  const seenListRevision = useRef(listRevision)
+  useEffect(() => {
+    if (listRevision === seenListRevision.current || mutationLock.current) return
+    seenListRevision.current = listRevision
+    // Re-read in the background; this never clears a pending recovery warning.
+    setReload(n => n + 1)
+  }, [listRevision])
 
   function refresh() {
     if (mutationLock.current) return
@@ -603,7 +614,7 @@ export default function Groceries({
       )}
       {returnOrigin && onReturn && (
         <button type="button" className="btn-sm workflow-return" onClick={() => onReturn(returnOrigin)}>
-          Return to {ingredientReviewId(returnOrigin) ? 'ingredient review' : returnOrigin === '#' ? 'dashboard' : returnOrigin === '#inventory' ? 'inventory' : 'products'}
+          Return to {shoppingQueueId(returnOrigin) ? 'shopping queue' : ingredientReviewId(returnOrigin) ? 'ingredient review' : returnOrigin === '#' ? 'dashboard' : returnOrigin === '#inventory' ? 'inventory' : 'products'}
         </button>
       )}
 
@@ -622,7 +633,7 @@ export default function Groceries({
       <p className="grocery-status" role="status">
         {busy ? 'Saving and refreshing your list...' : loading ? 'Loading your groceries...' : status}
       </p>
-      {returnOrigin && ingredientReviewId(returnOrigin) && existingProduct.length > 0 && <aside className="message" aria-label="Already on this list">
+      {returnOrigin && (ingredientReviewId(returnOrigin) || shoppingQueueId(returnOrigin)) && existingProduct.length > 0 && <aside className="message" aria-label="Already on this list">
         <strong>{existingProduct[0].name} is already on {entries?.name}.</strong>
         <p>{existingProduct.length} open {existingProduct.length === 1 ? 'entry' : 'entries'}. Add to list creates a separate entry.</p>
       </aside>}

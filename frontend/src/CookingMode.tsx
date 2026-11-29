@@ -4,8 +4,9 @@ import type { RecipeDetail } from './api'
 import type { CookingSession } from './cookingSession'
 import { useRequirements } from './useRequirements'
 
-export default function CookingMode({ session, update }: {
+export default function CookingMode({ session, update, onQueue }: {
   session: CookingSession
+  onQueue: () => void
   update: (change: (previous: CookingSession) => CookingSession) => void
 }) {
   const { recipeId, servings } = session
@@ -41,6 +42,7 @@ export default function CookingMode({ session, update }: {
       <label>Cooking servings <input inputMode="decimal" maxLength={40} value={servings ?? data?.requested_servings ?? recipe?.base_servings ?? ''}
         onChange={e => { const value = e.target.value; update(previous => ({ ...previous, servings: value })) }}/></label>
       <button type="button" onClick={reload}>Refresh recipe and stock</button>
+      <button type="button" data-queue-open onClick={onQueue}>Review missing groceries</button>
     </div>
     {detailError && <p role="alert">{detailError}</p>}
     <div className="cooking-columns">

@@ -59,3 +59,12 @@ export function asProduct(value: unknown): { id: number; name: string; unit_id: 
   if (item.unit_id !== null && (!Number.isSafeInteger(item.unit_id) || Number(item.unit_id) <= 0)) return null
   return { id: Number(item.id), name: item.name, unit_id: item.unit_id as number | null, unit_name: typeof item.unit_name === 'string' ? item.unit_name : null }
 }
+
+/** Whether this tab can persist drafts and write checkpoints across a reload. */
+export function sessionStorageAvailable(): boolean {
+  try {
+    window.sessionStorage.setItem(PREFIX + 'probe', '1')
+    window.sessionStorage.removeItem(PREFIX + 'probe')
+    return true
+  } catch { return false }
+}

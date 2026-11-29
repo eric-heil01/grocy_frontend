@@ -24,7 +24,15 @@ export function restoreDinnerReview(value: unknown): DinnerReview | null {
   return { token: r.token, recipeId: r.recipeId, target: r.target, source: r.source, week: r.week, servings: r.servings }
 }
 export const reviewToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
-export type WorkflowOrigin = '#' | '#groceries' | '#inventory' | '#products' | IngredientOrigin
+export type QueueOrigin = `#recipes/${number}/shop/${string}`
+export type WorkflowOrigin = '#' | '#groceries' | '#inventory' | '#products' | IngredientOrigin | QueueOrigin
+
+/** Recipe ID of a reviewed shopping queue route, `#recipes/{id}/shop/{token}`. */
+export function shoppingQueueId(hash: string): number | null {
+  const match = /^#recipes\/([1-9]\d*)\/shop\/[a-f0-9]{32}$/.exec(hash)
+  const id = match ? Number(match[1]) : NaN
+  return Number.isSafeInteger(id) ? id : null
+}
 
 export function ingredientReviewId(hash: string): number | null {
   const match = /^#recipes\/([1-9]\d*)\/ingredients(?:\/dinner\/[a-f0-9]{32})?$/.exec(hash)
@@ -45,7 +53,7 @@ export function restoreRecipeSuggestion(value: unknown): GroceryHandoff | null {
   if (!value || typeof value !== 'object') return null
   const saved = value as Partial<GroceryHandoff>
   const product = asProduct(saved.product)
-  if (!product || saved.destination !== 'groceries' || !saved.origin || !ingredientReviewId(saved.origin) ||
+  if (!product || saved.destination !== 'groceries' || !saved.origin || !(ingredientReviewId(saved.origin) || shoppingQueueId(saved.origin)) ||
       typeof saved.requestId !== 'number' || !Number.isSafeInteger(saved.requestId)) return null
   return { destination: 'groceries', origin: saved.origin, requestId: saved.requestId, product,
     ...(validAmount(saved.suggestedAmount) && { suggestedAmount: saved.suggestedAmount }) }
