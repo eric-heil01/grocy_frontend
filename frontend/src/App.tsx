@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { formatDay, getDashboard } from './api'
+import { formatDay, getDashboard, getProductDetails } from './api'
 import type { Dashboard, MealDay, ProductOption } from './api'
 import './App.css'
 import Groceries from './Groceries'
@@ -12,12 +12,8 @@ import Settings from './Settings'
 import { PreferencesProvider } from './theme/PreferencesContext'
 import { usePreferences } from './theme/usePreferences'
 import type { DashboardSectionId } from './theme/preferences'
-
-export interface StockPrefill {
-  id: number
-  product: ProductOption
-  amount: number
-}
+import type { GroceryHandoff, InventoryHandoff, WorkflowOrigin } from './workflows'
+import { asProductOption, validAmount } from './workflows'
 
 function MealNames({ day }: { day: MealDay }) {
   if (!day.available) return <span className="muted">Dinner information unavailable</span>
@@ -33,7 +29,7 @@ function MealNames({ day }: { day: MealDay }) {
   )
 }
 
-function DashboardHome({ active, onAddProduct }: { active: boolean; onAddProduct: () => void }) {
+function DashboardHome({ active, onAddProduct, onShopFor }: { active: boolean; onAddProduct: () => void; onShopFor: (id: number, name: string, missing: number) => void }) {
   const { preferences } = usePreferences()
   const [data, setData] = useState<Dashboard | null>(null)
   const [error, setError] = useState('')
@@ -208,6 +204,9 @@ function DashboardHome({ active, onAddProduct }: { active: boolean; onAddProduct
                     <li key={item.id}>
                       <strong>{item.name}</strong>
                       <span className="stamp stamp-warn">{item.amount_missing} short</span>
+                      <button type="button" className="btn-sm" onClick={() => onShopFor(item.id, item.name, item.amount_missing)}>
+                        Add to groceries
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -334,7 +333,9 @@ function AppShell() {
   const { preferences } = usePreferences()
   const [creating, setCreating] = useState(false)
   const [productRevision, setProductRevision] = useState(0)
-  const [stockPrefill, setStockPrefill] = useState<StockPrefill | null>(null)
+  const [inventoryHandoff, setInventoryHandoff] = useState<InventoryHandoff | null>(null)
+  const [groceryHandoff, setGroceryHandoff] = useState<GroceryHandoff | null>(null)
+  const nextRequest = useRef(0)
   const initialLandingApplied = useRef(false)
 
   const [page, setPage] = useState(() => {
@@ -384,10 +385,29 @@ function AppShell() {
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [page])
 
-  function handlePutAway(product: ProductOption, amount: number) {
-    setStockPrefill({ id: Date.now(), product, amount })
+  function handleInventoryAction(product: ProductOption, action: 'add' | 'consume', origin: WorkflowOrigin, amount?: number) {
+    setInventoryHandoff({ requestId: ++nextRequest.current, destination: 'inventory', origin, action, product: asProductOption(product), ...(validAmount(amount) ? { amount } : {}) })
     setVisited(previous => new Set([...previous, '#inventory']))
     window.location.hash = '#inventory'
+  }
+
+  function handleGroceryAction(product: ProductOption, origin: WorkflowOrigin, suggestedAmount?: number) {
+    setGroceryHandoff({ requestId: ++nextRequest.current, destination: 'groceries', origin, product: asProductOption(product), ...(validAmount(suggestedAmount) ? { suggestedAmount } : {}) })
+    setVisited(previous => new Set([...previous, '#groceries']))
+    window.location.hash = '#groceries'
+  }
+
+  async function handleLowStock(id: number, name: string, missing: number) {
+    try {
+      const current = await getProductDetails(id)
+      if (!current.active || !current.unit_id) {
+        setNotice(`${name} cannot be added to groceries until its product settings are reviewed.`)
+        return
+      }
+      handleGroceryAction(current, '#', missing)
+    } catch {
+      setNotice(`Could not load ${name}. Refresh the dashboard before trying again.`)
+    }
   }
 
   return (
@@ -406,6 +426,7 @@ function AppShell() {
         <div className="screen" hidden={page !== '#'}>
           <DashboardHome
             active={page === '#'}
+            onShopFor={(id, name, missing) => void handleLowStock(id, name, missing)}
             onAddProduct={() => {
               setNotice('')
               setCreating(true)
@@ -418,7 +439,10 @@ function AppShell() {
           <Groceries
             productRevision={productRevision}
             onProductCreated={() => setProductRevision(n => n + 1)}
-            onPutAway={handlePutAway}
+            onPutAway={(product, amount) => handleInventoryAction(product, 'add', '#groceries', amount)}
+            prefill={groceryHandoff}
+            onPrefillHandled={() => setGroceryHandoff(null)}
+            onReturn={origin => { window.location.hash = origin }}
           />
         </div>
       )}
@@ -427,8 +451,10 @@ function AppShell() {
           <Inventory
             productRevision={productRevision}
             onProductCreated={() => setProductRevision(n => n + 1)}
-            prefill={stockPrefill}
-            onPrefillHandled={() => setStockPrefill(null)}
+            prefill={inventoryHandoff}
+            onPrefillHandled={() => setInventoryHandoff(null)}
+            onShopFor={product => handleGroceryAction(product, '#inventory')}
+            onReturn={origin => { window.location.hash = origin }}
           />
         </div>
       )}
@@ -441,6 +467,7 @@ function AppShell() {
         <div className="screen" hidden={page !== '#products'}>
           <Products
             revision={productRevision}
+            onInventoryAction={(product, action) => handleInventoryAction(product, action, '#products')}
             onAddProduct={() => {
               setNotice('')
               setCreating(true)

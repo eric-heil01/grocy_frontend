@@ -2,6 +2,8 @@
 
 A mobile-friendly household dashboard, grocery manager, dinner planner, product catalog, and inventory manager for Grocy. Grocy remains the source of truth; no separate database is used. Inventory supports explicit purchased-stock additions and selected-batch consumption, each with review and confirmation. Grocery entries remain separate from inventory purchases, and dinners use existing recipes.
 
+**Connected workflows (Phase 5.6):** Running-low items can open a grocery draft, inventory products can be sent to a chosen shopping list, and product details can open the matching stock action. Handoffs never write on navigation. Unfinished drafts survive refresh within a browser tab where session storage is available; uncertain-write recovery requires an explicit refresh. See [Phase 5.6 details and safety limits](docs/phase-5.6-connected-workflows.md).
+
 ## Native local development
 
 Use Python 3.11+ and Node 22.18+. These commands run FastAPI and Vite **on the host**, without Docker. Configure only a local/test Grocy instance.
@@ -198,7 +200,7 @@ Also verify read-side fields, existing `qu_id`/stock-unit relationships, `done` 
 
 ## Current limits
 
-No recipe creation, barcode scanning, stock purchases, authentication service, TRMNL integration, or deployment automation is included. Product search fetches the catalog server-side and returns at most 30 matches. Concurrent edits follow Grocy's existing last-write behavior. There is no automatic polling, midnight rollover, or unit-conversion selector. Manual accessibility review and actual-Grocy verification remain release checks.
+No recipe creation, barcode scanning, authentication service, TRMNL integration, or deployment automation is included. Product search fetches the catalog server-side and returns at most 30 matches. Concurrent edits follow Grocy's existing last-write behavior. There is no automatic polling, midnight rollover, or unit-conversion selector. Manual accessibility review and actual-Grocy verification remain release checks.
 
 This project is independently developed and is not officially affiliated with Grocy.
 

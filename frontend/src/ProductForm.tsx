@@ -1,8 +1,9 @@
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import type { FormEvent } from 'react'
 import type { NewProduct, ProductDetails, ProductFields, ProductSetup } from './api'
 import { key } from './productNames'
 import useUnsavedChanges from './useUnsavedChanges'
+import { asString, clearSessionDraft, useSessionDraft } from './sessionDraft'
 
 export default function ProductForm({
   product,
@@ -14,6 +15,7 @@ export default function ProductForm({
   onSave,
   onCancel,
   onChoose,
+  draftKey,
 }: {
   product: ProductDetails | null
   initialName: string
@@ -24,13 +26,26 @@ export default function ProductForm({
   onSave: (entry: NewProduct | ProductFields) => void
   onCancel: () => void
   onChoose: (product: ProductDetails) => void
+  draftKey: string
 }) {
-  const [name, setName] = useState(product?.name ?? initialName)
-  const [unit, setUnit] = useState('')
-  const [location, setLocation] = useState(String(product?.location_id ?? ''))
-  const [minimum, setMinimum] = useState(String(product?.min_stock_amount ?? 0))
-  const [days, setDays] = useState(String(product?.default_best_before_days ?? 0))
-  const [allowSimilar, setAllowSimilar] = useState(false)
+  const initial = {
+    name: product?.name ?? initialName, unit: '', location: String(product?.location_id ?? ''),
+    minimum: String(product?.min_stock_amount ?? 0), days: String(product?.default_best_before_days ?? 0), allowSimilar: false,
+  }
+  const [draft, setDraft] = useSessionDraft(draftKey, initial, value => {
+    if (!value || typeof value !== 'object') return initial
+    const record = value as Record<string, unknown>
+    return { name: asString(record.name, initial.name).slice(0, 200), unit: asString(record.unit),
+      location: asString(record.location, initial.location), minimum: asString(record.minimum, initial.minimum),
+      days: asString(record.days, initial.days), allowSimilar: record.allowSimilar === true }
+  })
+  const { name, unit, location, minimum, days, allowSimilar } = draft
+  const setName = (value: string) => setDraft(previous => ({ ...previous, name: value }))
+  const setUnit = (value: string) => setDraft(previous => ({ ...previous, unit: value }))
+  const setLocation = (value: string) => setDraft(previous => ({ ...previous, location: value }))
+  const setMinimum = (value: string) => setDraft(previous => ({ ...previous, minimum: value }))
+  const setDays = (value: string) => setDraft(previous => ({ ...previous, days: value }))
+  const setAllowSimilar = (value: boolean) => setDraft(previous => ({ ...previous, allowSimilar: value }))
   const formId = useId()
 
   useUnsavedChanges(
@@ -102,7 +117,7 @@ export default function ProductForm({
             <ul className="dup-list">
               {matches.slice(0, 10).map(p => (
                 <li key={p.id}>
-                  <button type="button" className="btn-sm" onClick={() => onChoose(p)}>
+                    <button type="button" className="btn-sm" onClick={() => { clearSessionDraft(draftKey); onChoose(p) }}>
                     Use {p.name}
                     {!p.active ? ' (inactive)' : ''}
                   </button>
@@ -241,7 +256,7 @@ export default function ProductForm({
           >
             Save product
           </button>
-          <button type="button" onClick={onCancel}>
+          <button type="button" onClick={() => { clearSessionDraft(draftKey); onCancel() }}>
             Cancel
           </button>
         </div>

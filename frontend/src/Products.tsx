@@ -4,6 +4,11 @@ import { key } from './productNames'
 import { createProduct, editProduct, getProductCatalog, getProductDetails, getProductSetup, ProductRequestError } from './api'
 import type { NewProduct, ProductDetails, ProductFields, ProductSetup } from './api'
 import './Products.css'
+import { clearSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
+
+function formDraftKey(embedded: boolean, initialName: string, editor: ProductDetails | 'new') {
+  return `products.form.${embedded ? `context.${initialName}` : 'catalog'}.${editor === 'new' ? 'new' : editor.id}`
+}
 
 export default function Products({
   embedded = false,
@@ -13,6 +18,7 @@ export default function Products({
   onBusy,
   onSaved,
   onAddProduct,
+  onInventoryAction,
   revision = 0,
 }: {
   embedded?: boolean
@@ -22,15 +28,30 @@ export default function Products({
   onBusy?: (busy: boolean) => void
   onSaved?: (product: ProductDetails) => void
   onAddProduct?: () => void
+  onInventoryAction?: (product: ProductDetails, action: 'add' | 'consume') => void
   revision?: number
 }) {
   const [catalog, setCatalog] = useState<ProductDetails[]>([])
   const [setup, setSetup] = useState<ProductSetup | null>(null)
   const [query, setQuery] = useState('')
   const [detail, setDetail] = useState<ProductDetails | null>(null)
-  const [editor, setEditor] = useState<ProductDetails | 'new' | null>(embedded ? 'new' : null)
+  const [editor, setEditor] = useSessionDraft<ProductDetails | 'new' | null>(
+    embedded ? `products.inline.${initialName}` : 'products.editor', embedded ? 'new' : null,
+    value => {
+      if (embedded || value === 'new') return 'new'
+      if (!value || typeof value !== 'object') return null
+      const p = value as ProductDetails
+      return Number.isSafeInteger(p.id) && p.id > 0 && typeof p.name === 'string'
+        && typeof p.version === 'string' && /^[0-9a-f]{64}$/.test(p.version)
+        && (p.location_id === null || Number.isSafeInteger(p.location_id))
+        && (p.unit_id === null || Number.isSafeInteger(p.unit_id))
+        && typeof p.min_stock_amount === 'number' && typeof p.default_best_before_days === 'number'
+        ? p : null
+    }
+  )
   const [busy, setBusy] = useState(true)
-  const [locked, setLocked] = useState(false)
+  const [locked, setLocked] = useSessionDraft('products.recovery', false, value => value === true)
+  const startupRecovery = useRef(locked)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [conflict, setConflict] = useState<ProductRequestError | null>(null)
@@ -53,7 +74,7 @@ export default function Products({
     return () => controller.abort()
   }, [revision])
 
-  const load = useCallback(async (keepEditor = false) => {
+  const load = useCallback(async (keepEditor = false, explicit = false) => {
     if (pending.current) return
     pending.current = true
     setBusy(true)
@@ -63,7 +84,7 @@ export default function Products({
       if (active.current) {
         setCatalog(products)
         setSetup(options)
-        setLocked(false)
+        if (explicit || !startupRecovery.current) setLocked(false)
         setConflict(null)
         setDetail(null)
         setConfirmed(null)
@@ -78,7 +99,7 @@ export default function Products({
       pending.current = false
       if (active.current) setBusy(false)
     }
-  }, [])
+  }, [setEditor, setLocked])
 
   useEffect(() => {
     active.current = true
@@ -122,6 +143,8 @@ export default function Products({
   async function save(fields: NewProduct | ProductFields) {
     if (pending.current || locked || !editor) return
     pending.current = true
+    saveSessionDraftNow('products.recovery', true)
+    setLocked(true)
     setBusy(true)
     onBusy?.(true)
     setError('')
@@ -135,10 +158,12 @@ export default function Products({
       // Both the write response and catalog reload must succeed before offering another write.
       const products = await getProductCatalog()
       if (active.current) {
+        clearSessionDraft(formDraftKey(embedded, initialName, editor))
         setCatalog(products)
         setDetail(saved)
         setEditor(null)
         setConfirmed(saved)
+        setLocked(false)
         onSaved?.(saved)
         setStatus('Product saved. Nothing was added to your cupboards or shopping list.')
       }
@@ -150,7 +175,7 @@ export default function Products({
             : new ProductRequestError('Unable to confirm your change. Refresh products before saving again.')
         setError(failure.message)
         setConflict(failure)
-        if (!['duplicate', 'similar', 'validation', 'configuration'].includes(failure.code)) setLocked(true)
+        setLocked(!['duplicate', 'similar', 'validation', 'configuration'].includes(failure.code))
       }
     } finally {
       pending.current = false
@@ -172,7 +197,7 @@ export default function Products({
       {embedded && (locked || !setup || detail) && (
         <div className="product-actions">
           {!busy && locked && (
-            <button type="button" className="btn-sm" onClick={() => void load(true)}>
+            <button type="button" className="btn-sm" onClick={() => void load(true, true)}>
               Refresh products
             </button>
           )}
@@ -191,6 +216,9 @@ export default function Products({
           <p>{error}</p>
           {locked && <p>Saving is paused until Refresh products succeeds. Review the current list before trying again.</p>}
         </div>
+      )}
+      {locked && !error && (
+        <p className="message" role="alert">A previous product change could not be confirmed. Refresh products and check the catalog before saving again.</p>
       )}
 
       {conflict?.matches.length ? (
@@ -227,6 +255,7 @@ export default function Products({
           disabled={disabled}
           similarRequired={conflict?.code === 'similar'}
           onSave={fields => void save(fields)}
+          draftKey={formDraftKey(embedded, initialName, editor)}
           onCancel={() => {
             if (embedded) onCancel?.()
             else setEditor(null)
@@ -288,6 +317,14 @@ export default function Products({
               >
                 Edit product
               </button>
+              {!embedded && detail.active && detail.unit_id && onInventoryAction && (
+                <>
+                  <button type="button" className="btn-sm" disabled={disabled}
+                    onClick={() => onInventoryAction(detail, 'add')}>I bought some</button>
+                  <button type="button" className="btn-sm" disabled={disabled}
+                    onClick={() => onInventoryAction(detail, 'consume')}>I used some</button>
+                </>
+              )}
               {embedded && detail.active && (
                 <button type="button" className="primary btn-sm" disabled={disabled} onClick={() => onChoose?.(detail)}>
                   {confirmed ? 'Continue with this product' : 'Use this product'}
@@ -364,7 +401,7 @@ export default function Products({
           <p className="header-strip-sub">Save the things your household uses, and where you keep them.</p>
         </div>
         <div className="header-strip-actions">
-          <button type="button" className="btn-sm" disabled={busy} onClick={() => void load(false)}>
+          <button type="button" className="btn-sm" disabled={busy} onClick={() => void load(true, true)}>
             Refresh products
           </button>
         </div>

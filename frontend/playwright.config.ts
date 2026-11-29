@@ -13,6 +13,8 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:15173',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
+    // Optional system Chromium for isolated environments without browser downloads.
+    ...(process.env.E2E_CHROMIUM_PATH ? { launchOptions: { executablePath: process.env.E2E_CHROMIUM_PATH } } : {}),
   },
   projects: [
     { name: 'desktop-chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 900 } } },

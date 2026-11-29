@@ -1,9 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { addMeal, formatDay, getMeals, removeMeal, searchRecipes, shiftDate, updateMeal } from './api'
 import type { MealChanges, MealWeek, PlannedMeal, RecipeOption } from './api'
 import './Meals.css'
 import useUnsavedChanges from './useUnsavedChanges'
+import { asString, clearSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
+
+type DinnerDraft = { day: string; query: string; recipe: RecipeOption | null; servings: string }
+function normalizeDinnerDraft(value: unknown, initial: DinnerDraft): DinnerDraft {
+  if (!value || typeof value !== 'object') return initial
+  const item = value as Record<string, unknown>
+  const candidate = item.recipe && typeof item.recipe === 'object' ? item.recipe as Record<string, unknown> : null
+  const recipe = candidate && Number.isSafeInteger(candidate.id) && Number(candidate.id) > 0 && typeof candidate.name === 'string'
+    ? { id: Number(candidate.id), name: candidate.name, base_servings: typeof candidate.base_servings === 'number' ? candidate.base_servings : null }
+    : null
+  const day = asString(item.day, initial.day)
+  return { day: /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : initial.day, query: asString(item.query).slice(0, 100), recipe, servings: asString(item.servings, initial.servings) }
+}
 
 function DinnerForm({
   initialDay,
@@ -18,15 +31,17 @@ function DinnerForm({
   save: (changes: MealChanges) => void
   cancel: () => void
 }) {
-  const [day, setDay] = useState(initialDay)
-  const [query, setQuery] = useState('')
+  const draftKey = `meals.form.${entry?.id ?? `new.${initialDay}`}`
+  const initialDraft: DinnerDraft = { day: initialDay, query: '', recipe: entry?.recipe_id ? { id: entry.recipe_id, name: entry.name, base_servings: null } : null, servings: String(entry?.recipe_servings ?? 1) }
+  const [draft, setDraft] = useSessionDraft(draftKey, initialDraft, value => normalizeDinnerDraft(value, initialDraft))
+  const { day, query, recipe, servings } = draft
+  const setDay = (value: string) => setDraft(previous => ({ ...previous, day: value }))
+  const setQuery = (value: string) => setDraft(previous => ({ ...previous, query: value }))
+  const setRecipe = (value: RecipeOption | null) => setDraft(previous => ({ ...previous, recipe: value }))
+  const setServings = (value: string) => setDraft(previous => ({ ...previous, servings: value }))
   const [results, setResults] = useState<RecipeOption[]>([])
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState('')
-  const [recipe, setRecipe] = useState<RecipeOption | null>(
-    entry?.recipe_id ? { id: entry.recipe_id, name: entry.name, base_servings: null } : null
-  )
-  const [servings, setServings] = useState(String(entry?.recipe_servings ?? 1))
 
   useUnsavedChanges(Boolean(query || day !== initialDay || servings !== String(entry?.recipe_servings ?? 1)))
 
@@ -59,7 +74,7 @@ function DinnerForm({
     if (!entry || recipe.id !== entry.recipe_id) changes.recipe_id = recipe.id
     if (!entry || Number(servings) !== entry.recipe_servings) changes.recipe_servings = Number(servings)
     if (Object.keys(changes).length) save(changes)
-    else cancel()
+    else { clearSessionDraft(draftKey); cancel() }
   }
 
   return (
@@ -135,7 +150,7 @@ function DinnerForm({
           <button className="primary btn-sm" disabled={!recipe || searching} type="submit">
             Save dinner
           </button>
-          <button type="button" className="btn-sm" onClick={cancel}>
+          <button type="button" className="btn-sm" onClick={() => { clearSessionDraft(draftKey); cancel() }}>
             Cancel
           </button>
         </div>
@@ -147,15 +162,25 @@ function DinnerForm({
 export default function Meals() {
   const [week, setWeek] = useState<MealWeek | null>(null)
   const [busy, setBusy] = useState(true)
-  const [locked, setLocked] = useState(false)
+  const [locked, setLocked] = useSessionDraft('meals.recovery', false, value => value === true)
+  const startupRecovery = useRef(locked)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [editor, setEditor] = useState<{ day: string; entry: PlannedMeal | null } | null>(null)
+  const [editor, setEditor] = useSessionDraft<{ day: string; entry: PlannedMeal | null } | null>('meals.editor', null, value => {
+    if (!value || typeof value !== 'object') return null
+    const item = value as { day?: unknown; entry?: unknown }
+    if (typeof item.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.day)) return null
+    const entry = item.entry && typeof item.entry === 'object' && Number.isSafeInteger((item.entry as PlannedMeal).id)
+      ? item.entry as PlannedMeal : null
+    return { day: item.day, entry }
+  })
+  const [period, setPeriod] = useSessionDraft('meals.period', '', value => asString(value))
+  const initialPeriod = useRef(period)
   const [deleting, setDeleting] = useState<number | null>(null)
   const active = useRef(true)
   const inFlight = useRef(false)
 
-  async function load(start?: string) {
+  const load = useCallback(async (start?: string, explicit = false) => {
     if (inFlight.current) return
     inFlight.current = true
     setBusy(true)
@@ -164,8 +189,8 @@ export default function Meals() {
       const next = await getMeals(start)
       if (active.current) {
         setWeek(next)
-        setLocked(false)
-        setEditor(null)
+        setPeriod(next.start)
+        if (explicit || !startupRecovery.current) setLocked(false)
         setDeleting(null)
       }
     } catch (e) {
@@ -177,28 +202,30 @@ export default function Meals() {
       inFlight.current = false
       if (active.current) setBusy(false)
     }
-  }
+  }, [setPeriod, setLocked])
 
   useEffect(() => {
     active.current = true
-    const timer = setTimeout(() => void load(), 0)
+    const timer = setTimeout(() => void load(initialPeriod.current || undefined), 0)
     return () => {
       clearTimeout(timer)
       active.current = false
     }
-  }, [])
+  }, [load])
 
   function changeWeek(start?: string) {
-    if (editor) {
+    if (editor && !locked) {
       setNotice('Save or cancel your dinner before changing the week or refreshing.')
       return
     }
-    void load(start)
+    void load(start, true)
   }
 
   async function mutate(operation: () => Promise<unknown>) {
     if (inFlight.current || locked) return
     inFlight.current = true
+    saveSessionDraftNow('meals.recovery', true)
+    setLocked(true)
     setBusy(true)
     setError('')
     setNotice('')
@@ -206,7 +233,9 @@ export default function Meals() {
       await operation()
       const next = await getMeals(week?.start)
       if (active.current) {
+        if (editor) clearSessionDraft(`meals.form.${editor.entry?.id ?? `new.${editor.day}`}`)
         setWeek(next)
+        setLocked(false)
         setEditor(null)
         setDeleting(null)
         setNotice('Dinners updated.')
@@ -214,7 +243,6 @@ export default function Meals() {
     } catch (e) {
       if (active.current) {
         setLocked(true)
-        setEditor(null)
         setDeleting(null)
         setError((e as Error).message)
       }
@@ -248,6 +276,9 @@ export default function Meals() {
         <p role="alert" className="message error">
           {error} Editing is paused until Refresh dinners succeeds.
         </p>
+      )}
+      {locked && !error && (
+        <p role="alert" className="message">A previous dinner change may have completed. Refresh dinners and compare the plan before making another change.</p>
       )}
       <div className="meal-status" role="status" aria-live="polite">
         {busy ? 'Loading dinners...' : notice}

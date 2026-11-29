@@ -280,12 +280,17 @@ main {
 
 .stock li {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   padding: 10px 0;
   border-bottom: 1px solid var(--border-soft);
 }
+
+.stock li > .btn-sm { margin-left: auto; }
+
+.workflow-return { margin: 0 0 12px var(--pad-panel); }
 
 .stock li:last-child {
   border-bottom: 0;

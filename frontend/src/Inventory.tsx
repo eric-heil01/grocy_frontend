@@ -1,10 +1,12 @@
-﻿import { useEffect, useRef, useState } from 'react'
+﻿import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { addStock, consumeStock, formatDay, getInventory, getStockDetails, InventoryRequestError } from './api'
 import type { InventoryOverview, ProductOption, StockAdd, StockConsume, StockDetails, StockEntry } from './api'
-import type { StockPrefill } from './App'
 import ProductPicker from './ProductPicker'
 import useUnsavedChanges from './useUnsavedChanges'
+import { asProduct, asString, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
+import type { InventoryHandoff, WorkflowOrigin } from './workflows'
+import { validAmount } from './workflows'
 import './Inventory.css'
 
 type Review =
@@ -38,32 +40,38 @@ export default function Inventory({
   onProductCreated,
   prefill,
   onPrefillHandled,
+  onShopFor,
+  onReturn,
 }: {
   productRevision: number
   onProductCreated: () => void
-  prefill?: StockPrefill | null
+  prefill?: InventoryHandoff | null
   onPrefillHandled?: () => void
+  onShopFor?: (product: ProductOption) => void
+  onReturn?: (origin: WorkflowOrigin) => void
 }) {
   const [inventory, setInventory] = useState<InventoryOverview | null>(null)
-  const [mode, setMode] = useState<'browse' | 'add' | 'consume'>('browse')
+  const [mode, setMode] = useSessionDraft<'browse' | 'add' | 'consume'>('inventory.mode', 'browse', value => value === 'add' || value === 'consume' ? value : 'browse')
   const [search, setSearch] = useState('')
-  const [query, setQuery] = useState('')
-  const [product, setProduct] = useState<ProductOption | null>(null)
+  const [query, setQuery] = useSessionDraft('inventory.query', '', value => asString(value).slice(0, 100))
+  const [product, setProduct] = useSessionDraft<ProductOption | null>('inventory.product', null, asProduct)
   const [details, setDetails] = useState<StockDetails | null>(null)
-  const [amount, setAmount] = useState('1')
-  const [location, setLocation] = useState('')
-  const [due, setDue] = useState('')
-  const [never, setNever] = useState(false)
-  const [note, setNote] = useState('')
-  const [batch, setBatch] = useState('')
+  const [amount, setAmount] = useSessionDraft('inventory.amount', '1', value => asString(value, '1'))
+  const [location, setLocation] = useSessionDraft('inventory.location', '', value => asString(value))
+  const [due, setDue] = useSessionDraft('inventory.due', '', value => asString(value))
+  const [never, setNever] = useSessionDraft('inventory.never', false, value => value === true)
+  const [note, setNote] = useSessionDraft('inventory.note', '', value => asString(value).slice(0, 2000))
+  const [batch, setBatch] = useSessionDraft('inventory.batch', '', value => asString(value))
   const [busy, setBusy] = useState(true)
   const [productBusy, setProductBusy] = useState(false)
-  const [locked, setLocked] = useState(false)
+  const [locked, setLocked] = useSessionDraft('inventory.recovery', false, value => value === true)
+  const [recoveryNote, setRecoveryNote] = useSessionDraft('inventory.recoveryNote', '', value => asString(value).slice(0, 350))
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [review, setReview] = useState<Review | null>(null)
   const [lastAttempt, setLastAttempt] = useState<Review | null>(null)
-  const [pendingPrefill, setPendingPrefill] = useState<StockPrefill | null>(null)
+  const [pendingPrefill, setPendingPrefill] = useState<InventoryHandoff | null>(null)
+  const [returnOrigin, setReturnOrigin] = useState<WorkflowOrigin | null>(null)
 
   const pending = useRef(false)
   const confirmButton = useRef<HTMLButtonElement>(null)
@@ -89,7 +97,7 @@ export default function Inventory({
         if (!controller.signal.aborted) setBusy(false)
       })
     return () => controller.abort()
-  }, [])
+  }, [setLocked])
 
   useEffect(() => {
     if (!product) return
@@ -97,7 +105,11 @@ export default function Inventory({
     getStockDetails(product.id, controller.signal)
       .then(result => {
         setDetails(result)
+        if (product.name !== result.product.name || product.unit_id !== result.product.unit_id || product.unit_name !== result.product.unit_name) {
+          setProduct({ id: result.product.id, name: result.product.name, unit_id: result.product.unit_id, unit_name: result.product.unit_name })
+        }
         setLocation(previous => previous || String(result.product.default_location_id ?? ''))
+        setBatch(previous => previous && !result.product.entries.some(entry => String(entry.id) === previous) ? '' : previous)
       })
       .catch(() => {
         if (!controller.signal.aborted) {
@@ -106,18 +118,18 @@ export default function Inventory({
         }
       })
     return () => controller.abort()
-  }, [product, productRevision])
+  }, [product, productRevision, setProduct, setLocation, setBatch, setLocked])
 
   useEffect(() => {
     if (review) confirmButton.current?.focus()
   }, [review])
 
-  function applyPrefill(next: StockPrefill) {
-    setMode('add')
+  const applyPrefill = useCallback((next: InventoryHandoff) => {
+    setMode(next.action)
     setQuery(next.product.name)
     setProduct(next.product)
     setDetails(null)
-    setAmount(String(next.amount > 0 ? next.amount : 1))
+    setAmount(validAmount(next.amount) ? String(next.amount) : '')
     setLocation('')
     setDue('')
     setNever(false)
@@ -126,15 +138,18 @@ export default function Inventory({
     setReview(null)
     setError('')
     setPendingPrefill(null)
-    setStatus(`Ready to record ${next.amount} ${next.product.unit_name ?? 'units'} of ${next.product.name}. Choose the storage place and package date, then review.`)
+    setReturnOrigin(next.origin)
+    setStatus(validAmount(next.amount)
+      ? `Ready to record ${next.amount} ${next.product.unit_name ?? 'units'} of ${next.product.name}. Check the storage place and package date, then review.`
+      : `Ready to ${next.action === 'add' ? 'record purchased' : 'record used'} ${next.product.name}. Enter the amount and review before saving.`)
     requestAnimationFrame(() => formHeading.current?.focus())
-  }
+  }, [setMode, setQuery, setProduct, setAmount, setLocation, setDue, setNever, setNote, setBatch])
 
   useEffect(() => {
-    if (!prefill || prefill.id === lastPrefillId.current) return
+    if (!prefill || prefill.requestId === lastPrefillId.current) return
     const timer = setTimeout(() => {
-      if (prefill.id === lastPrefillId.current) return
-      lastPrefillId.current = prefill.id
+      if (prefill.requestId === lastPrefillId.current) return
+      lastPrefillId.current = prefill.requestId
       if (hasDraft) {
         setPendingPrefill(prefill)
       } else {
@@ -143,7 +158,7 @@ export default function Inventory({
       onPrefillHandled?.()
     }, 0)
     return () => clearTimeout(timer)
-  }, [prefill, hasDraft, onPrefillHandled])
+  }, [prefill, hasDraft, onPrefillHandled, applyPrefill])
 
   function choose(nextQuery: string, next: ProductOption | null) {
     setQuery(nextQuery)
@@ -242,6 +257,9 @@ export default function Inventory({
     setError('')
     setStatus('')
     setLastAttempt(review)
+    saveSessionDraftNow('inventory.recovery', true)
+    setLocked(true)
+    setRecoveryNote(`${review.action === 'add' ? 'Adding' : 'Using'} ${review.entry.amount} ${review.unit} of ${review.name} at ${review.location}`)
     let saved = false
     try {
       if (review.action === 'add') await addStock(review.id, review.entry)
@@ -251,8 +269,10 @@ export default function Inventory({
       const current = await getStockDetails(review.id)
       setInventory(next)
       setDetails(current)
+      setLocked(false)
       setReview(null)
       setLastAttempt(null)
+      setRecoveryNote('')
       setBatch('')
       setStatus(
         `${review.action === 'add' ? 'Added' : 'Used'} ${review.entry.amount} ${review.unit} of ${review.name}. You now have ${current.product.amount} ${current.product.unit_name ?? 'units'}.`
@@ -269,6 +289,7 @@ export default function Inventory({
       setReview(null)
       setLocked(!known || saved)
       if (known && !saved) setLastAttempt(null)
+      if (known && !saved) setRecoveryNote('')
       setError(
         saved
           ? 'Your change was saved, but inventory could not be reloaded. Refresh inventory and check the quantity before making another change.'
@@ -322,6 +343,12 @@ export default function Inventory({
         </div>
       </div>
 
+      {returnOrigin && onReturn && (
+        <button type="button" className="btn-sm workflow-return" onClick={() => onReturn(returnOrigin)}>
+          Return to {returnOrigin === '#groceries' ? 'groceries' : 'products'}
+        </button>
+      )}
+
       <div className="inv-toolbar">
         <nav className="seg-box inventory-actions" aria-label="Inventory activities">
           <button
@@ -356,7 +383,7 @@ export default function Inventory({
           <p>
             You already have an unsaved inventory draft. Replace it with{' '}
             <strong>
-              {pendingPrefill.amount} {pendingPrefill.product.unit_name ?? 'units'} of {pendingPrefill.product.name}
+              {validAmount(pendingPrefill.amount) ? `${pendingPrefill.amount} ${pendingPrefill.product.unit_name ?? 'units'} of ` : ''}{pendingPrefill.product.name}
             </strong>
             ?
           </p>
@@ -388,6 +415,12 @@ export default function Inventory({
             Check your previous change: {lastAttempt.action === 'add' ? 'adding' : 'using'}{' '}
             {lastAttempt.entry.amount} {lastAttempt.unit} of {lastAttempt.name}, {lastAttempt.location}.
           </p>
+        </aside>
+      )}
+      {recoveryNote && !lastAttempt && (
+        <aside className="message" role="alert">
+          A previous stock change may have completed: {recoveryNote}. Refresh inventory and compare the quantities before recording another change.
+          {!locked && <button type="button" className="btn-sm" onClick={() => setRecoveryNote('')}>I reviewed this change</button>}
         </aside>
       )}
 
@@ -436,6 +469,9 @@ export default function Inventory({
                         }}
                       >
                         <option value="">Choose a product</option>
+                        {product && !inventory?.products.some(p => p.id === product.id) && (
+                          <option value={product.id}>{product.name} (not currently stocked)</option>
+                        )}
                         {inventory?.products.map(p => (
                           <option key={p.id} value={p.id}>
                             {p.name} ({p.amount} {p.unit_name})
@@ -463,6 +499,9 @@ export default function Inventory({
                           {mode === 'consume' && (
                             <fieldset className="batch-fieldset">
                               <legend className="mono-meta">Which batch did you use?</legend>
+                              {!details.product.entries.some(entry => entry.selectable) && (
+                                <p className="message">There is no selectable stock for this product. Choose a stocked product or manage the special batch in Grocy.</p>
+                              )}
                               <small className="batch-help">
                                 Tap the exact place and package you used. Other batches stay unchanged.
                               </small>
@@ -597,7 +636,7 @@ export default function Inventory({
                       ref={reviewButton}
                       className="primary"
                       type="submit"
-                      disabled={!details || Boolean(details.product.manage_reason)}
+                      disabled={!details || Boolean(details.product.manage_reason) || (mode === 'consume' && !selectedBatch)}
                     >
                       Review {mode === 'add' ? 'addition' : 'use'}
                     </button>
@@ -785,6 +824,13 @@ export default function Inventory({
                     >
                       I used some
                     </button>
+                    {onShopFor && item.unit_id && !item.manage_reason && (
+                      <button type="button" className="btn-sm" disabled={busy || productBusy}
+                        onClick={() => onShopFor({ id: item.id, name: item.name, unit_id: item.unit_id, unit_name: item.unit_name })}
+                        aria-label={`Add ${item.name} to groceries`}>
+                        Add to groceries
+                      </button>
+                    )}
                   </div>
                 </li>
               )

@@ -318,6 +318,11 @@
   color: var(--accent-ink);
 }
 
+.canister-foot button[aria-label^='Add '][aria-label$=' to groceries'] {
+  grid-column: 1 / -1;
+  border-top: var(--border-w) solid var(--border-strong);
+}
+
 .empty-panel .empty {
   display: flex;
   flex-direction: column;

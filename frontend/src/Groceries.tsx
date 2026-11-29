@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, RefObject } from 'react'
-import { addGroceryItem, getGroceryEntries, getGroceryLists, removeGroceryItem, updateGroceryItem } from './api'
+import { addGroceryItem, getGroceryEntries, getGroceryLists, getProductDetails, removeGroceryItem, updateGroceryItem } from './api'
 import type { GroceryCreate, GroceryEntries, GroceryItem, GroceryLists, ProductOption } from './api'
 import './Groceries.css'
 import ProductPicker from './ProductPicker'
 import useUnsavedChanges from './useUnsavedChanges'
+import { asProduct, asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
+import type { GroceryHandoff, WorkflowOrigin } from './workflows'
+import { validAmount } from './workflows'
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Unable to complete the request. Please refresh the list.'
@@ -12,6 +15,20 @@ function errorMessage(error: unknown) {
 
 type Mutation = (operation: () => Promise<unknown>, message: string, afterSave?: () => void) => Promise<void>
 type GroceryDraft = { mode: 'product' | 'text'; query: string; product: ProductOption | null; amount: string; note: string }
+function normalizeDrafts(value: unknown): Record<number, GroceryDraft> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const result: Record<number, GroceryDraft> = {}
+  for (const [key, input] of Object.entries(value)) {
+    if (!Number.isSafeInteger(Number(key)) || Number(key) <= 0 || !input || typeof input !== 'object') continue
+    const draft = input as Record<string, unknown>
+    result[Number(key)] = {
+      mode: draft.mode === 'text' ? 'text' : 'product',
+      query: asString(draft.query).slice(0, 100), product: asProduct(draft.product),
+      amount: asString(draft.amount, '1'), note: asString(draft.note).slice(0, 2000),
+    }
+  }
+  return result
+}
 type AddItemProps = {
   listName: string
   productRevision: number
@@ -161,10 +178,19 @@ function ItemRow({
   mutate: Mutation
   onPutAway?: (product: ProductOption, amount: number) => void
 }) {
-  const [editing, setEditing] = useState(false)
-  const [amount, setAmount] = useState(String(item.amount ?? 1))
-  const [note, setNote] = useState(item.note ?? '')
+  const editKey = `groceries.edit.${item.list_id}.${item.id}`
+  const restoredInput = useMemo(() => {
+    const restored = readSessionDraft(editKey)
+    return restored && typeof restored === 'object' ? restored as Record<string, unknown> : null
+  }, [editKey])
+  const [editing, setEditing] = useState(restoredInput?.editing === true)
+  const [amount, setAmount] = useState(asString(restoredInput?.amount, String(item.amount ?? 1)))
+  const [note, setNote] = useState(asString(restoredInput?.note, item.note ?? ''))
   const [removing, setRemoving] = useState(false)
+  useEffect(() => {
+    if (editing) saveSessionDraftNow(editKey, { editing: true, amount, note })
+    else clearSessionDraft(editKey)
+  }, [editing, amount, note, editKey])
   useUnsavedChanges(editing && (amount !== String(item.amount ?? 1) || note !== (item.note ?? '')))
 
   const canPutAway = Boolean(item.done && item.product_id && item.unit_id && onPutAway)
@@ -249,9 +275,10 @@ function ItemRow({
               setEditing(false)
               return
             }
-            void mutate(() => updateGroceryItem(item.list_id, item.id, changes), 'Item updated.', () =>
+            void mutate(() => updateGroceryItem(item.list_id, item.id, changes), 'Item updated.', () => {
               setEditing(false)
-            )
+              clearSessionDraft(editKey)
+            })
           }}
         >
           <fieldset disabled={disabled}>
@@ -284,7 +311,7 @@ function ItemRow({
               <button className="primary btn-sm" type="submit">
                 Save changes
               </button>
-              <button type="button" className="btn-sm" onClick={() => setEditing(false)}>
+              <button type="button" className="btn-sm" onClick={() => { setEditing(false); clearSessionDraft(editKey) }}>
                 Cancel
               </button>
               <button className="remove btn-sm" type="button" onClick={() => setRemoving(true)}>
@@ -299,7 +326,7 @@ function ItemRow({
                     className="remove btn-sm"
                     type="button"
                     onClick={() => {
-                      void mutate(() => removeGroceryItem(item.list_id, item.id), 'Item removed.')
+                      void mutate(() => removeGroceryItem(item.list_id, item.id), 'Item removed.', () => clearSessionDraft(editKey))
                     }}
                   >
                     Yes, remove
@@ -321,41 +348,75 @@ export default function Groceries({
   productRevision,
   onProductCreated,
   onPutAway,
+  prefill,
+  onPrefillHandled,
+  onReturn,
 }: {
   productRevision: number
   onProductCreated: () => void
   onPutAway?: (product: ProductOption, amount: number) => void
+  prefill?: GroceryHandoff | null
+  onPrefillHandled?: () => void
+  onReturn?: (origin: WorkflowOrigin) => void
 }) {
-  const [drafts, setDrafts] = useState<Record<number, GroceryDraft>>({})
+  const [drafts, setDrafts] = useSessionDraft<Record<number, GroceryDraft>>('groceries.items', {}, normalizeDrafts)
   useUnsavedChanges(Object.values(drafts).some(draft => Boolean(draft.query || draft.note || draft.amount !== '1')))
   const [productBusy, setProductBusy] = useState(false)
   const [catalog, setCatalog] = useState<GroceryLists | null>(null)
-  const [selected, setSelected] = useState<number | null>(null)
+  const [selected, setSelected] = useSessionDraft<number | null>('groceries.list', null, value => Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : null)
+  const [pendingPrefill, setPendingPrefill] = useState<GroceryHandoff | null>(null)
+  const [activeHandoff, setActiveHandoff] = useState<GroceryHandoff | null>(null)
+  const [returnOrigin, setReturnOrigin] = useState<WorkflowOrigin | null>(null)
+  const [draftEpoch, setDraftEpoch] = useState(0)
+  const lastPrefillId = useRef<number | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
 
   const cacheDraft = useCallback(
     (draft: GroceryDraft) => {
       if (selected !== null) setDrafts(previous => ({ ...previous, [selected]: draft }))
     },
-    [selected]
+    [selected, setDrafts]
   )
 
   const [entries, setEntries] = useState<GroceryEntries | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const mutationLock = useRef(false)
-  const [needsRefresh, setNeedsRefresh] = useState(false)
+  const [needsRefresh, setNeedsRefresh] = useSessionDraft('groceries.recovery', false, value => value === true)
+  const explicitRefresh = useRef(false)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [reload, setReload] = useState(0)
   const [catalogAttempt, setCatalogAttempt] = useState(0)
+
+  const selectedProductId = selected === null ? null : drafts[selected]?.product?.id ?? null
+  useEffect(() => {
+    if (selected === null || selectedProductId === null) return
+    const controller = new AbortController()
+    getProductDetails(selectedProductId, controller.signal)
+      .then(current => {
+        setDrafts(previous => {
+          const original = previous[selected]
+          if (original?.product?.id !== selectedProductId) return previous
+          const updated = current.active && current.unit_id
+            ? { id: current.id, name: current.name, unit_id: current.unit_id, unit_name: current.unit_name }
+            : null
+          if (updated && original.product.name === updated.name && original.product.unit_id === updated.unit_id && original.product.unit_name === updated.unit_name) return previous
+          return { ...previous, [selected]: { ...original, query: updated?.name ?? original.query, product: updated } }
+        })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setStatus('Check this product selection before adding. Product details could not be verified.')
+      })
+    return () => controller.abort()
+  }, [selected, selectedProductId, setDrafts])
 
   useEffect(() => {
     const controller = new AbortController()
     getGroceryLists(controller.signal)
       .then(result => {
         setCatalog(result)
-        setSelected(result.default_list_id ?? result.lists[0]?.id ?? null)
+        setSelected(previous => result.lists.some(list => list.id === previous) ? previous : result.default_list_id ?? result.lists[0]?.id ?? null)
         if (result.lists.length === 0) setLoading(false)
       })
       .catch(err => {
@@ -365,7 +426,36 @@ export default function Groceries({
         }
       })
     return () => controller.abort()
-  }, [catalogAttempt])
+  }, [catalogAttempt, setSelected])
+
+  const applyPrefill = useCallback((next: GroceryHandoff) => {
+    if (selected === null) return
+    const amount = validAmount(next.suggestedAmount) ? String(next.suggestedAmount) : ''
+    setDrafts(previous => ({ ...previous, [selected]: { mode: 'product', query: next.product.name, product: next.product, amount, note: '' } }))
+    setDraftEpoch(n => n + 1)
+    setPendingPrefill(null)
+    setActiveHandoff(next)
+    setReturnOrigin(next.origin)
+    setStatus(validAmount(next.suggestedAmount)
+      ? `Grocy reports ${next.suggestedAmount} missing. Review this amount and your shopping list before adding ${next.product.name}.`
+      : `Choose how much ${next.product.name} to buy, then review the shopping list before adding.`)
+    requestAnimationFrame(() => searchInputRef.current?.focus())
+  }, [selected, setDrafts])
+
+  useEffect(() => {
+    if (!prefill || selected === null || prefill.requestId === lastPrefillId.current) return
+    const timer = setTimeout(() => {
+      if (prefill.requestId === lastPrefillId.current) return
+      lastPrefillId.current = prefill.requestId
+      setReturnOrigin(prefill.origin)
+      const existing = drafts[selected]
+      const dirty = Boolean(existing && (existing.query || existing.product || existing.note || existing.amount !== '1'))
+      if (dirty) setPendingPrefill(prefill)
+      else applyPrefill(prefill)
+      onPrefillHandled?.()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [prefill, selected, drafts, onPrefillHandled, applyPrefill])
 
   useEffect(() => {
     if (selected === null) return
@@ -373,7 +463,10 @@ export default function Groceries({
     getGroceryEntries(selected, controller.signal)
       .then(result => {
         setEntries(result)
-        setNeedsRefresh(false)
+        if (explicitRefresh.current) {
+          setNeedsRefresh(false)
+          explicitRefresh.current = false
+        }
       })
       .catch(err => {
         if (!controller.signal.aborted) {
@@ -386,10 +479,11 @@ export default function Groceries({
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [selected, reload])
+  }, [selected, reload, setNeedsRefresh])
 
   function refresh() {
     if (mutationLock.current) return
+    explicitRefresh.current = true
     setLoading(true)
     setError('')
     setEntries(null)
@@ -406,6 +500,8 @@ export default function Groceries({
   const mutate: Mutation = async (operation, message, afterSave) => {
     if (mutationLock.current || selected === null || needsRefresh || loading || productBusy) return
     mutationLock.current = true
+    saveSessionDraftNow('groceries.recovery', true)
+    setNeedsRefresh(true)
     setBusy(true)
     setError('')
     setStatus('')
@@ -416,6 +512,7 @@ export default function Groceries({
       afterSave?.()
       const result = await getGroceryEntries(selected)
       setEntries(result)
+      setNeedsRefresh(false)
       setStatus(message)
     } catch (err) {
       setNeedsRefresh(true)
@@ -454,12 +551,18 @@ export default function Groceries({
                 value={selected ?? ''}
                 disabled={busy || productBusy}
                 onChange={event => {
+                  // A suggested product belongs to the destination list the user
+                  // ultimately chooses. Never overwrite that list's existing draft.
+                  if (activeHandoff) {
+                    setPendingPrefill(activeHandoff)
+                    setActiveHandoff(null)
+                  }
                   setSelected(Number(event.target.value))
                   setEntries(null)
                   setLoading(true)
                   setError('')
                   setStatus('')
-                  setNeedsRefresh(false)
+                  // A prior uncertain write must still be reconciled explicitly.
                 }}
               >
                 {catalog.lists.map(list => (
@@ -476,6 +579,21 @@ export default function Groceries({
         </div>
       </div>
 
+      {pendingPrefill && (
+        <aside className="message" aria-label="Incoming grocery product">
+          <p>You have an unfinished grocery item. Replace its inputs with <strong>{pendingPrefill.product.name}</strong>?</p>
+          <div className="edit-actions">
+            <button type="button" className="btn-sm primary" onClick={() => applyPrefill(pendingPrefill)}>Use {pendingPrefill.product.name}</button>
+            <button type="button" className="btn-sm" onClick={() => setPendingPrefill(null)}>Keep current draft</button>
+          </div>
+        </aside>
+      )}
+      {returnOrigin && onReturn && (
+        <button type="button" className="btn-sm workflow-return" onClick={() => onReturn(returnOrigin)}>
+          Return to {returnOrigin === '#' ? 'dashboard' : returnOrigin === '#inventory' ? 'inventory' : 'products'}
+        </button>
+      )}
+
       {error && (
         <div role="alert" className="message error">
           <p>{error}</p>
@@ -483,6 +601,9 @@ export default function Groceries({
             Refresh lists
           </button>
         </div>
+      )}
+      {needsRefresh && !error && (
+        <p className="message" role="alert">A previous grocery change needs review. Refresh the list and check its entries before adding or editing anything else.</p>
       )}
 
       <p className="grocery-status" role="status">
@@ -507,7 +628,7 @@ export default function Groceries({
           <AddItem
             listName={entries?.name ?? 'Shopping list'}
             onProductBusy={setProductBusy}
-            key={selected}
+            key={`${selected}-${draftEpoch}`}
             productRevision={productRevision}
             onProductCreated={onProductCreated}
             initialDraft={drafts[selected]}
