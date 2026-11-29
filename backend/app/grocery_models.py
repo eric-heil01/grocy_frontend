@@ -42,6 +42,7 @@ class ProductOption(BaseModel):
 class GroceryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     product_id: Identifier | None = None
+    expected_unit_id: Identifier | None = None
     amount: Quantity = 1
     note: Note = ""
 

@@ -90,6 +90,8 @@ class GroceryService:
             unit_id = optional_id(product.get("qu_id_stock"))
             if unit_id is None:
                 raise HTTPException(422, "This product has no stock unit configured in Grocy.")
+            if entry.expected_unit_id is not None and entry.expected_unit_id != unit_id:
+                raise HTTPException(409, "The product's stock unit changed.")
             payload["qu_id"] = unit_id
         # Same create path as Grocy's item form: separate entries retain separate notes.
         await self.client.post("objects/shopping_list", payload)

@@ -38,7 +38,7 @@ export interface GroceryItem {
 export interface GroceryEntries {
   id: number; name: string; remaining_items: number; total_items: number; items: GroceryItem[]
 }
-export interface GroceryCreate { product_id: number | null; amount: number; note: string }
+export interface GroceryCreate { product_id: number | null; amount: number; note: string; expected_unit_id?: number }
 export interface GroceryUpdate { amount?: number; note?: string; done?: boolean }
 
 async function groceryRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -46,6 +46,7 @@ async function groceryRequest<T>(path: string, options: RequestInit = {}): Promi
     ...options, headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
   })
   if (!response.ok) {
+    if (response.status === 409) throw new Error('The product changed. Review its current stock unit and quantity before adding.')
     if (response.status === 422) throw new Error('Check the quantity, selected product, and note. Quantities must be greater than zero.')
     if (response.status === 404) throw new Error('That list or item is no longer available. Refresh and try again.')
     throw new Error('Unable to confirm the request. Refresh the list before trying again.')

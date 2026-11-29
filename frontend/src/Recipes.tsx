@@ -128,6 +128,7 @@ export function RecipeDetailView({ id, onPlan, fromMeals }: {
       </div>
       {(recipe || fromMeals) && <div className="meal-actions recipe-plan-actions">
         {recipe && <button className="primary" type="button" onClick={() => onPlan(recipe)}>Plan for dinner</button>}
+        {recipe && <a className="panel-cta" id={`check-ingredients-${id}`} href={`#recipes/${id}/ingredients`}>Check ingredients</a>}
         {fromMeals && <a className="panel-cta" href="#meals">Back to dinners</a>}
       </div>}
       {!recipe ? <ReadFeedback loading="Loading recipe..." error={error} retry={retry} /> : (

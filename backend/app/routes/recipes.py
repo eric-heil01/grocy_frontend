@@ -4,6 +4,7 @@ from app.recipe_creation import CreationStatus, NewRecipe, check_products, get_c
 from app.meal_models import RecipeOption
 from app.recipe_library import RecipeLibrary
 from app.recipe_models import MAX_RECIPE_ID, RecipeDetail
+from app.recipe_requirements import Assessment, assess
 from app.routes.groceries import Client
 
 router = APIRouter(prefix='/api/recipe-library', tags=['Recipe library'])
@@ -42,3 +43,9 @@ async def library(client: Client, q: Annotated[str, Query(max_length=100)] = '')
 @router.get('/{recipe_id}', response_model=RecipeDetail)
 async def detail(recipe_id: Annotated[int, Path(gt=0, le=MAX_RECIPE_ID)], client: Client):
     return await RecipeLibrary(client).detail(recipe_id)
+
+
+@router.get('/{recipe_id}/requirements', response_model=Assessment)
+async def requirements(recipe_id: Annotated[int, Path(gt=0, le=MAX_RECIPE_ID)], client: Client,
+                       servings: Annotated[str | None, Query(max_length=40, pattern=r'^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$')] = None):
+    return await assess(client, recipe_id, servings)

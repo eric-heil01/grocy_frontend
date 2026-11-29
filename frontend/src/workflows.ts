@@ -1,7 +1,14 @@
 import type { ProductOption } from './api'
 
 /** A contextual action carries values only; opening it never performs a write. */
-export type WorkflowOrigin = '#' | '#groceries' | '#inventory' | '#products'
+export type IngredientOrigin = `#recipes/${number}/ingredients`
+export type WorkflowOrigin = '#' | '#groceries' | '#inventory' | '#products' | IngredientOrigin
+
+export function ingredientReviewId(hash: string): number | null {
+  const match = /^#recipes\/([1-9]\d*)\/ingredients$/.exec(hash)
+  const id = match ? Number(match[1]) : NaN
+  return Number.isSafeInteger(id) ? id : null
+}
 
 export interface GroceryHandoff {
   requestId: number

@@ -7,7 +7,7 @@ import ProductPicker from './ProductPicker'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asProduct, asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import type { GroceryHandoff, WorkflowOrigin } from './workflows'
-import { validAmount } from './workflows'
+import { ingredientReviewId, validAmount } from './workflows'
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Unable to complete the request. Please refresh the list.'
@@ -28,6 +28,16 @@ function normalizeDrafts(value: unknown): Record<number, GroceryDraft> {
     }
   }
   return result
+}
+
+function restoreRecipeSuggestion(value: unknown): GroceryHandoff | null {
+  if (!value || typeof value !== 'object') return null
+  const saved = value as Partial<GroceryHandoff>
+  const product = asProduct(saved.product)
+  if (!product || saved.destination !== 'groceries' || !saved.origin || !ingredientReviewId(saved.origin) ||
+      typeof saved.requestId !== 'number' || !Number.isSafeInteger(saved.requestId)) return null
+  return { destination: 'groceries', origin: saved.origin, requestId: saved.requestId, product,
+    ...(validAmount(saved.suggestedAmount) && { suggestedAmount: saved.suggestedAmount }) }
 }
 type AddItemProps = {
   listName: string
@@ -84,7 +94,8 @@ function AddItem({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (disabled || (mode === 'product' && !product)) return
-    await onAdd({ product_id: mode === 'product' ? product!.id : null, amount: Number(amount), note: note.trim() }, reset)
+    await onAdd({ product_id: mode === 'product' ? product!.id : null, amount: Number(amount), note: note.trim(),
+      ...(mode === 'product' && product?.unit_id && { expected_unit_id: product.unit_id }) }, reset)
   }
 
   return (
@@ -364,9 +375,11 @@ export default function Groceries({
   const [productBusy, setProductBusy] = useState(false)
   const [catalog, setCatalog] = useState<GroceryLists | null>(null)
   const [selected, setSelected] = useSessionDraft<number | null>('groceries.list', null, value => Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : null)
-  const [pendingPrefill, setPendingPrefill] = useState<GroceryHandoff | null>(null)
-  const [activeHandoff, setActiveHandoff] = useState<GroceryHandoff | null>(null)
-  const [returnOrigin, setReturnOrigin] = useState<WorkflowOrigin | null>(null)
+  const [pendingPrefill, setPendingPrefill] = useSessionDraft<GroceryHandoff | null>('groceries.incoming', null, restoreRecipeSuggestion)
+  const [activeHandoff, setActiveHandoff] = useSessionDraft<GroceryHandoff | null>('groceries.suggestion', null, restoreRecipeSuggestion)
+  const [returnOrigin, setReturnOrigin] = useSessionDraft<WorkflowOrigin | null>('groceries.return', null, value =>
+    typeof value === 'string' && (['#', '#groceries', '#products', '#inventory'].includes(value) || ingredientReviewId(value))
+      ? value as WorkflowOrigin : null)
   const [draftEpoch, setDraftEpoch] = useState(0)
   const lastPrefillId = useRef<number | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -398,6 +411,9 @@ export default function Groceries({
         setDrafts(previous => {
           const original = previous[selected]
           if (original?.product?.id !== selectedProductId) return previous
+          // Keep the reviewed unit with its amount. The write precondition
+          // rejects it if Grocy has since changed the product's stock unit.
+          if (current.unit_id !== original.product.unit_id) return previous
           const updated = current.active && current.unit_id
             ? { id: current.id, name: current.name, unit_id: current.unit_id, unit_name: current.unit_name }
             : null
@@ -437,31 +453,38 @@ export default function Groceries({
     setActiveHandoff(next)
     setReturnOrigin(next.origin)
     setStatus(validAmount(next.suggestedAmount)
-      ? `Grocy reports ${next.suggestedAmount} missing. Review this amount and your shopping list before adding ${next.product.name}.`
+      ? `${next.suggestedAmount} missing. Review this amount and your shopping list before adding ${next.product.name}.`
       : `Choose how much ${next.product.name} to buy, then review the shopping list before adding.`)
     requestAnimationFrame(() => searchInputRef.current?.focus())
-  }, [selected, setDrafts])
+  }, [selected, setDrafts, setReturnOrigin, setActiveHandoff, setPendingPrefill])
 
   useEffect(() => {
-    if (!prefill || selected === null || prefill.requestId === lastPrefillId.current) return
+    if (!prefill || selected === null || busy || prefill.requestId === lastPrefillId.current) return
     const timer = setTimeout(() => {
       if (prefill.requestId === lastPrefillId.current) return
       lastPrefillId.current = prefill.requestId
       setReturnOrigin(prefill.origin)
+      setActiveHandoff(null)
+      if (ingredientReviewId(prefill.origin)) {
+        setLoading(true)
+        setEntries(null)
+        setReload(n => n + 1)
+      }
       const existing = drafts[selected]
-      const dirty = Boolean(existing && (existing.query || existing.product || existing.note || existing.amount !== '1'))
-      if (dirty) setPendingPrefill(prefill)
+      const dirty = Boolean(existing && (existing.mode === 'text' || existing.query || existing.product || existing.note || existing.amount !== '1'))
+      if (dirty || needsRefresh) setPendingPrefill(prefill)
       else applyPrefill(prefill)
       onPrefillHandled?.()
     }, 0)
     return () => clearTimeout(timer)
-  }, [prefill, selected, drafts, onPrefillHandled, applyPrefill])
+  }, [prefill, selected, busy, needsRefresh, drafts, onPrefillHandled, applyPrefill, setReturnOrigin, setActiveHandoff, setPendingPrefill])
 
   useEffect(() => {
     if (selected === null) return
     const controller = new AbortController()
     getGroceryEntries(selected, controller.signal)
       .then(result => {
+        if (controller.signal.aborted) return
         setEntries(result)
         if (explicitRefresh.current) {
           setNeedsRefresh(false)
@@ -490,11 +513,9 @@ export default function Groceries({
     setStatus('')
     if (!catalog || !entries) {
       setCatalog(null)
-      setSelected(null)
       setCatalogAttempt(n => n + 1)
-    } else {
-      setReload(n => n + 1)
     }
+    if (selected !== null) setReload(n => n + 1)
   }
 
   const mutate: Mutation = async (operation, message, afterSave) => {
@@ -530,6 +551,7 @@ export default function Groceries({
 
   const remainingItems = entries ? entries.items.filter(item => !item.done) : []
   const completedItems = entries ? entries.items.filter(item => item.done) : []
+  const existingProduct = remainingItems.filter(item => item.product_id === selectedProductId && selectedProductId !== null)
 
   return (
     <main tabIndex={-1} className="grocery-page">
@@ -549,7 +571,7 @@ export default function Groceries({
               <select
                 aria-label="Shopping list"
                 value={selected ?? ''}
-                disabled={busy || productBusy}
+                disabled={busy || productBusy || needsRefresh}
                 onChange={event => {
                   // A suggested product belongs to the destination list the user
                   // ultimately chooses. Never overwrite that list's existing draft.
@@ -583,14 +605,14 @@ export default function Groceries({
         <aside className="message" aria-label="Incoming grocery product">
           <p>You have an unfinished grocery item. Replace its inputs with <strong>{pendingPrefill.product.name}</strong>?</p>
           <div className="edit-actions">
-            <button type="button" className="btn-sm primary" onClick={() => applyPrefill(pendingPrefill)}>Use {pendingPrefill.product.name}</button>
+            <button type="button" className="btn-sm primary" disabled={busy || loading || needsRefresh || productBusy} onClick={() => applyPrefill(pendingPrefill)}>Use {pendingPrefill.product.name}</button>
             <button type="button" className="btn-sm" onClick={() => setPendingPrefill(null)}>Keep current draft</button>
           </div>
         </aside>
       )}
       {returnOrigin && onReturn && (
         <button type="button" className="btn-sm workflow-return" onClick={() => onReturn(returnOrigin)}>
-          Return to {returnOrigin === '#' ? 'dashboard' : returnOrigin === '#inventory' ? 'inventory' : 'products'}
+          Return to {ingredientReviewId(returnOrigin) ? 'ingredient review' : returnOrigin === '#' ? 'dashboard' : returnOrigin === '#inventory' ? 'inventory' : 'products'}
         </button>
       )}
 
@@ -609,6 +631,10 @@ export default function Groceries({
       <p className="grocery-status" role="status">
         {busy ? 'Saving and refreshing your list...' : loading ? 'Loading your groceries...' : status}
       </p>
+      {returnOrigin && ingredientReviewId(returnOrigin) && existingProduct.length > 0 && <aside className="message" aria-label="Already on this list">
+        <strong>{existingProduct[0].name} is already on {entries?.name}.</strong>
+        <p>{existingProduct.length} open {existingProduct.length === 1 ? 'entry' : 'entries'}. Add to list creates a separate entry.</p>
+      </aside>}
 
       {catalog?.lists.length === 0 && (
         <section className="panel">
@@ -635,7 +661,7 @@ export default function Groceries({
             onDraftChange={cacheDraft}
             searchInputRef={searchInputRef}
             disabled={busy || loading || needsRefresh || !entries}
-            onAdd={(entry, reset) => mutate(() => addGroceryItem(selected, entry), 'Item added.', reset)}
+            onAdd={(entry, reset) => mutate(() => addGroceryItem(selected, entry), 'Item added.', () => { setActiveHandoff(null); reset() })}
           />
 
           <section

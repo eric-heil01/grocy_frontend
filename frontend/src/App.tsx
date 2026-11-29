@@ -7,6 +7,7 @@ import Meals from './Meals'
 import { RecipeDetailView, RecipeLibrary } from './Recipes'
 import RecipeEditor from './RecipeEditor'
 import EditRecipe from './EditRecipe'
+import IngredientReview from './IngredientReview'
 import Products from './Products'
 import { ProductCreationDialog } from './ProductCreationDialog'
 import AppHeader from './AppHeader'
@@ -16,7 +17,7 @@ import { PreferencesProvider } from './theme/PreferencesContext'
 import { usePreferences } from './theme/usePreferences'
 import type { DashboardSectionId } from './theme/preferences'
 import type { DinnerHandoff, GroceryHandoff, InventoryHandoff, WorkflowOrigin } from './workflows'
-import { asProductOption, restoreDinnerHandoff, validAmount } from './workflows'
+import { asProductOption, ingredientReviewId, restoreDinnerHandoff, validAmount } from './workflows'
 import { useSessionDraft } from './sessionDraft'
 
 function MealNames({ day }: { day: MealDay }) {
@@ -338,7 +339,7 @@ function recipeDetailId(hash: string): number | null {
 
 function currentRoute(): string {
   const hash = window.location.hash
-  return VALID_ROUTES.includes(hash) || recipeDetailId(hash) !== null || editId(hash) !== null ? hash : '#'
+  return VALID_ROUTES.includes(hash) || recipeDetailId(hash) !== null || editId(hash) !== null || ingredientReviewId(hash) !== null ? hash : '#'
 }
 
 function editId(hash: string) {
@@ -389,7 +390,7 @@ function AppShell() {
       '#inventory': 'Inventory',
       '#settings': 'Settings',
     }
-    document.title = `${editId(page) !== null ? 'Edit recipe' : detailId !== null ? 'Recipe details' : titles[page] ?? 'Home'} | Pantrybox`
+    document.title = `${ingredientReviewId(page) ? 'Check ingredients' : editId(page) !== null ? 'Edit recipe' : detailId !== null ? 'Recipe details' : titles[page] ?? 'Home'} | Pantrybox`
 
     const onHashChange = () => {
       if (document.querySelector('dialog[open]')) {
@@ -408,6 +409,7 @@ function AppShell() {
         // Keep the user's place when retracing a recipe browsing session.
         const returnLink = next === '#recipes' && detailId !== null
           ? document.getElementById(`recipe-link-${detailId}`)
+          : ingredientReviewId(page) && recipeDetailId(next) === ingredientReviewId(page) ? document.getElementById(`check-ingredients-${recipeDetailId(next)}`)
           : next === '#meals' && page === '#recipes' ? document.getElementById('browse-recipes')
           : next === '#meals' && detailId ? document.querySelector<HTMLElement>('.meal-page [data-dinner-focus]') ??
             (plannedSource?.recipeId === detailId ? document.getElementById(`planned-recipe-${plannedSource.entryId}`) : null)
@@ -488,7 +490,7 @@ function AppShell() {
             productRevision={productRevision}
             onProductCreated={() => setProductRevision(n => n + 1)}
             onPutAway={(product, amount) => handleInventoryAction(product, 'add', '#groceries', amount)}
-            prefill={groceryHandoff}
+            prefill={page === '#groceries' ? groceryHandoff : null}
             onPrefillHandled={() => setGroceryHandoff(null)}
             onReturn={origin => { window.location.hash = origin }}
           />
@@ -528,6 +530,10 @@ function AppShell() {
         </div>
       )}
       {[...visited].map(route => {
+        const reviewId = ingredientReviewId(route)
+        if (reviewId) return <div key={route} className="screen" hidden={page !== route}>
+          <IngredientReview id={reviewId} active={page === route} onShop={handleGroceryAction} />
+        </div>
         const id = editId(route)
         if (!id) return null
         return <div key={route} className="screen" hidden={page !== route}>

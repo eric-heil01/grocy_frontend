@@ -31,6 +31,8 @@ class MockGrocy:
              'only_check_single_unit_in_stock': '0'},
         ]
         self.nestings = []
+        for row in self.recipe_positions:
+            row.update(round_up=0, not_check_stock_fulfillment=0)
         self.sections = [{'id': '1', 'name': 'Dinner'}, {'id': '2', 'name': 'Lunch'}]
         self.meals = []
         self.requests = []
@@ -42,7 +44,7 @@ class MockGrocy:
             {'id': 202, 'product_id': 10, 'amount': 1, 'location_id': 2, 'best_before_date': '2031-01-01', 'purchased_date': '2026-02-01', 'stock_id': 'batch-cupboard', 'open': 1, 'note': 'Second batch'},
         ]
         for product in self.products:
-            product.update(enable_tare_weight_handling=0, no_own_stock=0, due_type=1)
+            product.update(enable_tare_weight_handling=0, no_own_stock=0, due_type=1, not_check_stock_fulfillment_for_recipes=0)
 
     def __call__(self, request):
         path = request.url.path.removeprefix('/api/')
@@ -56,6 +58,8 @@ class MockGrocy:
             return httpx.Response(self.failure, json={'error_message': 'SECRET upstream body'})
         if path == 'system/config':
             return httpx.Response(200, json=self.config)
+        if path == 'objects/stock' and request.method == 'GET':
+            return httpx.Response(200, json=self.stock)
         if path == 'stock':
             return httpx.Response(200, json=[{'product_id': identifier} for identifier in sorted({r['product_id'] for r in self.stock})])
         if path.startswith('stock/products/'):
@@ -91,7 +95,7 @@ class MockGrocy:
                 assert required <= payload.keys(), 'Missing required fields'
                 record = dict(payload, id=self.next_id)
                 self.next_id += 1
-                record.update(enable_tare_weight_handling=0, no_own_stock=0, due_type=1)
+                record.update(enable_tare_weight_handling=0, no_own_stock=0, due_type=1, not_check_stock_fulfillment_for_recipes=0)
                 self.products.append(record)
                 return httpx.Response(200, json={'created_object_id': record['id']})
         if path == 'objects/quantity_units':
@@ -136,6 +140,7 @@ class MockGrocy:
                 record['description'] = record['description'].replace('&amp;', '&').replace('&gt;', '>').replace('&lt;', '<')
                 self.recipes.append(record)
             else:
+                record.update(round_up=0, not_check_stock_fulfillment=0)
                 self.recipe_positions.append(record)
             return httpx.Response(200, json={'created_object_id': record['id']})
         if path == 'objects/recipes' and request.method == 'GET':
