@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { asProductOption, restoreDinnerHandoff, validAmount } from '../src/workflows.ts'
+import { asProductOption, ingredientReviewId, restoreDinnerHandoff, restoreDinnerReview, validAmount } from '../src/workflows.ts'
 import { asProduct, asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow } from '../src/sessionDraft.ts'
+
+test('dinner review restoration checks the origin and keeps unfinished serving text', () => {
+  const token = '0123456789abcdef'.repeat(2)
+  const saved = { token, source: 'saved', target: '8', recipeId: 17, week: '2028-02-29', servings: '' }
+  assert.deepEqual(restoreDinnerReview({ ...saved, approve: true }), saved)
+  const draft = { ...saved, source: 'draft', target: token, servings: '2.50' }
+  assert.deepEqual(restoreDinnerReview(draft), draft)
+  for (const change of [{ week: '2027-02-29' }, { source: 'draft' }, { recipeId: 0 }, { target: '0' }, { token: 'bad' }])
+    assert.equal(restoreDinnerReview({ ...saved, ...change }), null)
+  assert.equal(ingredientReviewId('#recipes/17/ingredients/dinner/' + token), 17)
+  assert.equal(ingredientReviewId('#recipes/17/ingredients/dinner/8'), null)
+})
 
 test('contextual handoff values require real positive stock-unit amounts', () => {
   assert.equal(validAmount(2.5), true)

@@ -7,7 +7,7 @@ import ProductPicker from './ProductPicker'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asProduct, asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import type { GroceryHandoff, WorkflowOrigin } from './workflows'
-import { ingredientReviewId, validAmount } from './workflows'
+import { ingredientReviewId, restoreRecipeSuggestion, validAmount } from './workflows'
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Unable to complete the request. Please refresh the list.'
@@ -30,15 +30,6 @@ function normalizeDrafts(value: unknown): Record<number, GroceryDraft> {
   return result
 }
 
-function restoreRecipeSuggestion(value: unknown): GroceryHandoff | null {
-  if (!value || typeof value !== 'object') return null
-  const saved = value as Partial<GroceryHandoff>
-  const product = asProduct(saved.product)
-  if (!product || saved.destination !== 'groceries' || !saved.origin || !ingredientReviewId(saved.origin) ||
-      typeof saved.requestId !== 'number' || !Number.isSafeInteger(saved.requestId)) return null
-  return { destination: 'groceries', origin: saved.origin, requestId: saved.requestId, product,
-    ...(validAmount(saved.suggestedAmount) && { suggestedAmount: saved.suggestedAmount }) }
-}
 type AddItemProps = {
   listName: string
   productRevision: number

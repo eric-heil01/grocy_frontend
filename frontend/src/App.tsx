@@ -17,7 +17,8 @@ import { PreferencesProvider } from './theme/PreferencesContext'
 import { usePreferences } from './theme/usePreferences'
 import type { DashboardSectionId } from './theme/preferences'
 import type { DinnerHandoff, GroceryHandoff, InventoryHandoff, WorkflowOrigin } from './workflows'
-import { asProductOption, ingredientReviewId, restoreDinnerHandoff, validAmount } from './workflows'
+import { asProductOption, ingredientReviewId, restoreDinnerHandoff, restoreDinnerReview, restoreRecipeSuggestion, reviewToken, validAmount } from './workflows'
+import type { DinnerReview } from './workflows'
 import { useSessionDraft } from './sessionDraft'
 
 function MealNames({ day }: { day: MealDay }) {
@@ -352,11 +353,20 @@ function AppShell() {
   const [productRevision, setProductRevision] = useState(0)
   const [recipeRevision, setRecipeRevision] = useState(0)
   const [inventoryHandoff, setInventoryHandoff] = useState<InventoryHandoff | null>(null)
-  const [groceryHandoff, setGroceryHandoff] = useState<GroceryHandoff | null>(null)
+  const [groceryHandoff, setGroceryHandoff] = useSessionDraft<GroceryHandoff | null>('groceries.request', null, restoreRecipeSuggestion)
   const [dinnerHandoff, setDinnerHandoff] = useSessionDraft<DinnerHandoff | null>('meals.incoming', null, restoreDinnerHandoff)
   const [planningDetail, setPlanningDetail] = useState<number | null>(null)
   const [plannedSource, setPlannedSource] = useState<{ recipeId: number; day: string; entryId: number } | null>(null)
-  const nextRequest = useRef(0)
+  const nextRequest = useRef(groceryHandoff?.requestId ?? 0)
+  const [reviews, setReviews] = useSessionDraft<Record<string, DinnerReview>>('meals.ingredientReviews', {}, value => {
+    const result: Record<string, DinnerReview> = {}
+    for (const item of Object.values(value && typeof value === 'object' ? value : {})) {
+      const review = restoreDinnerReview(item)
+      if (review) result[review.token] = review
+    }
+    return result
+  })
+  const [returnTask, setReturnTask] = useState<DinnerReview | null>(null)
   const initialLandingApplied = useRef(false)
 
   const [page, setPage] = useState(() => {
@@ -398,6 +408,8 @@ function AppShell() {
         return
       }
       const next = currentRoute()
+      const previousReview = reviews[page.split('/').at(-1) ?? '']
+      setReturnTask(next === '#meals' && previousReview?.recipeId === ingredientReviewId(page) ? previousReview : null)
       if (next !== '#meals' && recipeDetailId(next) === null) {
         setPlannedSource(null)
         setPlanningDetail(null)
@@ -424,7 +436,7 @@ function AppShell() {
     }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
-  }, [page, detailId, plannedSource])
+  }, [page, detailId, plannedSource, reviews])
 
   function planDinner(recipe: RecipeOption) {
     setPlanningDetail(recipe.id)
@@ -511,6 +523,12 @@ function AppShell() {
       {visited.has('#meals') && (
         <div className="screen" hidden={page !== '#meals'}>
           <Meals incoming={page === '#meals' ? dinnerHandoff : null} onHandled={() => setDinnerHandoff(null)}
+            returning={page === '#meals' ? returnTask : null} onReturned={() => setReturnTask(null)}
+            onReview={context => {
+              const token = reviewToken()
+              setReviews(previous => ({ ...previous, [token]: { ...context, token } }))
+              window.location.hash = `#recipes/${context.recipeId}/ingredients/dinner/${token}`
+            }}
             onOpenPlannedRecipe={(recipeId, day, entryId) => setPlannedSource({ recipeId, day, entryId })} />
         </div>
       )}
@@ -531,8 +549,13 @@ function AppShell() {
       )}
       {[...visited].map(route => {
         const reviewId = ingredientReviewId(route)
+        const token = route.includes('/ingredients/dinner/') ? route.split('/').at(-1) : undefined
+        const context = token && reviews[token]?.recipeId === reviewId ? reviews[token] : null
+        if (reviewId && token && !context) return page === route && <main className="screen recipe-page" key={route}><h1 tabIndex={-1}>Dinner review unavailable</h1>
+          <p>This tab could not restore the original dinner. Open it again from the planner.</p><a href="#meals">Back to dinners</a></main>
         if (reviewId) return <div key={route} className="screen" hidden={page !== route}>
-          <IngredientReview id={reviewId} active={page === route} onShop={handleGroceryAction} />
+          <IngredientReview id={reviewId} active={page === route} onShop={handleGroceryAction} context={context}
+            onContextServings={servings => { if (context) setReviews(previous => ({ ...previous, [context.token]: { ...context, servings } })) }} />
         </div>
         const id = editId(route)
         if (!id) return null

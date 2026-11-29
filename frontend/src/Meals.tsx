@@ -5,8 +5,8 @@ import type { MealChanges, MealWeek, PlannedMeal, RecipeOption } from './api'
 import './Meals.css'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
-import { restoreDinnerHandoff } from './workflows'
-import type { DinnerHandoff } from './workflows'
+import { restoreDinnerHandoff, reviewToken } from './workflows'
+import type { DinnerHandoff, DinnerReview } from './workflows'
 
 type DinnerDraft = { day: string; query: string; recipe: RecipeOption | null; servings: string }
 function normalizeDinnerDraft(value: unknown, initial: DinnerDraft): DinnerDraft {
@@ -21,6 +21,7 @@ function normalizeDinnerDraft(value: unknown, initial: DinnerDraft): DinnerDraft
 }
 
 type DinnerEditor = {
+  key: string
   day: string
   entry: PlannedMeal | null
   draft: DinnerDraft
@@ -35,7 +36,7 @@ function openEditor(day: string, entry: PlannedMeal | null, origin: DinnerHandof
   const recipe = origin ? { id: origin.recipeId, name: origin.recipeName, base_servings: origin.suggestedServings ?? null }
     : entry?.recipe_id ? { id: entry.recipe_id, name: entry.name, base_servings: null } : null
   const initial = { day: origin?.date ?? day, query: '', recipe, servings: String(origin?.suggestedServings ?? entry?.recipe_servings ?? 1) }
-  return { day, entry, origin, draft: origin ? initial : normalizeDinnerDraft(readSessionDraft(formKey(day, entry)), initial) }
+  return { key: reviewToken(), day, entry, origin, draft: origin ? initial : normalizeDinnerDraft(readSessionDraft(formKey(day, entry)), initial) }
 }
 
 function restoreEditors(value: unknown): DinnerEditor[] {
@@ -44,7 +45,8 @@ function restoreEditors(value: unknown): DinnerEditor[] {
     if (!item || typeof item.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.day)) return []
     if (item.entry != null && (!Number.isSafeInteger(item.entry.id) || item.entry.id <= 0 || item.entry.type !== 'recipe')) return []
     const editor = openEditor(item.day, item.entry ?? null, restoreDinnerHandoff(item.origin))
-    return [{ ...editor, draft: normalizeDinnerDraft(item.draft, editor.draft) }]
+    return [{ ...editor, key: typeof item.key === 'string' && /^[a-f0-9]{32}$/.test(item.key) ? item.key : editor.key,
+      draft: normalizeDinnerDraft(item.draft, editor.draft) }]
   })
 }
 
@@ -53,6 +55,8 @@ function DinnerForm({
   entry,
   draft,
   change,
+  reviewId,
+  checkIngredients,
   disabled,
   save,
   cancel,
@@ -61,6 +65,8 @@ function DinnerForm({
   entry: PlannedMeal | null
   draft: DinnerDraft
   change: (fields: Partial<DinnerDraft>) => void
+  reviewId: string
+  checkIngredients: (recipeId: number) => void
   disabled: boolean
   save: (changes: MealChanges) => void
   cancel: () => void
@@ -173,6 +179,8 @@ function DinnerForm({
           <button className="primary btn-sm" disabled={!recipe} type="submit">
             Save dinner
           </button>
+          {recipe && <button type="button" className="btn-sm" id={reviewId}
+            onClick={() => checkIngredients(recipe.id)}>Check ingredients</button>}
           <button type="button" className="btn-sm" onClick={cancel}>
             Cancel
           </button>
@@ -182,7 +190,10 @@ function DinnerForm({
   )
 }
 
-export default function Meals({ incoming, onHandled, onOpenPlannedRecipe }: {
+export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onReview, returning, onReturned }: {
+  onReview: (context: Omit<DinnerReview, 'token'>) => void
+  returning: DinnerReview | null
+  onReturned: () => void
   incoming: DinnerHandoff | null
   onHandled: () => void
   onOpenPlannedRecipe: (recipeId: number, day: string, entryId: number) => void
@@ -204,6 +215,38 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe }: {
   const active = useRef(true)
   const inFlight = useRef(false)
   const conflictButton = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!returning || busy) return
+    const controller = new AbortController()
+    async function restore(task: DinnerReview) {
+      const matchesWeek = week?.start === task.week
+      let found = matchesWeek && editor?.key === task.target && editor.draft.recipe?.id === task.recipeId
+      try {
+        const verifySaved = task.source === 'saved' && (matchesWeek || !editor)
+        if (verifySaved || (found && editor?.entry)) {
+          const fresh = await getMeals(task.week, controller.signal)
+          if (controller.signal.aborted) return
+          found = fresh.days.some(day => day.meals.some(meal => task.source === 'draft'
+            ? meal.id === editor?.entry?.id : String(meal.id) === task.target && meal.recipe_id === task.recipeId))
+          setWeek(fresh)
+          setPeriod(fresh.start)
+        }
+        if (!found) setNotice('The original dinner is no longer available in this view. Your current plan is preserved.')
+      } catch {
+        if (controller.signal.aborted) return
+        found = false
+        setNotice('Could not verify the original dinner. Refresh dinners to check the plan.')
+      }
+      onReturned()
+      requestAnimationFrame(() => {
+        const target = found && document.getElementById(`review-${task.source}-${task.target}`)
+        ;(target || document.querySelector<HTMLElement>('.meal-page h1'))?.focus()
+      })
+    }
+    void restore(returning)
+    return () => controller.abort()
+  }, [returning, busy, editor, week, onReturned, setPeriod])
 
   function changeDraft(fields: Partial<DinnerDraft>) {
     setEditors(current => current.map((item, i) => i === current.length - 1
@@ -445,6 +488,9 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe }: {
                                   </p>
                                 </div>
                                 <div className="meal-actions">
+                                  {meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0 && <button type="button" className="btn-sm"
+                                    id={`review-saved-${meal.id}`} onClick={() => onReview({ source: 'saved', target: String(meal.id),
+                                      recipeId: meal.recipe_id!, week: week.start, servings: String(meal.recipe_servings ?? '') })}>Check ingredients</button>}
                                   {meal.type === 'recipe' && (
                                     <button
                                       type="button"
@@ -515,11 +561,14 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe }: {
 
                     {editor?.day === day.date && (
                       <DinnerForm
-                        key={editor.origin?.requestId ?? editor.entry?.id ?? day.date}
+                        key={editor.key}
                         initialDay={day.date}
                         entry={editor.entry}
                         draft={editor.draft}
                         change={changeDraft}
+                        reviewId={`review-draft-${editor.key}`}
+                        checkIngredients={recipeId => onReview({ source: 'draft', target: editor.key,
+                          week: week.start, recipeId, servings: editor.draft.servings })}
                         disabled={disabled || !!incoming || deleting !== null}
                         cancel={finishEditor}
                         save={changes =>
