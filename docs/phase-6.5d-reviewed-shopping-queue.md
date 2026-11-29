@@ -82,12 +82,12 @@ The queue is stored per tab under the session draft key `recipes.shoppingQueues`
 
 ## Test results
 
-See **Verification** in the Phase 6.5D delivery notes, reproduced here:
+Local run on Windows, Python 3.11 virtualenv and Node 22, against the isolated mock fixture only:
 
-- Backend: `python -m unittest discover -s tests`: RESULT_BACKEND
-- Frontend unit tests (`npm test`): RESULT_UNIT, including `tests/shopping-queue.test.mjs` for eligibility, default selection, item rebuilding, reopening and serving changes, restoration validation, changed-unit reconciliation and amount parsing.
-- Lint, typecheck and production build: RESULT_STATIC
-- Playwright (`npm run test:browser`, desktop and mobile Chromium): RESULT_BROWSER. `tests/browser/shopping-queue.spec.ts` covers:
+- Backend: `python -m unittest discover -s tests`: 92 tests passed (no backend changes)
+- Frontend unit tests (`npm test`): 35 tests passed (29 existing plus 6 new), including `tests/shopping-queue.test.mjs` for eligibility, default selection, item rebuilding, reopening and serving changes, restoration validation, changed-unit reconciliation and amount parsing.
+- Lint, typecheck and production build: clean
+- Playwright (`npm run test:browser`, desktop and mobile Chromium): 204 passed (190 existing plus 14 new). `tests/browser/shopping-queue.spec.ts` covers:
   - multiple eligible shortages across two shopping lists, with existing entries
   - quantity and note editing and validation
   - individual confirmations with exact request payloads, partial completion, focus movement, refresh recovery, and return to the review with its servings
