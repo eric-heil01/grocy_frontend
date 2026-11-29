@@ -2,6 +2,8 @@
   overflow-wrap: anywhere;
 }
 
+.recipe-plan-actions { margin-bottom: var(--gap-grid); }
+
 .recipe-editor, .recipe-recovery {
   max-width: 48rem;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getRecipeDetail, getRecipeLibrary, RecipeReadError } from './api'
-import type { RecipeIngredient } from './api'
+import type { RecipeIngredient, RecipeOption } from './api'
 import './Recipes.css'
 
 function servingsLabel(servings: number | null) {
@@ -109,7 +109,9 @@ function ingredientQuantity(row: RecipeIngredient) {
   return row.unit_name ? `${row.amount} ${row.unit_name}` : `${row.amount} · Unit unavailable`
 }
 
-export function RecipeDetailView({ id }: { id: number }) {
+export function RecipeDetailView({ id, onPlan, fromMeals }: {
+  id: number; onPlan: (recipe: RecipeOption) => void; fromMeals: boolean
+}) {
   const load = useCallback((signal: AbortSignal) => getRecipeDetail(id, signal), [id])
   const { data: recipe, error, retry } = useRecipeRead(load)
   return (
@@ -124,6 +126,10 @@ export function RecipeDetailView({ id }: { id: number }) {
           {recipe && <a className="panel-cta" href={`#recipes/${id}/edit`}>Edit recipe</a>}
         </div>
       </div>
+      {(recipe || fromMeals) && <div className="meal-actions recipe-plan-actions">
+        {recipe && <button className="primary" type="button" onClick={() => onPlan(recipe)}>Plan for dinner</button>}
+        {fromMeals && <a className="panel-cta" href="#meals">Back to dinners</a>}
+      </div>}
       {!recipe ? <ReadFeedback loading="Loading recipe..." error={error} retry={retry} /> : (
         <div className="recipe-detail-grid">
           <section className="panel" aria-labelledby="ingredients-heading">

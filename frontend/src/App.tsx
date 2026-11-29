@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatDay, getDashboard, getProductDetails } from './api'
-import type { Dashboard, MealDay, ProductOption } from './api'
+import type { Dashboard, MealDay, ProductOption, RecipeOption } from './api'
 import './App.css'
 import Groceries from './Groceries'
 import Meals from './Meals'
@@ -15,8 +15,9 @@ import Settings from './Settings'
 import { PreferencesProvider } from './theme/PreferencesContext'
 import { usePreferences } from './theme/usePreferences'
 import type { DashboardSectionId } from './theme/preferences'
-import type { GroceryHandoff, InventoryHandoff, WorkflowOrigin } from './workflows'
-import { asProductOption, validAmount } from './workflows'
+import type { DinnerHandoff, GroceryHandoff, InventoryHandoff, WorkflowOrigin } from './workflows'
+import { asProductOption, restoreDinnerHandoff, validAmount } from './workflows'
+import { useSessionDraft } from './sessionDraft'
 
 function MealNames({ day }: { day: MealDay }) {
   if (!day.available) return <span className="muted">Dinner information unavailable</span>
@@ -351,6 +352,9 @@ function AppShell() {
   const [recipeRevision, setRecipeRevision] = useState(0)
   const [inventoryHandoff, setInventoryHandoff] = useState<InventoryHandoff | null>(null)
   const [groceryHandoff, setGroceryHandoff] = useState<GroceryHandoff | null>(null)
+  const [dinnerHandoff, setDinnerHandoff] = useSessionDraft<DinnerHandoff | null>('meals.incoming', null, restoreDinnerHandoff)
+  const [planningDetail, setPlanningDetail] = useState<number | null>(null)
+  const [plannedSource, setPlannedSource] = useState<{ recipeId: number; day: string; entryId: number } | null>(null)
   const nextRequest = useRef(0)
   const initialLandingApplied = useRef(false)
 
@@ -363,6 +367,7 @@ function AppShell() {
   const [visited, setVisited] = useState(() => new Set([page]))
   const [notice, setNotice] = useState('')
   const detailId = recipeDetailId(page)
+  const mountedDetail = detailId ?? (page === '#meals' ? planningDetail : null)
 
   useEffect(() => {
     if (!initialLandingApplied.current) {
@@ -392,6 +397,10 @@ function AppShell() {
         return
       }
       const next = currentRoute()
+      if (next !== '#meals' && recipeDetailId(next) === null) {
+        setPlannedSource(null)
+        setPlanningDetail(null)
+      }
       if (recipeDetailId(next) === null) setVisited(previous => new Set([...previous, next]))
       setPage(next)
       setNotice('')
@@ -399,7 +408,10 @@ function AppShell() {
         // Keep the user's place when retracing a recipe browsing session.
         const returnLink = next === '#recipes' && detailId !== null
           ? document.getElementById(`recipe-link-${detailId}`)
-          : next === '#meals' && page === '#recipes' ? document.getElementById('browse-recipes') : null
+          : next === '#meals' && page === '#recipes' ? document.getElementById('browse-recipes')
+          : next === '#meals' && detailId ? document.querySelector<HTMLElement>('.meal-page [data-dinner-focus]') ??
+            (plannedSource?.recipeId === detailId ? document.getElementById(`planned-recipe-${plannedSource.entryId}`) : null)
+          : null
         if (returnLink) {
           returnLink.focus()
         } else {
@@ -410,7 +422,16 @@ function AppShell() {
     }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
-  }, [page, detailId])
+  }, [page, detailId, plannedSource])
+
+  function planDinner(recipe: RecipeOption) {
+    setPlanningDetail(recipe.id)
+    setDinnerHandoff({ requestId: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
+      destination: 'meals', origin: `#recipes/${recipe.id}`, recipeId: recipe.id, recipeName: recipe.name,
+      ...(plannedSource?.recipeId === recipe.id && { date: plannedSource.day }),
+      ...(validAmount(recipe.base_servings) && { suggestedServings: recipe.base_servings }) })
+    window.location.hash = '#meals'
+  }
 
   function handleInventoryAction(product: ProductOption, action: 'add' | 'consume', origin: WorkflowOrigin, amount?: number) {
     setInventoryHandoff({ requestId: ++nextRequest.current, destination: 'inventory', origin, action, product: asProductOption(product), ...(validAmount(amount) ? { amount } : {}) })
@@ -487,7 +508,8 @@ function AppShell() {
       )}
       {visited.has('#meals') && (
         <div className="screen" hidden={page !== '#meals'}>
-          <Meals />
+          <Meals incoming={page === '#meals' ? dinnerHandoff : null} onHandled={() => setDinnerHandoff(null)}
+            onOpenPlannedRecipe={(recipeId, day, entryId) => setPlannedSource({ recipeId, day, entryId })} />
         </div>
       )}
       {visited.has('#recipes') && (
@@ -517,9 +539,9 @@ function AppShell() {
             }}/>
         </div>
       })}
-      {detailId !== null && (
-        <div className="screen">
-          <RecipeDetailView key={detailId} id={detailId} />
+      {mountedDetail !== null && (
+        <div className="screen" hidden={detailId === null}>
+          <RecipeDetailView key={mountedDetail} id={mountedDetail} onPlan={planDinner} fromMeals={visited.has('#meals')} />
         </div>
       )}
       {visited.has('#products') && (

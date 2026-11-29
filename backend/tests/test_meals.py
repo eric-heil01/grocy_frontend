@@ -89,6 +89,16 @@ class MealTests(unittest.TestCase):
         self.assertEqual(self.client.delete('/api/meals/999').status_code, 404)
         self.assertFalse(any(r[0] != 'GET' for r in self.fixture.requests))
 
+    def test_recipe_becomes_unavailable_after_selection(self):
+        self.assertEqual(self.add().status_code, 201)
+        entry_id = self.fixture.meals[0]['id']
+        self.fixture.recipes[0]['type'] = 'mealplan-shadow'
+        self.fixture.requests.clear()
+        self.assertEqual(self.add().status_code, 422)
+        response = self.client.patch(f'/api/meals/{entry_id}', json={'recipe_servings': 4})
+        self.assertEqual(response.status_code, 422)
+        self.assertFalse(any(method != 'GET' for method, _, _ in self.fixture.requests))
+
     def test_sections_and_unsectioned(self):
         self.fixture.sections = []
         self.assertEqual(self.client.get('/api/meals').status_code, 503)

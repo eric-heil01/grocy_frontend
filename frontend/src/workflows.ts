@@ -22,7 +22,28 @@ export interface InventoryHandoff {
   amount?: number
 }
 
-export type WorkflowHandoff = GroceryHandoff | InventoryHandoff
+export interface DinnerHandoff {
+  requestId: string
+  destination: 'meals'
+  origin: `#recipes/${number}`
+  recipeId: number
+  recipeName: string
+  suggestedServings?: number
+  date?: string
+}
+
+export function restoreDinnerHandoff(value: unknown): DinnerHandoff | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Partial<DinnerHandoff>
+  if (item.destination !== 'meals' || typeof item.requestId !== 'string' || !item.requestId ||
+      typeof item.recipeId !== 'number' || !Number.isSafeInteger(item.recipeId) || item.recipeId <= 0 ||
+      item.origin !== `#recipes/${item.recipeId}` || typeof item.recipeName !== 'string' || !item.recipeName.trim()) return null
+  return { requestId: item.requestId, destination: 'meals', origin: item.origin, recipeId: item.recipeId,
+    recipeName: item.recipeName, ...(validAmount(item.suggestedServings) && { suggestedServings: item.suggestedServings }),
+    ...(typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) && { date: item.date }) }
+}
+
+export type WorkflowHandoff = GroceryHandoff | InventoryHandoff | DinnerHandoff
 
 /** Used by nested entity creation now, and by the future recipe editor. */
 export type EntitySelection<T> =

@@ -82,6 +82,16 @@
   gap: 8px;
 }
 
+.dinner-choice {
+  padding: var(--pad-panel);
+  margin-bottom: var(--gap-grid);
+  overflow-wrap: anywhere;
+}
+
+.dinner-choice p { margin: 0.5rem 0 1rem; }
+.meal-page .header-strip-actions { min-width: 0; flex-wrap: wrap; }
+.meal-page .panel-cta, .selected-recipe { overflow-wrap: anywhere; }
+
 .add-another-btn {
   margin-top: 12px;
 }

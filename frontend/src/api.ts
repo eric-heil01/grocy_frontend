@@ -148,7 +148,12 @@ export interface MealChanges { day?: string; recipe_id?: number; recipe_servings
 async function mealRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${path}`, { ...options, headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) } })
   if (!response.ok) {
-    if (response.status === 422) throw new Error('Check the date, recipe selection, and servings. Refresh before trying again.')
+    if (response.status === 422) {
+      if ((await response.json().catch(() => null))?.detail === 'Select an existing normal recipe.') {
+        throw new Error('The selected recipe is no longer available for dinner. Refresh dinners and choose another recipe.')
+      }
+      throw new Error('Check the date, recipe selection, and servings. Refresh before trying again.')
+    }
     if (response.status === 503) throw new Error('Dinner configuration is unavailable. Check the household timezone and dinner section.')
     if (response.status === 404) throw new Error('This dinner is no longer available. Refresh before trying again.')
     throw new Error('Unable to confirm the meal request. Refresh dinners before trying again.')

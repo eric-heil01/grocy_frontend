@@ -4,7 +4,9 @@ import { addMeal, formatDay, getMeals, removeMeal, searchRecipes, shiftDate, upd
 import type { MealChanges, MealWeek, PlannedMeal, RecipeOption } from './api'
 import './Meals.css'
 import useUnsavedChanges from './useUnsavedChanges'
-import { asString, clearSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
+import { asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
+import { restoreDinnerHandoff } from './workflows'
+import type { DinnerHandoff } from './workflows'
 
 type DinnerDraft = { day: string; query: string; recipe: RecipeOption | null; servings: string }
 function normalizeDinnerDraft(value: unknown, initial: DinnerDraft): DinnerDraft {
@@ -15,38 +17,61 @@ function normalizeDinnerDraft(value: unknown, initial: DinnerDraft): DinnerDraft
     ? { id: Number(candidate.id), name: candidate.name, base_servings: typeof candidate.base_servings === 'number' ? candidate.base_servings : null }
     : null
   const day = asString(item.day, initial.day)
-  return { day: /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : initial.day, query: asString(item.query).slice(0, 100), recipe, servings: asString(item.servings, initial.servings) }
+  return { day: day === '' || /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : initial.day, query: asString(item.query).slice(0, 100), recipe, servings: asString(item.servings, initial.servings) }
+}
+
+type DinnerEditor = {
+  day: string
+  entry: PlannedMeal | null
+  draft: DinnerDraft
+  origin: DinnerHandoff | null
+}
+
+function formKey(day: string, entry: PlannedMeal | null) {
+  return `meals.form.${entry?.id ?? `new.${day}`}`
+}
+
+function openEditor(day: string, entry: PlannedMeal | null, origin: DinnerHandoff | null = null): DinnerEditor {
+  const recipe = origin ? { id: origin.recipeId, name: origin.recipeName, base_servings: origin.suggestedServings ?? null }
+    : entry?.recipe_id ? { id: entry.recipe_id, name: entry.name, base_servings: null } : null
+  const initial = { day: origin?.date ?? day, query: '', recipe, servings: String(origin?.suggestedServings ?? entry?.recipe_servings ?? 1) }
+  return { day, entry, origin, draft: origin ? initial : normalizeDinnerDraft(readSessionDraft(formKey(day, entry)), initial) }
+}
+
+function restoreEditors(value: unknown): DinnerEditor[] {
+  // Older sessions store one editor pointer plus a separate form record.
+  return (Array.isArray(value) ? value : [value]).flatMap(item => {
+    if (!item || typeof item.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.day)) return []
+    if (item.entry != null && (!Number.isSafeInteger(item.entry.id) || item.entry.id <= 0 || item.entry.type !== 'recipe')) return []
+    const editor = openEditor(item.day, item.entry ?? null, restoreDinnerHandoff(item.origin))
+    return [{ ...editor, draft: normalizeDinnerDraft(item.draft, editor.draft) }]
+  })
 }
 
 function DinnerForm({
   initialDay,
   entry,
+  draft,
+  change,
   disabled,
   save,
   cancel,
 }: {
   initialDay: string
   entry: PlannedMeal | null
+  draft: DinnerDraft
+  change: (fields: Partial<DinnerDraft>) => void
   disabled: boolean
   save: (changes: MealChanges) => void
   cancel: () => void
 }) {
-  const draftKey = `meals.form.${entry?.id ?? `new.${initialDay}`}`
-  const initialDraft: DinnerDraft = { day: initialDay, query: '', recipe: entry?.recipe_id ? { id: entry.recipe_id, name: entry.name, base_servings: null } : null, servings: String(entry?.recipe_servings ?? 1) }
-  const [draft, setDraft] = useSessionDraft(draftKey, initialDraft, value => normalizeDinnerDraft(value, initialDraft))
   const { day, query, recipe, servings } = draft
-  const setDay = (value: string) => setDraft(previous => ({ ...previous, day: value }))
-  const setQuery = (value: string) => setDraft(previous => ({ ...previous, query: value }))
-  const setRecipe = (value: RecipeOption | null) => setDraft(previous => ({ ...previous, recipe: value }))
-  const setServings = (value: string) => setDraft(previous => ({ ...previous, servings: value }))
   const [results, setResults] = useState<RecipeOption[]>([])
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState('')
 
-  useUnsavedChanges(Boolean(query || day !== initialDay || servings !== String(entry?.recipe_servings ?? 1)))
-
   useEffect(() => {
-    if (!query.trim()) return
+    if (!query.trim() || recipe) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
       setSearching(true)
@@ -64,7 +89,7 @@ function DinnerForm({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [query])
+  }, [query, recipe])
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -74,7 +99,7 @@ function DinnerForm({
     if (!entry || recipe.id !== entry.recipe_id) changes.recipe_id = recipe.id
     if (!entry || Number(servings) !== entry.recipe_servings) changes.recipe_servings = Number(servings)
     if (Object.keys(changes).length) save(changes)
-    else { clearSessionDraft(draftKey); cancel() }
+    else cancel()
   }
 
   return (
@@ -84,7 +109,7 @@ function DinnerForm({
         <div className="dinner-form-grid">
           <label>
             <span className="mono-meta">Dinner date</span>
-            <input autoFocus type="date" value={day} onChange={e => setDay(e.target.value)} required />
+            <input data-dinner-focus autoFocus type="date" value={day} onChange={e => change({ day: e.target.value })} required />
           </label>
           <label>
             <span className="mono-meta">Servings</span>
@@ -94,7 +119,7 @@ function DinnerForm({
               max="1000000000"
               step="any"
               value={servings}
-              onChange={e => setServings(e.target.value)}
+              onChange={e => change({ servings: e.target.value })}
               required
             />
           </label>
@@ -107,9 +132,8 @@ function DinnerForm({
             value={query}
             placeholder="Search recipes by name..."
             onChange={e => {
-              setQuery(e.target.value)
+              change({ query: e.target.value, recipe: null })
               setResults([])
-              setRecipe(null)
               setSearching(Boolean(e.target.value.trim()))
             }}
           />
@@ -129,8 +153,7 @@ function DinnerForm({
                     <button
                       type="button"
                       onClick={() => {
-                        setRecipe(r)
-                        setServings(String(r.base_servings ?? 1))
+                        change({ recipe: r, servings: String(r.base_servings ?? 1) })
                       }}
                     >
                       {r.name}
@@ -147,10 +170,10 @@ function DinnerForm({
           </p>
         )}
         <div className="meal-actions">
-          <button className="primary btn-sm" disabled={!recipe || searching} type="submit">
+          <button className="primary btn-sm" disabled={!recipe} type="submit">
             Save dinner
           </button>
-          <button type="button" className="btn-sm" onClick={() => { clearSessionDraft(draftKey); cancel() }}>
+          <button type="button" className="btn-sm" onClick={cancel}>
             Cancel
           </button>
         </div>
@@ -159,26 +182,71 @@ function DinnerForm({
   )
 }
 
-export default function Meals() {
+export default function Meals({ incoming, onHandled, onOpenPlannedRecipe }: {
+  incoming: DinnerHandoff | null
+  onHandled: () => void
+  onOpenPlannedRecipe: (recipeId: number, day: string, entryId: number) => void
+}) {
   const [week, setWeek] = useState<MealWeek | null>(null)
   const [busy, setBusy] = useState(true)
   const [locked, setLocked] = useSessionDraft('meals.recovery', false, value => value === true)
   const startupRecovery = useRef(locked)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [editor, setEditor] = useSessionDraft<{ day: string; entry: PlannedMeal | null } | null>('meals.editor', null, value => {
-    if (!value || typeof value !== 'object') return null
-    const item = value as { day?: unknown; entry?: unknown }
-    if (typeof item.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.day)) return null
-    const entry = item.entry && typeof item.entry === 'object' && Number.isSafeInteger((item.entry as PlannedMeal).id)
-      ? item.entry as PlannedMeal : null
-    return { day: item.day, entry }
-  })
+  const [editors, setEditors] = useSessionDraft<DinnerEditor[]>('meals.editor', [], restoreEditors)
+  const editor = editors.at(-1)
+  const [lastOrigin, setLastOrigin] = useSessionDraft<DinnerHandoff | null>('meals.return', null, restoreDinnerHandoff)
+  const returnTo = incoming ?? lastOrigin ?? editor?.origin
+  useUnsavedChanges(editors.length > 0)
   const [period, setPeriod] = useSessionDraft('meals.period', '', value => asString(value))
   const initialPeriod = useRef(period)
   const [deleting, setDeleting] = useState<number | null>(null)
   const active = useRef(true)
   const inFlight = useRef(false)
+  const conflictButton = useRef<HTMLButtonElement>(null)
+
+  function changeDraft(fields: Partial<DinnerDraft>) {
+    setEditors(current => current.map((item, i) => i === current.length - 1
+      ? { ...item, draft: { ...item.draft, ...fields } } : item))
+  }
+
+  function selectEditor(day: string, entry: PlannedMeal | null) {
+    const existing = editors.find(item => !item.origin && item.day === day && item.entry?.id === entry?.id)
+    setEditors(existing ? [...editors.filter(item => item !== existing), existing] : [...editors, openEditor(day, entry)])
+    setDeleting(null)
+  }
+
+  function finishEditor() {
+    if (editor && !editor.origin) clearSessionDraft(formKey(editor.day, editor.entry))
+    const resumed = editors.at(-2)
+    if (resumed?.origin) setLastOrigin(resumed.origin)
+    setEditors(current => current.slice(0, -1))
+    requestAnimationFrame(() => {
+      const planner = document.querySelector('.screen:not([hidden]) .meal-page')
+      const target = resumed ? '.dinner-form input' : editor?.origin ? '.return-to-recipe' : '.meal-page h1'
+      planner?.querySelector<HTMLElement>(target)?.focus()
+    })
+  }
+
+  const startIncoming = useCallback(() => {
+    if (!incoming || !week || busy || locked || deleting !== null) return
+    const anchor = week.days.find(day => day.date === incoming.date)?.date ?? week.start
+    const next = openEditor(anchor, null, incoming)
+    setEditors(current => current.some(item => item.origin?.requestId === incoming.requestId) ? current : [...current, next])
+    setLastOrigin(incoming)
+    setNotice('')
+    onHandled()
+  }, [incoming, week, busy, locked, deleting, setEditors, setLastOrigin, onHandled])
+
+  useEffect(() => {
+    if (!incoming || busy) return
+    // Wait for the planner to be visible before opening or focusing its form.
+    const frame = requestAnimationFrame(() => {
+      if (!editor) startIncoming()
+      else conflictButton.current?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editor, incoming, busy, locked, startIncoming])
 
   const load = useCallback(async (start?: string, explicit = false) => {
     if (inFlight.current) return
@@ -221,7 +289,7 @@ export default function Meals() {
     void load(start, true)
   }
 
-  async function mutate(operation: () => Promise<unknown>) {
+  async function mutate(operation: () => Promise<unknown>, savedForm = false) {
     if (inFlight.current || locked) return
     inFlight.current = true
     saveSessionDraftNow('meals.recovery', true)
@@ -233,10 +301,9 @@ export default function Meals() {
       await operation()
       const next = await getMeals(week?.start)
       if (active.current) {
-        if (editor) clearSessionDraft(`meals.form.${editor.entry?.id ?? `new.${editor.day}`}`)
+        if (savedForm) finishEditor()
         setWeek(next)
         setLocked(false)
-        setEditor(null)
         setDeleting(null)
         setNotice('Dinners updated.')
       }
@@ -267,6 +334,7 @@ export default function Meals() {
         </div>
         <div className="header-strip-actions">
           <a id="browse-recipes" className="panel-cta" href="#recipes">Browse recipes</a>
+          {returnTo && <a className="panel-cta return-to-recipe" href={returnTo.origin} onClick={() => { if (incoming) onHandled() }}>Return to {returnTo.recipeName}</a>}
           <button type="button" className="btn-sm" disabled={busy} onClick={() => changeWeek(week?.start)}>
             Refresh dinners
           </button>
@@ -284,6 +352,22 @@ export default function Meals() {
       <div className="meal-status" role="status" aria-live="polite">
         {busy ? 'Loading dinners...' : notice}
       </div>
+      {incoming && (editor || locked || deleting !== null) && <section className="panel dinner-choice" aria-label="Dinner planning choice">
+        <h2>Plan {incoming.recipeName} for dinner</h2>
+        <p>{locked ? 'Refresh dinners and check the plan first.' : deleting !== null ? 'Finish or cancel the open removal first.'
+          : 'Another dinner is open. Starting a separate dinner keeps your current form for later.'}</p>
+        <div className="meal-actions">
+          <button ref={conflictButton} data-dinner-focus type="button" onClick={() => { setLastOrigin(incoming); onHandled(); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.dinner-form input')?.focus()) }}>Keep current plan</button>
+          {editor && !editor.entry && !disabled && <button type="button" onClick={() => {
+            const recipe = { id: incoming.recipeId, name: incoming.recipeName, base_servings: incoming.suggestedServings ?? null }
+            changeDraft({ recipe, query: '' })
+            setLastOrigin(incoming)
+            onHandled()
+            requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.dinner-form input')?.focus())
+          }}>Replace recipe and search in this draft</button>}
+          {editor && <button type="button" disabled={disabled || deleting !== null} onClick={startIncoming}>Start a separate dinner</button>}
+        </div>
+      </section>}
 
       {week && (
         <>
@@ -333,8 +417,7 @@ export default function Meals() {
                           className="btn-sm"
                           disabled={disabled}
                           onClick={() => {
-                            setEditor({ day: day.date, entry: null })
-                            setDeleting(null)
+                            selectEditor(day.date, null)
                           }}
                         >
                           Add dinner
@@ -347,7 +430,12 @@ export default function Meals() {
                             <li className="planned-meal" key={meal.id}>
                               <div className="planned-meal-row">
                                 <div className="planned-meal-copy">
-                                  <strong>{meal.name}</strong>
+                                  <strong>{meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0
+                                    ? <a id={`planned-recipe-${meal.id}`} href={`#recipes/${meal.recipe_id}`}
+                                        onClick={event => {
+                                          if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey)
+                                            onOpenPlannedRecipe(meal.recipe_id!, day.date, meal.id)
+                                        }}>{meal.name}</a> : meal.name}</strong>
                                   <p className="muted">
                                     {meal.type === 'recipe'
                                       ? `${meal.recipe_servings ?? 'Unspecified'} servings`
@@ -363,8 +451,7 @@ export default function Meals() {
                                       className="btn-sm"
                                       disabled={disabled}
                                       onClick={() => {
-                                        setEditor({ day: day.date, entry: meal })
-                                        setDeleting(null)
+                                        selectEditor(day.date, meal)
                                       }}
                                       aria-label={`Edit ${meal.name}`}
                                     >
@@ -376,8 +463,8 @@ export default function Meals() {
                                     className="btn-sm remove"
                                     disabled={disabled}
                                     onClick={() => {
-                                      setDeleting(meal.id)
-                                      setEditor(null)
+                                      if (editors.some(item => item.entry?.id === meal.id)) setNotice('Save or cancel the edit for this dinner before removing it.')
+                                      else setDeleting(meal.id)
                                     }}
                                     aria-label={`Remove ${meal.name}`}
                                   >
@@ -418,8 +505,7 @@ export default function Meals() {
                           className="btn-sm add-another-btn"
                           disabled={disabled}
                           onClick={() => {
-                            setEditor({ day: day.date, entry: null })
-                            setDeleting(null)
+                            selectEditor(day.date, null)
                           }}
                         >
                           Add dinner
@@ -429,13 +515,15 @@ export default function Meals() {
 
                     {editor?.day === day.date && (
                       <DinnerForm
-                        key={editor.entry?.id ?? day.date}
+                        key={editor.origin?.requestId ?? editor.entry?.id ?? day.date}
                         initialDay={day.date}
                         entry={editor.entry}
-                        disabled={disabled}
-                        cancel={() => setEditor(null)}
+                        draft={editor.draft}
+                        change={changeDraft}
+                        disabled={disabled || !!incoming || deleting !== null}
+                        cancel={finishEditor}
                         save={changes =>
-                          void mutate(() => (editor.entry ? updateMeal(editor.entry.id, changes) : addMeal(changes)))
+                          void mutate(() => (editor.entry ? updateMeal(editor.entry.id, changes) : addMeal(changes)), true)
                         }
                       />
                     )}

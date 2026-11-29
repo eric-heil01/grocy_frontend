@@ -4,7 +4,7 @@ from fastapi import HTTPException
 from app.calendar_config import dinner_configuration, dinner_section
 from app.dashboard import meals, rows
 from app.meal_models import MealWeek, RecipeOption
-from app.recipe_library import is_normal_recipe
+from app.recipe_library import is_normal_recipe, positive_id
 
 
 class MealService:
@@ -59,8 +59,8 @@ class MealService:
         entry = await self.entry(entry_id)
         if entry['type'] != 'recipe':
             raise HTTPException(422, 'Only recipe entries can be edited here.')
-        if changes.recipe_id is not None:
-            await self.require_recipe(changes.recipe_id)
+        recipe_id = changes.recipe_id if changes.recipe_id is not None else positive_id(entry.get('recipe_id'))
+        await self.require_recipe(recipe_id)
         await self.client.put(f'objects/meal_plan/{entry_id}', changes.model_dump(mode='json', exclude_unset=True))
 
     async def remove(self, entry_id):
