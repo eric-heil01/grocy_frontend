@@ -30,7 +30,7 @@ main {
   gap: 10px;
   min-height: 44px;
   text-decoration: none;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .brand-stamp {
@@ -95,7 +95,7 @@ main {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .settings-link {
@@ -498,6 +498,8 @@ main {
 
   .mobile-navigation a {
     display: flex;
+    overflow-wrap: anywhere;
+    text-align: center;
     flex-direction: column;
     align-items: center;
     justify-content: center;
@@ -559,6 +561,12 @@ main {
     padding: 6px 9px;
     font-size: 0.78rem;
     gap: 4px;
+    white-space: normal;
+    line-height: 1.1;
+    max-width: 6rem;
+    white-space: normal;
+    line-height: 1.1;
+    max-width: 6rem;
   }
 
   .header-add-btn .icon {
@@ -570,5 +578,7 @@ main {
   .mobile-navigation a {
     font-size: 0.62rem;
     letter-spacing: 0;
+    overflow-wrap: anywhere;
+    text-align: center;
   }
 }

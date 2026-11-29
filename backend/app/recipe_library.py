@@ -45,14 +45,20 @@ class InstructionText(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag in ('script', 'style', 'template'):
             self.hidden.append(tag)
-        elif not self.hidden and tag in self.breaks:
+        elif not self.hidden and (tag == 'br' or (tag in self.breaks and self.parts and self.parts[-1] != '\n')):
             self.parts.append('\n')
+
+    def handle_startendtag(self, tag, attrs):
+        if tag == 'br':
+            self.handle_starttag(tag, attrs)
+        else:
+            super().handle_startendtag(tag, attrs)
 
     def handle_endtag(self, tag):
         if self.hidden:
             if tag == self.hidden[-1]:
                 self.hidden.pop()
-        elif tag in self.breaks:
+        elif tag in self.breaks and tag != 'br' and self.parts and self.parts[-1] != '\n':
             self.parts.append('\n')
 
     def handle_data(self, data):
@@ -71,7 +77,7 @@ class InstructionText(HTMLParser):
             # Some Python versions reject malformed HTML declarations.
             return None
         lines = (line.strip() for line in ''.join(parser.parts).splitlines())
-        return '\n'.join(line for line in lines if line) or None
+        return '\n'.join(lines).strip() or None
 
 
 def is_normal_recipe(record):

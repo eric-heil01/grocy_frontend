@@ -80,21 +80,24 @@ function RecipeResults({ query }: { query: string }) {
   )
 }
 
-export function RecipeLibrary() {
+export function RecipeLibrary({ revision }: { revision: number }) {
   const [query, setQuery] = useState('')
   const search = query.trim()
   return (
     <main tabIndex={-1} className="recipe-page">
       <div className="header-strip">
         <div className="header-strip-text"><h1 tabIndex={-1}>Recipe library</h1></div>
-        <a className="panel-cta" href="#meals"><span aria-hidden="true">←</span> Back to meals</a>
+        <div className="header-strip-actions">
+          <a className="panel-cta" href="#meals"><span aria-hidden="true">←</span> Back to meals</a>
+          <a className="panel-cta panel-cta-primary" href="#recipes/new">New recipe</a>
+        </div>
       </div>
       <div className="recipe-search">
         <label htmlFor="library-search">Search recipes</label>
         <input id="library-search" type="search" autoComplete="off" value={query}
           maxLength={100} onChange={event => setQuery(event.target.value)} />
       </div>
-      <RecipeResults key={search} query={search} />
+      <RecipeResults key={JSON.stringify([search, revision])} query={search} />
       <footer>Pantrybox // Powered by Grocy</footer>
     </main>
   )

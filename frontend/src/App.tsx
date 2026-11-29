@@ -5,6 +5,7 @@ import './App.css'
 import Groceries from './Groceries'
 import Meals from './Meals'
 import { RecipeDetailView, RecipeLibrary } from './Recipes'
+import RecipeEditor from './RecipeEditor'
 import Products from './Products'
 import { ProductCreationDialog } from './ProductCreationDialog'
 import AppHeader from './AppHeader'
@@ -324,7 +325,7 @@ function DashboardHome({ active, onAddProduct, onShopFor }: { active: boolean; o
   )
 }
 
-const VALID_ROUTES = ['#groceries', '#meals', '#recipes', '#products', '#inventory', '#settings']
+const VALID_ROUTES = ['#groceries', '#meals', '#recipes', '#recipes/new', '#products', '#inventory', '#settings']
 
 function recipeDetailId(hash: string): number | null {
   const match = /^#recipes\/([1-9]\d*)$/.exec(hash)
@@ -342,6 +343,7 @@ function AppShell() {
   const { preferences } = usePreferences()
   const [creating, setCreating] = useState(false)
   const [productRevision, setProductRevision] = useState(0)
+  const [recipeRevision, setRecipeRevision] = useState(0)
   const [inventoryHandoff, setInventoryHandoff] = useState<InventoryHandoff | null>(null)
   const [groceryHandoff, setGroceryHandoff] = useState<GroceryHandoff | null>(null)
   const nextRequest = useRef(0)
@@ -372,6 +374,7 @@ function AppShell() {
       '#groceries': 'Groceries',
       '#meals': 'Meals',
       '#recipes': 'Recipe library',
+      '#recipes/new': 'New recipe',
       '#products': 'Products',
       '#inventory': 'Inventory',
       '#settings': 'Settings',
@@ -484,7 +487,17 @@ function AppShell() {
       )}
       {visited.has('#recipes') && (
         <div className="screen" hidden={page !== '#recipes'}>
-          <RecipeLibrary />
+          <RecipeLibrary revision={recipeRevision} />
+        </div>
+      )}
+      {visited.has('#recipes/new') && (
+        <div className="screen" hidden={page !== '#recipes/new'}>
+          <RecipeEditor revision={productRevision} onProductCreated={() => setProductRevision(n => n + 1)}
+            onSaved={id => {
+              setVisited(previous => { const next = new Set(previous); next.delete('#recipes/new'); return next })
+              setRecipeRevision(n => n + 1)
+              window.location.hash = `#recipes/${id}`
+            }} />
         </div>
       )}
       {detailId !== null && (

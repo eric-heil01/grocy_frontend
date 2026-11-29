@@ -97,6 +97,53 @@ export const getRecipeLibrary = (query: string, signal?: AbortSignal) =>
   recipeRead<RecipeOption[]>(query ? `?q=${encodeURIComponent(query)}` : '', signal)
 export const getRecipeDetail = (id: number, signal?: AbortSignal) => recipeRead<RecipeDetail>(`/${id}`, signal)
 
+export interface NewRecipe {
+  name: string
+  base_servings: number
+  instructions: string
+  ingredients: { product_id: number; unit_id: number; amount: number; note: string }[]
+}
+
+export interface CreationStatus {
+  ticket: string
+  state: 'ready' | 'partial' | 'uncertain' | 'complete'
+  recipe_id: number | null
+  position_ids: number[]
+  possible_recipe_ids: number[]
+  possible_position_ids: number[]
+  total: number
+  can_continue: boolean
+  message: string
+}
+
+async function recipeCreationRequest(path: string, method: string, draft?: NewRecipe): Promise<CreationStatus> {
+  const response = await fetch('/api/recipe-creations' + path, {
+    method, headers: { Accept: 'application/json', ...(draft ? { 'Content-Type': 'application/json' } : {}) },
+    body: draft && JSON.stringify(draft),
+  })
+  if (!response.ok) {
+    if (response.status === 410) throw new Error('Save history expired or the server restarted. Compare the saved recipe in Grocy with this draft before finishing it there.')
+    if (response.status === 422) {
+      const detail = (await response.json().catch(() => null))?.detail
+      if (typeof detail === 'string' && /^Ingredient \d+: (select an available, active product\.|select the product again to confirm its stock unit\.|this product requires special quantity handling in Grocy\.)$/.test(detail)) throw new Error(detail)
+      if (Array.isArray(detail)) {
+        const location = detail[0]?.loc
+        if (Array.isArray(location) && location.at(-1) === 'note' && typeof location[2] === 'number')
+          throw new Error(`Ingredient ${location[2] + 1}: use a plain-text note without markup or HTML character references.`)
+        if (Array.isArray(location) && location.at(-1) === 'name') throw new Error('Use a plain-text recipe name without markup or HTML character references.')
+      }
+      throw new Error('Check the recipe name, servings and ingredient quantities.')
+    }
+    throw new Error('The recipe service could not confirm this request.')
+  }
+  return response.json()
+}
+
+export const prepareRecipe = (draft: NewRecipe) => recipeCreationRequest('', 'POST', draft)
+export const checkRecipeCreation = (ticket: string) => recipeCreationRequest(`/${encodeURIComponent(ticket)}`, 'GET')
+export const writeNewRecipe = (ticket: string, resume: boolean) =>
+  recipeCreationRequest(`/${encodeURIComponent(ticket)}/${resume ? 'continue' : 'save'}`, 'POST')
+
 export interface MealChanges { day?: string; recipe_id?: number; recipe_servings?: number }
 async function mealRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${path}`, { ...options, headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) } })

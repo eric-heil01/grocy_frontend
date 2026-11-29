@@ -13,6 +13,7 @@ function formDraftKey(embedded: boolean, initialName: string, editor: ProductDet
 export default function Products({
   embedded = false,
   initialName = '',
+  contextKey = initialName,
   onChoose,
   onCancel,
   onBusy,
@@ -23,6 +24,7 @@ export default function Products({
 }: {
   embedded?: boolean
   initialName?: string
+  contextKey?: string
   onChoose?: (product: ProductDetails) => void
   onCancel?: () => void
   onBusy?: (busy: boolean) => void
@@ -36,7 +38,7 @@ export default function Products({
   const [query, setQuery] = useState('')
   const [detail, setDetail] = useState<ProductDetails | null>(null)
   const [editor, setEditor] = useSessionDraft<ProductDetails | 'new' | null>(
-    embedded ? `products.inline.${initialName}` : 'products.editor', embedded ? 'new' : null,
+    embedded ? `products.inline.${contextKey}` : 'products.editor', embedded ? 'new' : null,
     value => {
       if (embedded || value === 'new') return 'new'
       if (!value || typeof value !== 'object') return null
@@ -158,7 +160,7 @@ export default function Products({
       // Both the write response and catalog reload must succeed before offering another write.
       const products = await getProductCatalog()
       if (active.current) {
-        clearSessionDraft(formDraftKey(embedded, initialName, editor))
+        clearSessionDraft(formDraftKey(embedded, contextKey, editor))
         setCatalog(products)
         setDetail(saved)
         setEditor(null)
@@ -255,7 +257,7 @@ export default function Products({
           disabled={disabled}
           similarRequired={conflict?.code === 'similar'}
           onSave={fields => void save(fields)}
-          draftKey={formDraftKey(embedded, initialName, editor)}
+          draftKey={formDraftKey(embedded, contextKey, editor)}
           onCancel={() => {
             if (embedded) onCancel?.()
             else setEditor(null)

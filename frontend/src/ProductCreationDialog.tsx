@@ -6,11 +6,13 @@ import Products from './Products'
 
 export function ProductCreationDialog({
   initialName = '',
+  contextKey,
   onCancel,
   onChoose,
   onBusy,
 }: {
   initialName?: string
+  contextKey?: string
   onCancel: () => void
   onChoose: (product: ProductDetails, created: boolean) => void
   onBusy?: (busy: boolean) => void
@@ -79,6 +81,7 @@ export function ProductCreationDialog({
         <Products
           embedded
           initialName={initialName}
+          contextKey={contextKey}
           onCancel={onCancel}
           onChoose={product => onChoose(product, false)}
           onSaved={product => onChoose(product, true)}

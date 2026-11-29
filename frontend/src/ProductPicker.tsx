@@ -2,6 +2,8 @@
 import type { Ref } from 'react'
 import { searchProducts } from './api'
 import type { ProductOption } from './api'
+import type { EntityReturnContext, EntitySelection } from './workflows'
+import { asProductOption } from './workflows'
 import { ProductCreationDialog } from './ProductCreationDialog'
 import Icon from './Icon'
 import './ProductPicker.css'
@@ -16,6 +18,8 @@ type Props = {
   onBusy?: (busy: boolean) => void
   onAfterCreate?: () => void
   inputRef?: Ref<HTMLInputElement>
+  returnContext?: EntityReturnContext
+  onReturn?: (context: EntityReturnContext, result: EntitySelection<ProductOption>) => void
 }
 
 export default function ProductPicker({
@@ -28,6 +32,8 @@ export default function ProductPicker({
   onBusy,
   onAfterCreate,
   inputRef,
+  returnContext,
+  onReturn,
 }: Props) {
   const id = useId()
   const [creating, setCreating] = useState(false)
@@ -152,15 +158,16 @@ export default function ProductPicker({
       {creating && (
         <ProductCreationDialog
           initialName={query.trim()}
+          contextKey={returnContext && `${returnContext.draftKey}.${returnContext.fieldKey}`}
           onBusy={onBusy}
-          onCancel={() => setCreating(false)}
+          onCancel={() => {
+            setCreating(false)
+            if (returnContext) onReturn?.(returnContext, { status: 'cancelled' })
+          }}
           onChoose={(selected, saved) => {
-            onChange(selected.name, {
-              id: selected.id,
-              name: selected.name,
-              unit_id: selected.unit_id,
-              unit_name: selected.unit_name,
-            })
+            const entity = asProductOption(selected)
+            if (returnContext && onReturn) onReturn(returnContext, { status: 'selected', entity, created: saved })
+            else onChange(selected.name, entity)
             setResults([])
             setSearching(false)
             setError('')

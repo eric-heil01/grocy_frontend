@@ -2,6 +2,32 @@
   overflow-wrap: anywhere;
 }
 
+.recipe-editor, .recipe-recovery {
+  max-width: 48rem;
+}
+.recipe-fields, .recipe-recovery {
+  display: grid;
+  gap: 0.8rem;
+  padding: var(--pad-panel);
+  margin-bottom: 1rem;
+}
+.recipe-fields label { display: grid; gap: 4px; font-weight: 700; }
+.recipe-fields legend { font-weight: 800; padding: 0 6px; }
+.recipe-editor h2 { margin-block: 1.4rem 0.8rem; }
+.recipe-editor textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 10px 12px;
+  color: var(--ink);
+  background: var(--bg-subtle);
+  font: inherit;
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+.recipe-editor textarea:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.recipe-row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
 .recipe-search {
   margin-bottom: 18px;
   max-width: 38rem;

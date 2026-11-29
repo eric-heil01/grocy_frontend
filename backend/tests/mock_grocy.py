@@ -127,6 +127,16 @@ class MockGrocy:
                 return httpx.Response(204)
         if path == 'stock/volatile':
             return httpx.Response(200, json={'missing_products': [dict(id=int(p['id']), name=p['name'], amount_missing=float(p['min_stock_amount']) - sum(float(r['amount']) for r in self.stock if r['product_id'] == int(p['id']))) for p in self.products if float(p['min_stock_amount']) > sum(float(r['amount']) for r in self.stock if r['product_id'] == int(p['id']))]})
+        if path in ('objects/recipes', 'objects/recipes_pos') and request.method == 'POST':
+            record = dict(payload, id=self.next_id)
+            self.next_id += 1
+            if path == 'objects/recipes':
+                # Model v4.5.0's final entity replacements on our plain-text description.
+                record['description'] = record['description'].replace('&amp;', '&').replace('&gt;', '>').replace('&lt;', '<')
+                self.recipes.append(record)
+            else:
+                self.recipe_positions.append(record)
+            return httpx.Response(200, json={'created_object_id': record['id']})
         if path == 'objects/recipes' and request.method == 'GET':
             records = self.recipes
             if 'type=normal' in request.url.params.get_list('query[]'):
@@ -139,6 +149,10 @@ class MockGrocy:
         if path == 'objects/recipes_pos' and request.method == 'GET':
             selected = request.url.params.get('query[]', '').removeprefix('recipe_id=')
             return httpx.Response(200, json=[r for r in self.recipe_positions if not selected or str(r.get('recipe_id')) == selected])
+        if path.startswith('objects/recipes_pos/') and request.method == 'GET':
+            identifier = path.split('/')[-1]
+            record = next((r for r in self.recipe_positions if str(r.get('id')) == identifier), None)
+            return httpx.Response(200, json=record) if record else httpx.Response(404)
         if path == 'objects/meal_plan_sections':
             return httpx.Response(200, json=self.sections)
         if path == 'objects/meal_plan':

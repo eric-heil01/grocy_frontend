@@ -1,0 +1,41 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { blankRecipe, blankRow, recipeInput, restoreRecipe } from '../src/recipeDraft.ts'
+
+const milk = { id: 10, name: 'Milk', unit_id: 5, unit_name: 'bottle' }
+
+test('a restored draft retains row identity, order, incomplete text and save ticket without approval', () => {
+  const draft = blankRecipe()
+  draft.name = 'Pudding'
+  draft.instructions = 'Warm.\nStir.'
+  draft.rows.push(blankRow())
+  draft.rows[0] = { ...draft.rows[0], product: milk, query: milk.name, amount: '0.', note: 'For the sauce' }
+  draft.rows[1].query = 'Cinnam'
+  draft.rows.reverse()
+  draft.ticket = 'a-save-ticket'
+  draft.recipeId = 103
+  const restored = restoreRecipe(JSON.parse(JSON.stringify({ ...draft, can_continue: true })))
+  assert.deepEqual(restored, draft)
+  assert.notEqual(restored.rows[0].key, restored.rows[1].key)
+})
+
+test('only selected IDs and stock units are sent, preserving duplicate products and independent amounts', () => {
+  const draft = blankRecipe()
+  draft.name = ' Pudding '
+  draft.servings = '2.5'
+  draft.rows = ['0.5', '1.25'].map((amount, i) => ({
+    ...blankRow(), query: 'search text', product: milk, note: i ? 'Topping' : 'Sauce', amount,
+  }))
+  assert.deepEqual(recipeInput(draft), {
+    name: 'Pudding', base_servings: 2.5, instructions: '', ingredients: [
+      { product_id: 10, unit_id: 5, amount: 0.5, note: 'Sauce' },
+      { product_id: 10, unit_id: 5, amount: 1.25, note: 'Topping' },
+    ],
+  })
+  for (const raw of ['0.', '.', '-1', 'NaN', '', '1e60', '0x10']) {
+    draft.rows[1].amount = raw
+    assert.throws(() => recipeInput(draft), /Ingredient 2: enter a positive quantity/)
+  }
+  draft.rows[1].product = { ...milk, unit_id: null, unit_name: null }
+  assert.throws(() => recipeInput(draft), /Ingredient 2: this product needs a stock unit/)
+})
