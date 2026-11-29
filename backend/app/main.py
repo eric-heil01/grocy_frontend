@@ -1,4 +1,6 @@
+import asyncio
 from fastapi import FastAPI
+from app.routes.recipe_edits import router as edit_router
 from app.routes.dashboard import router
 from app.routes.groceries import router as grocery_router
 from app.routes.meals import router as meal_router
@@ -17,6 +19,9 @@ def create_app():
 
     application.state.inventory_locks = {}
     application.state.recipe_creations = {}
+    application.state.recipe_edits = {}
+    application.state.recipe_edit_lock = asyncio.Lock()
+    application.include_router(edit_router)
     application.include_router(router)
     application.include_router(grocery_router)
     application.include_router(meal_router)

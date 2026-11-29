@@ -6,6 +6,7 @@ import Groceries from './Groceries'
 import Meals from './Meals'
 import { RecipeDetailView, RecipeLibrary } from './Recipes'
 import RecipeEditor from './RecipeEditor'
+import EditRecipe from './EditRecipe'
 import Products from './Products'
 import { ProductCreationDialog } from './ProductCreationDialog'
 import AppHeader from './AppHeader'
@@ -336,7 +337,11 @@ function recipeDetailId(hash: string): number | null {
 
 function currentRoute(): string {
   const hash = window.location.hash
-  return VALID_ROUTES.includes(hash) || recipeDetailId(hash) !== null ? hash : '#'
+  return VALID_ROUTES.includes(hash) || recipeDetailId(hash) !== null || editId(hash) !== null ? hash : '#'
+}
+
+function editId(hash: string) {
+  return hash.endsWith('/edit') ? recipeDetailId(hash.slice(0, -5)) : null
 }
 
 function AppShell() {
@@ -379,7 +384,7 @@ function AppShell() {
       '#inventory': 'Inventory',
       '#settings': 'Settings',
     }
-    document.title = `${detailId !== null ? 'Recipe details' : titles[page] ?? 'Home'} | Pantrybox`
+    document.title = `${editId(page) !== null ? 'Edit recipe' : detailId !== null ? 'Recipe details' : titles[page] ?? 'Home'} | Pantrybox`
 
     const onHashChange = () => {
       if (document.querySelector('dialog[open]')) {
@@ -500,6 +505,18 @@ function AppShell() {
             }} />
         </div>
       )}
+      {[...visited].map(route => {
+        const id = editId(route)
+        if (!id) return null
+        return <div key={route} className="screen" hidden={page !== route}>
+          <EditRecipe id={id} revision={productRevision} onProductCreated={() => setProductRevision(n => n + 1)}
+            onExit={saved => {
+              setVisited(previous => { const next = new Set(previous); next.delete(route); return next })
+              if (saved) setRecipeRevision(n => n + 1)
+              if (window.location.hash === route) window.location.hash = `#recipes/${id}`
+            }}/>
+        </div>
+      })}
       {detailId !== null && (
         <div className="screen">
           <RecipeDetailView key={detailId} id={detailId} />

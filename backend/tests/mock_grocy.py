@@ -30,6 +30,7 @@ class MockGrocy:
             {'id': '302', 'recipe_id': '24', 'product_id': '11', 'amount': '1', 'qu_id': '5',
              'only_check_single_unit_in_stock': '0'},
         ]
+        self.nestings = []
         self.sections = [{'id': '1', 'name': 'Dinner'}, {'id': '2', 'name': 'Lunch'}]
         self.meals = []
         self.requests = []
@@ -142,16 +143,30 @@ class MockGrocy:
             if 'type=normal' in request.url.params.get_list('query[]'):
                 records = [r for r in records if isinstance(r, dict) and r.get('type') == 'normal']
             return httpx.Response(200, json=records)
-        if path.startswith('objects/recipes/') and request.method == 'GET':
+        if path == 'objects/recipes_nestings' and request.method == 'GET':
+            parent = request.url.params['query[]'].removeprefix('recipe_id=')
+            return httpx.Response(200, json=[r for r in self.nestings if str(r['recipe_id']) == parent])
+        if path.startswith('objects/recipes/') and request.method in ('GET', 'PUT'):
             identifier = path.split('/')[-1]
             record = next((r for r in self.recipes if isinstance(r, dict) and str(r.get('id')) == identifier), None)
+            if record and request.method == 'PUT':
+                record.update(payload)
+                if 'description' in payload:
+                    record['description'] = payload['description'].replace('&amp;', '&').replace('&gt;', '>').replace('&lt;', '<')
+                return httpx.Response(204)
             return httpx.Response(200, json=record) if record else httpx.Response(404)
         if path == 'objects/recipes_pos' and request.method == 'GET':
             selected = request.url.params.get('query[]', '').removeprefix('recipe_id=')
             return httpx.Response(200, json=[r for r in self.recipe_positions if not selected or str(r.get('recipe_id')) == selected])
-        if path.startswith('objects/recipes_pos/') and request.method == 'GET':
+        if path.startswith('objects/recipes_pos/') and request.method in ('GET', 'PUT', 'DELETE'):
             identifier = path.split('/')[-1]
             record = next((r for r in self.recipe_positions if str(r.get('id')) == identifier), None)
+            if record and request.method == 'PUT':
+                record.update(payload)
+                return httpx.Response(204)
+            if record and request.method == 'DELETE':
+                self.recipe_positions.remove(record)
+                return httpx.Response(204)
             return httpx.Response(200, json=record) if record else httpx.Response(404)
         if path == 'objects/meal_plan_sections':
             return httpx.Response(200, json=self.sections)

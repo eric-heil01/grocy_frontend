@@ -47,6 +47,7 @@ app.state.grocy_transport = httpx.MockTransport(handle)
 def reset():
     app.state.fixture = MockGrocy()
     app.state.recipe_creations.clear()
+    app.state.recipe_edits.clear()
     app.state.failure = None
     app.state.fail_next_read = False
     return {'ok': True}

@@ -4,6 +4,8 @@ A mobile-friendly household dashboard, grocery manager, dinner planner, recipe l
 
 **Recipe library (Phase 6A).** Open **Meals → Browse recipes** to search the full household collection and read servings, ingredients and preparation instructions. You can return to the dinner you were planning with your entries intact. The library uses read-only Grocy requests. Real-Grocy compatibility is **UNVERIFIED**. [API contracts, source mappings and Phase 6B handoff design](docs/phase-6a-recipe-library.md)
 
+**Recipe creation and editing (Phases 6B1 and 6B2).** Choose **New recipe** in the library or **Edit recipe** on a household recipe. Creating a missing product brings you back to the ingredient you were editing. Each existing recipe has its own session draft. Choose **Save changes** to review the proposed edits, then **Confirm changes** to apply them. After an interruption, **Check saved steps** reads back what Grocy saved. Real-Grocy integration is **UNVERIFIED**. [Editing contracts, recovery and compatibility limits](docs/phase-6b2-recipe-editing.md)
+
 **Connected workflows (Phase 5.6):** Running-low items can open a grocery draft, inventory products can be sent to a chosen shopping list, and product details can open the matching stock action. Handoffs never write on navigation. Unfinished drafts survive refresh within a browser tab where session storage is available; uncertain-write recovery requires an explicit refresh. See [Phase 5.6 details and safety limits](docs/phase-5.6-connected-workflows.md).
 
 ## Native local development
@@ -202,7 +204,7 @@ Also verify read-side fields, existing `qu_id`/stock-unit relationships, `done` 
 
 ## Current limits
 
-No recipe creation, barcode scanning, authentication service, TRMNL integration, or deployment automation is included. Product search fetches the catalog server-side and returns at most 30 matches. Concurrent edits follow Grocy's existing last-write behavior. There is no automatic polling, midnight rollover, or unit-conversion selector. Manual accessibility review and actual-Grocy verification remain release checks.
+Product search fetches the catalog server-side and returns at most 30 matches. Concurrent edits follow Grocy's existing last-write behavior. Barcode scanning, authentication, TRMNL integration, deployment automation, automatic polling, midnight rollover and unit selection for conversions remain outside this release. Manual accessibility review and actual-Grocy verification remain release checks.
 
 This project is independently developed and is not officially affiliated with Grocy.
 
@@ -239,7 +241,7 @@ The field mappings and update behavior were reviewed against the official [Grocy
 | Unsectioned | Explicit `section_id: -1` | Installed version accepts this sentinel without a meal_plan_sections row |
 | Search/read | `objects/recipes`, `objects/products`, `objects/meal_plan_sections`, filtered `objects/meal_plan` | Installed recipe type names/base_servings, calendar fields, permissions and enabled features match; internal recipes stay unselectable |
 
-**Meal mutations have not been verified against a running Grocy installation.** Before household use, record the version and enabled features of an explicitly authorized disposable local/test Grocy. Exercise each row above, compare raw before/after records and confirm inventory and shopping entries are unchanged. Grocy can maintain internal meal-plan recipes through its own triggers; this app does not create or modify recipe objects directly. Test API-key permissions, failed connections, and dashboard refresh as well. Never use production for these checks. Section ownership is checked before writes, but Grocy offers no atomic compare-and-swap here: concurrent external changes follow upstream last-write behavior.
+**Meal mutations have not been verified against a running Grocy installation.** Before household use, record the version and enabled features of an explicitly authorized disposable local/test Grocy. Exercise each row above, compare raw before/after records and confirm inventory and shopping entries are unchanged. Grocy can maintain internal meal-plan recipes through its own triggers. Dinner planner actions write only to meal-plan entries. Test API-key permissions, failed connections, and dashboard refresh as well. Never use production for these checks. Section ownership is checked before writes, but Grocy offers no atomic compare-and-swap here: concurrent external changes follow upstream last-write behavior.
 
 Local automated coverage includes backend empty/multiple dinners, search/internal exclusion, add/move/replace/servings/delete, section protection, -1, malformed data, invalid input, timezone/year boundaries, product/note preservation, upstream failures, and timeouts after persistence. Frontend API tests check paths, fields, sanitization and date arithmetic. Playwright runs the complete recipe workflow and failure/recovery/pending-write cases on desktop and mobile alongside all grocery tests. The existing CI discovery includes these files automatically. The preview remains entirely in memory; `/_test/state` now includes `meals`. Automated mocks cannot verify Grocy triggers, installed-version permissions or real persistence.
 

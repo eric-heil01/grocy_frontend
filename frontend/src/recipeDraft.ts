@@ -50,14 +50,16 @@ export function recipeInput(draft: RecipeDraft): NewRecipe {
   if (!draft.name.trim() || /[<>]/.test(draft.name) || [...draft.name].some(ch => ch.charCodeAt(0) < 32)) throw new Error('Enter a recipe name without angle brackets or control characters.')
   if (!validAmount(quantity(draft.servings))) throw new Error('Enter positive base servings, up to 1,000,000,000.')
   if (!draft.rows.length) throw new Error('Add at least one ingredient.')
-  const ingredients = draft.rows.map((row, index) => {
-    const prefix = `Ingredient ${index + 1}`
-    if (!row.product) throw new Error(`${prefix}: choose a product from the search results.`)
-    if (!row.product.unit_id || !row.product.unit_name) throw new Error(`${prefix}: this product needs a stock unit in Grocy.`)
-    const amount = quantity(row.amount)
-    if (!validAmount(amount)) throw new Error(`${prefix}: enter a positive quantity, up to 1,000,000,000.`)
-    if (/[<>]/.test(row.note)) throw new Error(`${prefix}: use a plain-text note without angle brackets.`)
-    return { product_id: row.product.id, unit_id: row.product.unit_id, amount, note: row.note.trim() }
-  })
+  const ingredients = draft.rows.map(ingredientInput)
   return { name: draft.name.trim(), base_servings: quantity(draft.servings), instructions: draft.instructions, ingredients }
+}
+
+export function ingredientInput(row: IngredientDraft, index: number) {
+  const prefix = `Ingredient ${index + 1}`
+  if (!row.product) throw new Error(`${prefix}: choose a product from the search results.`)
+  if (!row.product.unit_id || !row.product.unit_name) throw new Error(`${prefix}: this product needs a stock unit in Grocy.`)
+  const amount = quantity(row.amount)
+  if (!validAmount(amount)) throw new Error(`${prefix}: enter a positive quantity, up to 1,000,000,000.`)
+  if (/[<>]/.test(row.note)) throw new Error(`${prefix}: use a plain-text note without angle brackets.`)
+  return { product_id: row.product.id, unit_id: row.product.unit_id, amount, note: row.note.trim() }
 }

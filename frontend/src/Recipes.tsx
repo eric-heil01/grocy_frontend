@@ -119,7 +119,10 @@ export function RecipeDetailView({ id }: { id: number }) {
           <h1 tabIndex={-1}>{recipe?.name ?? 'Recipe details'}</h1>
           {recipe && <p className="header-strip-sub">{servingsLabel(recipe.base_servings)}</p>}
         </div>
-        <a className="panel-cta" href="#recipes"><span aria-hidden="true">←</span> Back to recipes</a>
+        <div className="header-strip-actions">
+          <a className="panel-cta" href="#recipes"><span aria-hidden="true">←</span> Back to recipes</a>
+          {recipe && <a className="panel-cta" href={`#recipes/${id}/edit`}>Edit recipe</a>}
+        </div>
       </div>
       {!recipe ? <ReadFeedback loading="Loading recipe..." error={error} retry={retry} /> : (
         <div className="recipe-detail-grid">
