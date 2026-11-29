@@ -1,0 +1,137 @@
+{%- comment -%}
+  Pantrybox — full view for the Original TRMNL (800 × 480, 1-bit or 2-bit e-ink).
+
+  Data contract: Phase 8A1 projection, schema_version 1 (backend/app/trmnl_projection.py).
+  Every projected string is plain text and is printed through `escape`. Counts are
+  coerced with `plus: 0` so only numbers can reach the screen. Status fields decide
+  what is drawn; a missing or unknown payload shows a neutral waiting message.
+{%- endcomment -%}
+{%- assign valid = false -%}
+{%- if schema_version == 1 and tonight and groceries and low_stock and upcoming -%}
+  {%- assign valid = true -%}
+{%- endif -%}
+
+<div class="layout layout--col layout--top layout--stretch-x gap--medium">
+{%- if valid %}
+  <div class="grid grid--cols-3 gap--large stretch-y">
+    <div class="col--span-2 flex flex--col flex--left flex--top gap--small">
+      <div class="flex flex--row gap--small">
+        <span class="label label--inverted">Tonight</span>
+        <span class="label label--underline">{{ tonight.date | date: "%A %-d %B" | escape }}</span>
+      </div>
+      {%- case tonight.status -%}
+      {%- when "planned" -%}
+        {%- assign tonight_count = tonight.meals | size -%}
+        {%- if tonight_count == 1 -%}
+          {%- assign tonight_size = "title--xxlarge" -%}{%- assign tonight_clamp = 2 -%}
+        {%- elsif tonight_count == 2 -%}
+          {%- assign tonight_size = "title--xlarge" -%}{%- assign tonight_clamp = 2 -%}
+        {%- else -%}
+          {%- assign tonight_size = "title--large" -%}{%- assign tonight_clamp = 1 -%}
+        {%- endif -%}
+        {%- for meal in tonight.meals %}
+      <span class="title {{ tonight_size }} w--full" data-clamp="{{ tonight_clamp }}">{{ meal | escape }}</span>
+        {%- endfor -%}
+        {%- assign tonight_more = tonight.more | plus: 0 -%}
+        {%- if tonight_more > 0 %}
+      <span class="label label--outline">+ {{ tonight_more }} more</span>
+        {%- endif -%}
+      {%- when "not_planned" %}
+      <span class="title title--xlarge">Nothing planned</span>
+      <span class="description description--large">No dinner is on the meal plan for tonight.</span>
+      {%- else %}
+      <span class="title title--xlarge">Dinner unavailable</span>
+      <span class="description description--large">The meal plan couldn't be read.</span>
+      {%- endcase %}
+    </div>
+
+    <div class="flex flex--col flex--left flex--top gap--medium">
+      <div class="flex flex--col flex--left flex--top gap--xsmall">
+        <span class="label label--inverted">Groceries</span>
+        {%- case groceries.status -%}
+        {%- when "available" -%}
+          {%- assign grocery_total = groceries.total | plus: 0 %}
+        <div class="flex flex--row gap--small">
+          <span class="value value--xlarge value--tnums">{{ groceries.outstanding | plus: 0 }}</span>
+          <span class="description description--large">to buy <br>of {{ grocery_total }} {% if grocery_total == 1 %}entry{% else %}entries{% endif %}</span>
+        </div>
+        {%- when "empty" %}
+        <div class="flex flex--row gap--small">
+          <span class="value value--xlarge value--tnums">0</span>
+          <span class="description description--large">List is <br>empty</span>
+        </div>
+        {%- else %}
+        <span class="label label--outline">Unavailable</span>
+        {%- endcase %}
+      </div>
+
+      <div class="flex flex--col flex--left flex--top gap--xsmall w--full">
+        <span class="label label--inverted">Low stock</span>
+        {%- case low_stock.status -%}
+        {%- when "available" -%}
+          {%- assign low_count = low_stock.count | plus: 0 -%}
+          {%- assign low_shown = low_stock.names | size -%}
+          {%- assign low_more = low_count | minus: low_shown %}
+        <div class="flex flex--row gap--small">
+          <span class="value value--large value--tnums">{{ low_count }}</span>
+          <span class="description description--large">{% if low_count == 1 %}product{% else %}products{% endif %} <br>running low</span>
+        </div>
+          {%- for name in low_stock.names %}
+        <span class="title title--small w--full" data-clamp="1">{{ name | escape }}</span>
+          {%- endfor -%}
+          {%- if low_more > 0 %}
+        <span class="label label--small label--outline">+ {{ low_more }} more</span>
+          {%- endif %}
+        {%- when "empty" %}
+        <div class="flex flex--row gap--small">
+          <span class="value value--large value--tnums">0</span>
+          <span class="description description--large">Nothing <br>running low</span>
+        </div>
+        {%- else %}
+        <span class="label label--outline">Unavailable</span>
+        {%- endcase %}
+      </div>
+    </div>
+  </div>
+
+  <div class="divider"></div>
+
+  {%- comment -%} gap--none keeps each column on a whole pixel (780 / 3); a scaled gap lands the
+     middle column on x.5, which thickens its text on 1-bit screens. pr--16 separates the columns. {%- endcomment %}
+  <div class="grid grid--cols-3 gap--none">
+    {%- for day in upcoming limit: 3 %}
+    <div class="flex flex--col flex--left flex--top gap--xsmall pr--16">
+      <span class="label label--underline">{{ day.date | date: "%a %-d %b" | escape }}</span>
+      {%- case day.status -%}
+      {%- when "planned" -%}
+        {%- for meal in day.meals %}
+      <span class="title title--small w--full" data-clamp="1">{{ meal | escape }}</span>
+        {%- endfor -%}
+        {%- assign day_more = day.more | plus: 0 -%}
+        {%- if day_more > 0 %}
+      <span class="label label--small label--outline">+ {{ day_more }} more</span>
+        {%- endif -%}
+      {%- when "not_planned" %}
+      <span class="description description--large">Nothing planned</span>
+      {%- else %}
+      <span class="label label--outline">Unavailable</span>
+      {%- endcase %}
+    </div>
+    {%- endfor %}
+  </div>
+{%- else %}
+  <span class="title title--xlarge">Waiting for Pantrybox data</span>
+  <span class="description description--large">No dashboard snapshot has been received yet.</span>
+{%- endif %}
+</div>
+
+<div class="title_bar">
+  <span class="title">Pantrybox</span>
+  {%- if valid -%}
+    {%- assign hour = updated_at | slice: 11, 2 | plus: 0 -%}
+    {%- assign minute = updated_at | slice: 14, 2 -%}
+    {%- assign hour12 = hour | modulo: 12 -%}
+    {%- if hour12 == 0 -%}{%- assign hour12 = 12 -%}{%- endif %}
+  <span class="instance">Updated {{ date | date: "%a %-d %b" | escape }}, {{ hour12 }}:{{ minute | escape }} {% if hour < 12 %}AM{% else %}PM{% endif %}</span>
+  {%- endif %}
+</div>

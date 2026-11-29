@@ -1,0 +1,52 @@
+{
+  "date": "2026-11-15",
+  "groceries": {
+    "outstanding": 3,
+    "status": "available",
+    "total": 7
+  },
+  "low_stock": {
+    "count": 3,
+    "names": [
+      "Coffee beans",
+      "Basmati rice"
+    ],
+    "status": "available"
+  },
+  "schema_version": 1,
+  "tonight": {
+    "date": "2026-11-15",
+    "meals": [
+      "Turkey chili",
+      "Cornbread"
+    ],
+    "more": 0,
+    "status": "planned"
+  },
+  "upcoming": [
+    {
+      "date": "2026-11-16",
+      "meals": [
+        "Sheet-pan gnocchi"
+      ],
+      "more": 0,
+      "status": "planned"
+    },
+    {
+      "date": "2026-11-17",
+      "meals": [],
+      "more": 0,
+      "status": "not_planned"
+    },
+    {
+      "date": "2026-11-18",
+      "meals": [
+        "Mushroom risotto",
+        "Garden salad"
+      ],
+      "more": 0,
+      "status": "planned"
+    }
+  ],
+  "updated_at": "2026-11-15T18:30:05-07:00"
+}

@@ -1,0 +1,5 @@
+# trmnlp build output (HTML/PNG previews)
+_build/
+
+# trmnlp test --report output
+report/

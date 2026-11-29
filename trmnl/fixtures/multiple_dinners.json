@@ -1,0 +1,55 @@
+{
+  "date": "2026-11-15",
+  "groceries": {
+    "outstanding": 0,
+    "status": "available",
+    "total": 4
+  },
+  "low_stock": {
+    "count": 1,
+    "names": [
+      "Eggs"
+    ],
+    "status": "available"
+  },
+  "schema_version": 1,
+  "tonight": {
+    "date": "2026-11-15",
+    "meals": [
+      "Roast chicken",
+      "Dinner rolls",
+      "Dinner note (hidden)"
+    ],
+    "more": 2,
+    "status": "planned"
+  },
+  "upcoming": [
+    {
+      "date": "2026-11-16",
+      "meals": [
+        "Pho",
+        "Spring rolls"
+      ],
+      "more": 1,
+      "status": "planned"
+    },
+    {
+      "date": "2026-11-17",
+      "meals": [
+        "Dinner note (hidden)"
+      ],
+      "more": 0,
+      "status": "planned"
+    },
+    {
+      "date": "2026-11-18",
+      "meals": [
+        "Tacos",
+        "Elote"
+      ],
+      "more": 0,
+      "status": "planned"
+    }
+  ],
+  "updated_at": "2026-11-15T18:30:05-07:00"
+}

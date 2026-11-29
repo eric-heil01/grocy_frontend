@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-15",
+  "groceries": {
+    "outstanding": null,
+    "status": "unavailable",
+    "total": null
+  },
+  "low_stock": {
+    "count": null,
+    "names": [],
+    "status": "unavailable"
+  },
+  "schema_version": 1,
+  "tonight": {
+    "date": "2026-11-15",
+    "meals": [],
+    "more": 0,
+    "status": "unavailable"
+  },
+  "upcoming": [
+    {
+      "date": "2026-11-16",
+      "meals": [],
+      "more": 0,
+      "status": "unavailable"
+    },
+    {
+      "date": "2026-11-17",
+      "meals": [],
+      "more": 0,
+      "status": "unavailable"
+    },
+    {
+      "date": "2026-11-18",
+      "meals": [],
+      "more": 0,
+      "status": "unavailable"
+    }
+  ],
+  "updated_at": "2026-11-15T18:30:05-07:00"
+}

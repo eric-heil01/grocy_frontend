@@ -1,0 +1,45 @@
+{
+  "date": "2026-11-15",
+  "groceries": {
+    "outstanding": null,
+    "status": "unavailable",
+    "total": null
+  },
+  "low_stock": {
+    "count": null,
+    "names": [],
+    "status": "unavailable"
+  },
+  "schema_version": 1,
+  "tonight": {
+    "date": "2026-11-15",
+    "meals": [
+      "Lentil soup"
+    ],
+    "more": 0,
+    "status": "planned"
+  },
+  "upcoming": [
+    {
+      "date": "2026-11-16",
+      "meals": [],
+      "more": 0,
+      "status": "not_planned"
+    },
+    {
+      "date": "2026-11-17",
+      "meals": [
+        "Pizza night"
+      ],
+      "more": 0,
+      "status": "planned"
+    },
+    {
+      "date": "2026-11-18",
+      "meals": [],
+      "more": 0,
+      "status": "not_planned"
+    }
+  ],
+  "updated_at": "2026-11-15T18:30:05-07:00"
+}

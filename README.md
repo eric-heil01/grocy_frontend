@@ -8,6 +8,8 @@ A mobile-friendly household dashboard, grocery manager, dinner planner, recipe l
 
 **Connected workflows (Phase 5.6):** Running-low items can open a grocery draft, inventory products can be sent to a chosen shopping list, and product details can open the matching stock action. Handoffs never write on navigation. Unfinished drafts survive refresh within a browser tab where session storage is available; uncertain-write recovery requires an explicit refresh. See [Phase 5.6 details and safety limits](docs/phase-5.6-connected-workflows.md).
 
+**TRMNL e-ink dashboard (Phases 8A1–8A2, local preview only).** `backend/app/trmnl_projection.py` reduces the dashboard to a small, privacy-filtered payload, and [`trmnl/`](trmnl/README.md) holds the full-screen Liquid view for the Original TRMNL with synthetic fixtures and `trmnlp` preview/test instructions. Nothing is sent to TRMNL yet; no webhook URL or credential is stored.
+
 ## Native local development
 
 Use Python 3.11+ and Node 22.18+. These commands run FastAPI and Vite **on the host**, without Docker. Configure only a local/test Grocy instance.

@@ -1,0 +1,56 @@
+{
+  "date": "2026-11-15",
+  "groceries": {
+    "outstanding": 128,
+    "status": "available",
+    "total": 245
+  },
+  "low_stock": {
+    "count": 57,
+    "names": [
+      "Extra-virgin cold-pressed olive…",
+      "Organic unsweetened oat milk ba…"
+    ],
+    "status": "available"
+  },
+  "schema_version": 1,
+  "tonight": {
+    "date": "2026-11-15",
+    "meals": [
+      "Slow-roasted Moroccan lamb shou…",
+      "<b>Mac & \"Cheese\"</b> <script>",
+      "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW…"
+    ],
+    "more": 0,
+    "status": "planned"
+  },
+  "upcoming": [
+    {
+      "date": "2026-11-16",
+      "meals": [
+        "Käsespätzle mit Röstzwiebeln un…",
+        "Crème brûlée with salted carame…"
+      ],
+      "more": 0,
+      "status": "planned"
+    },
+    {
+      "date": "2026-11-17",
+      "meals": [
+        "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM…",
+        "Second very long dinner name he…"
+      ],
+      "more": 0,
+      "status": "planned"
+    },
+    {
+      "date": "2026-11-18",
+      "meals": [
+        "Thai green curry with jasmine r…"
+      ],
+      "more": 0,
+      "status": "planned"
+    }
+  ],
+  "updated_at": "2026-11-15T18:30:05-07:00"
+}
