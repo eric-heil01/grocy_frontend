@@ -1,0 +1,139 @@
+"""Read-only TRMNL projection of the household dashboard (Phase 8A1).
+
+This module is pure: it performs no I/O, reads no clock, and never contacts
+Grocy. Callers supply a Dashboard already built by app.dashboard.build_dashboard
+and a timezone-aware timestamp. Output text is plain (not HTML-escaped);
+presenters must escape it for their own markup.
+"""
+import json
+import unicodedata
+from datetime import date, datetime, timedelta
+from typing import Literal
+from zoneinfo import ZoneInfo
+from pydantic import BaseModel, ConfigDict, Field
+from app.models import Dashboard, MealDay
+
+SCHEMA_VERSION = 1
+UPCOMING_DAYS = 3
+TONIGHT_MEAL_LIMIT = 3
+UPCOMING_MEAL_LIMIT = 2
+LOW_STOCK_NAME_LIMIT = 2
+NAME_MAX_CHARS = 32
+MAX_PAYLOAD_BYTES = 2048
+UNTITLED = "Untitled"
+ELLIPSIS = "…"
+# Bidirectional embedding/override/isolate controls can reorder surrounding text.
+BIDI_CONTROLS = frozenset("‎‏‪‫‬‭‮⁦⁧⁨⁩")
+
+DinnerStatus = Literal["planned", "not_planned", "unavailable"]
+SectionStatus = Literal["available", "empty", "unavailable"]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class TrmnlDinnerDay(_Strict):
+    date: date
+    status: DinnerStatus
+    meals: list[str]
+    more: int = Field(ge=0)
+
+
+class TrmnlGroceries(_Strict):
+    status: SectionStatus
+    outstanding: int | None
+    total: int | None
+
+
+class TrmnlLowStock(_Strict):
+    status: SectionStatus
+    count: int | None
+    names: list[str]
+
+
+class TrmnlProjection(_Strict):
+    schema_version: Literal[1]
+    date: date
+    updated_at: str
+    tonight: TrmnlDinnerDay
+    upcoming: list[TrmnlDinnerDay]
+    groceries: TrmnlGroceries
+    low_stock: TrmnlLowStock
+
+
+def display_text(value):
+    """Normalize to single-line NFC text of at most NAME_MAX_CHARS code points."""
+    text = unicodedata.normalize("NFC", str(value))
+    text = "".join(ch for ch in text if ch.isspace() or not (
+        unicodedata.category(ch) in ("Cc", "Cs") or ch in BIDI_CONTROLS))
+    text = " ".join(text.split())
+    if len(text) > NAME_MAX_CHARS:
+        # Drop a trailing zero-width joiner so it cannot fuse with the ellipsis.
+        text = text[:NAME_MAX_CHARS - 1].rstrip().rstrip("‍").rstrip() + ELLIPSIS
+    return text or UNTITLED
+
+
+def dinner_day(day: date, source: MealDay | None, limit: int) -> TrmnlDinnerDay:
+    # Fail closed: a missing day or inconsistent planned/meals state is unavailable, never "not planned".
+    if source is None or not source.available or source.planned is None or source.planned != bool(source.meals):
+        return TrmnlDinnerDay(date=day, status="unavailable", meals=[], more=0)
+    if not source.meals:
+        return TrmnlDinnerDay(date=day, status="not_planned", meals=[], more=0)
+    names = [display_text(meal.name) for meal in source.meals[:limit]]
+    return TrmnlDinnerDay(date=day, status="planned", meals=names, more=len(source.meals) - len(names))
+
+
+def groceries(dashboard: Dashboard) -> TrmnlGroceries:
+    grocery = dashboard.shopping_list
+    if not grocery.available or grocery.remaining_items is None or grocery.total_items is None:
+        return TrmnlGroceries(status="unavailable", outstanding=None, total=None)
+    status = "empty" if grocery.total_items == 0 else "available"
+    return TrmnlGroceries(status=status, outstanding=grocery.remaining_items, total=grocery.total_items)
+
+
+def low_stock(dashboard: Dashboard) -> TrmnlLowStock:
+    inventory = dashboard.inventory
+    if not inventory.available:
+        return TrmnlLowStock(status="unavailable", count=None, names=[])
+    items = inventory.low_stock
+    return TrmnlLowStock(status="available" if items else "empty", count=len(items),
+                         names=[display_text(item.name) for item in items[:LOW_STOCK_NAME_LIMIT]])
+
+
+def project_trmnl(dashboard: Dashboard, now: datetime) -> TrmnlProjection:
+    """Project a Dashboard for TRMNL as of `now`, a timezone-aware instant.
+
+    The household date comes from `now` in the dashboard's household timezone.
+    Dinners are matched by calendar date, so dates outside the dashboard's
+    window are reported as unavailable rather than shifted or guessed.
+    """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("Projection timestamp must be timezone-aware")
+    try:
+        zone = ZoneInfo(dashboard.timezone)
+    except (KeyError, ValueError):
+        raise ValueError("Dashboard timezone is invalid") from None
+    local = now.astimezone(zone).replace(microsecond=0)
+    today = local.date()
+    days = {day.date: day for day in dashboard.upcoming_meals}
+    days.setdefault(dashboard.dinner_tonight.date, dashboard.dinner_tonight)
+    upcoming = [today + timedelta(days=offset) for offset in range(1, UPCOMING_DAYS + 1)]
+    return TrmnlProjection(
+        schema_version=SCHEMA_VERSION,
+        date=today,
+        updated_at=local.isoformat(),
+        tonight=dinner_day(today, days.get(today), TONIGHT_MEAL_LIMIT),
+        upcoming=[dinner_day(day, days.get(day), UPCOMING_MEAL_LIMIT) for day in upcoming],
+        groceries=groceries(dashboard),
+        low_stock=low_stock(dashboard),
+    )
+
+
+def serialize_trmnl_projection(projection: TrmnlProjection) -> bytes:
+    """Canonical compact UTF-8 JSON; raises if it would exceed MAX_PAYLOAD_BYTES."""
+    payload = json.dumps(projection.model_dump(mode="json"), ensure_ascii=False,
+                         separators=(",", ":"), sort_keys=True).encode("utf-8")
+    if len(payload) > MAX_PAYLOAD_BYTES:
+        raise ValueError("TRMNL projection exceeds its payload budget")
+    return payload
