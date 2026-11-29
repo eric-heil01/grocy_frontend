@@ -154,18 +154,23 @@ def validate_webhook_url(raw: str | None) -> str | None:
     url = raw.strip()
     if any(ch.isspace() for ch in url):
         raise PublisherConfigError("TRMNL_WEBHOOK_URL contains unsupported characters.")
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+        hostname = (parsed.hostname or "").lower()
+        username = parsed.username
+        password = parsed.password
+        port = parsed.port
+        httpx.URL(url)
+    except (ValueError, httpx.InvalidURL):
+        raise PublisherConfigError("TRMNL_WEBHOOK_URL is not a valid URL.") from None
+    if "[" in parsed.netloc or "]" in parsed.netloc:
+        raise PublisherConfigError("TRMNL_WEBHOOK_URL is not a valid URL.")
     if parsed.scheme != "https":
         raise PublisherConfigError("TRMNL_WEBHOOK_URL must use HTTPS.")
-    hostname = (parsed.hostname or "").lower()
     if hostname not in ALLOWED_WEBHOOK_HOSTS:
         raise PublisherConfigError("TRMNL_WEBHOOK_URL host is not an allowed TRMNL domain.")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+    if username or password or parsed.query or parsed.fragment:
         raise PublisherConfigError("TRMNL_WEBHOOK_URL must not include credentials, query, or fragment.")
-    try:
-        port = parsed.port
-    except ValueError:
-        raise PublisherConfigError("TRMNL_WEBHOOK_URL has an invalid port.") from None
     if port not in (None, 443):
         raise PublisherConfigError("TRMNL_WEBHOOK_URL must use the standard HTTPS port.")
     if not WEBHOOK_PATH_RE.fullmatch(parsed.path):

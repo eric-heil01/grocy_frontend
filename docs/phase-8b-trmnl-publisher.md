@@ -77,11 +77,35 @@ Do not perform these steps until you are ready to connect your TRMNL account:
 
 Templates are prepared in [`deploy/systemd/`](../deploy/systemd/):
 
-- [`deploy/systemd/pantrybox-trmnl-publish.service`](../deploy/systemd/pantrybox-trmnl-publish.service) — `Type=oneshot` service that runs a single short-lived API container (`docker compose ... run --rm --no-deps -T api python -m app.trmnl_publisher`) with `flock -n` overlap protection, `TimeoutStartSec=90`, and `Restart=no`.
+- [`deploy/systemd/run-trmnl-publisher.sh`](../deploy/systemd/run-trmnl-publisher.sh) — POSIX `sh` wrapper that validates `PANTRYBOX_REPO_DIR` and `PANTRYBOX_COMPOSE_FILES`, resolves absolute Compose file paths against `PANTRYBOX_REPO_DIR` regardless of the initial working directory (systemd defaults to `/`), and supports `--verify-config` and `--dry-run` non-production checks.
+- [`deploy/systemd/pantrybox-trmnl-publish.service`](../deploy/systemd/pantrybox-trmnl-publish.service) — `Type=oneshot` service that invokes `run-trmnl-publisher.sh` under `flock -n` overlap protection (`TimeoutStartSec=90`, `Restart=no`), running a single short-lived API container (`docker compose ... run --rm --no-deps -T api python -m app.trmnl_publisher`).
 - [`deploy/systemd/pantrybox-trmnl-publish.timer`](../deploy/systemd/pantrybox-trmnl-publish.timer) — triggers hourly (`OnCalendar=hourly`, `RandomizedDelaySec=120`, `Persistent=false`).
 - [`deploy/systemd/pantrybox-trmnl-publish.env.example`](../deploy/systemd/pantrybox-trmnl-publish.env.example) — optional non-secret path/Compose override file (`/etc/pantrybox/trmnl-publish.env`).
 
 No new always-running container, polling daemon, or database is introduced.
+
+### Non-production path & Compose verification (safe from any working directory)
+
+Before installing or enabling systemd units, verify that the wrapper resolves `compose.yaml` (and optionally `compose.grocy-network.yaml`) from an unrelated working directory such as `/tmp` without starting any container, contacting Grocy, or transmitting to TRMNL:
+
+```sh
+# Using a disposable .env copied from .env.docker.example in a non-production checkout:
+(
+  cd /tmp
+  PANTRYBOX_REPO_DIR=/path/to/grocy_frontend \
+  PANTRYBOX_COMPOSE_FILES="compose.yaml" \
+    /bin/sh -eu /path/to/grocy_frontend/deploy/systemd/run-trmnl-publisher.sh \
+      --verify-config --env-file /path/to/grocy_frontend/.env.docker.example
+
+  GROCY_DOCKER_NETWORK=ci-validation-only \
+  PANTRYBOX_REPO_DIR=/path/to/grocy_frontend \
+  PANTRYBOX_COMPOSE_FILES="compose.yaml compose.grocy-network.yaml" \
+    /bin/sh -eu /path/to/grocy_frontend/deploy/systemd/run-trmnl-publisher.sh \
+      --verify-config --env-file /path/to/grocy_frontend/.env.docker.example
+)
+```
+
+You can also run a synthetic container dry run through the exact same wrapper (`--dry-run --synthetic normal`), which performs zero Grocy or TRMNL requests.
 
 ### Installation (after authorization)
 
@@ -92,9 +116,9 @@ Run on the Ubuntu server once Pantrybox is deployed and tested:
 sudo install -d -m 755 /etc/pantrybox
 sudo cp deploy/systemd/pantrybox-trmnl-publish.env.example /etc/pantrybox/trmnl-publish.env
 sudo nano /etc/pantrybox/trmnl-publish.env
-# Set PANTRYBOX_REPO_DIR to your actual checkout path.
+# Set PANTRYBOX_REPO_DIR to your actual absolute checkout path.
 # If using Option B (shared Grocy Docker network), set:
-#   PANTRYBOX_COMPOSE_ARGS=-f compose.yaml -f compose.grocy-network.yaml
+#   PANTRYBOX_COMPOSE_FILES=compose.yaml compose.grocy-network.yaml
 
 # 2. Install the unit templates
 sudo cp deploy/systemd/pantrybox-trmnl-publish.service /etc/systemd/system/
@@ -107,7 +131,7 @@ sudo nano /etc/systemd/system/pantrybox-trmnl-publish.service
 sudo systemctl daemon-reload
 sudo systemd-analyze verify /etc/systemd/system/pantrybox-trmnl-publish.service /etc/systemd/system/pantrybox-trmnl-publish.timer
 
-# 5. Perform one manual dry run from the repo first, then enable the hourly timer
+# 5. Verify path/Compose resolution from /tmp, run a synthetic dry run, then enable the hourly timer
 sudo systemctl enable --now pantrybox-trmnl-publish.timer
 ```
 

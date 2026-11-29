@@ -6,7 +6,7 @@
 # Before installing on Ubuntu:
 #   1. Replace REPLACE_WITH_SERVICE_USER with the non-root Ubuntu user authorized to run Docker Compose.
 #   2. Copy deploy/systemd/pantrybox-trmnl-publish.env.example to /etc/pantrybox/trmnl-publish.env
-#      and set PANTRYBOX_REPO_DIR (and PANTRYBOX_COMPOSE_ARGS if using compose.grocy-network.yaml).
+#      and set PANTRYBOX_REPO_DIR (and PANTRYBOX_COMPOSE_FILES if using compose.grocy-network.yaml).
 #   3. Confirm TRMNL_PUBLISH_ENABLED=true and TRMNL_WEBHOOK_URL are set in the repo's private .env file.
 
 [Unit]
@@ -23,7 +23,7 @@ Group=docker
 RuntimeDirectory=pantrybox-trmnl-publish
 RuntimeDirectoryMode=0750
 Environment=PANTRYBOX_REPO_DIR=/opt/pantrybox/grocy_frontend
-Environment="PANTRYBOX_COMPOSE_ARGS=-f compose.yaml"
+Environment=PANTRYBOX_COMPOSE_FILES=compose.yaml
 EnvironmentFile=-/etc/pantrybox/trmnl-publish.env
 TimeoutStartSec=90
 Restart=no
@@ -34,5 +34,7 @@ StandardError=journal
 SyslogIdentifier=pantrybox-trmnl-publish
 
 # Prevent overlapping executions even if manually invoked while a timer run is active.
-# Runs a single short-lived container using the existing API image and .env, then removes it.
-ExecStart=/usr/bin/flock -n /run/pantrybox-trmnl-publish/publish.lock /usr/bin/docker compose --project-directory ${PANTRYBOX_REPO_DIR} $PANTRYBOX_COMPOSE_ARGS run --rm --no-deps -T api python -m app.trmnl_publisher
+# run-trmnl-publisher.sh validates PANTRYBOX_REPO_DIR and PANTRYBOX_COMPOSE_FILES,
+# resolves absolute Compose file paths regardless of initial working directory, and
+# runs a single short-lived API container.
+ExecStart=/usr/bin/flock -n /run/pantrybox-trmnl-publish/publish.lock /bin/sh -eu "${PANTRYBOX_REPO_DIR}/deploy/systemd/run-trmnl-publisher.sh"

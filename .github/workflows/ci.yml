@@ -34,6 +34,13 @@ jobs:
         env:
           GROCY_DOCKER_NETWORK: ci-validation-only
         run: docker compose --env-file .env.docker.example -f compose.yaml -f compose.grocy-network.yaml config --no-env-resolution --quiet
+      - name: Verify systemd TRMNL publisher Compose path resolution from /tmp
+        working-directory: /tmp
+        run: |
+          PANTRYBOX_REPO_DIR="${GITHUB_WORKSPACE}" PANTRYBOX_COMPOSE_FILES="compose.yaml" \
+            /bin/sh -eu "${GITHUB_WORKSPACE}/deploy/systemd/run-trmnl-publisher.sh" --verify-config --env-file "${GITHUB_WORKSPACE}/.env.docker.example"
+          GROCY_DOCKER_NETWORK=ci-validation-only PANTRYBOX_REPO_DIR="${GITHUB_WORKSPACE}" PANTRYBOX_COMPOSE_FILES="compose.yaml compose.grocy-network.yaml" \
+            /bin/sh -eu "${GITHUB_WORKSPACE}/deploy/systemd/run-trmnl-publisher.sh" --verify-config --env-file "${GITHUB_WORKSPACE}/.env.docker.example"
 
   frontend:
     runs-on: ubuntu-latest
@@ -93,10 +100,13 @@ jobs:
       - name: Lint TRMNL Liquid view and plugin settings (synthetic only)
         run: docker run --rm -v "${GITHUB_WORKSPACE}/trmnl:/plugin:ro" "${TRMNLP_IMAGE}" lint
       - name: Render and verify TRMNL fixtures on Original TRMNL 1-bit and 2-bit screens
+        id: trmnl_render
         run: docker run --rm -v "${GITHUB_WORKSPACE}/trmnl:/plugin" "${TRMNLP_IMAGE}" test --report report
-      - uses: actions/upload-artifact@v5
-        if: failure()
+      - name: Upload synthetic TRMNL rendering report for visual review
+        uses: actions/upload-artifact@v5
+        if: ${{ !cancelled() && steps.trmnl_render.outcome != 'skipped' }}
         with:
-          name: trmnl-failure-report
+          name: trmnl-render-report
           path: trmnl/report/
           retention-days: 7
+          if-no-files-found: warn

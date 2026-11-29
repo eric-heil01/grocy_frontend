@@ -62,7 +62,7 @@ trmnl/trmnlp@sha256:11d5b54740daf399155d7c2dbbecc4085a021c818de5b677fcac5df2e60c
    The preview loads TRMNL's framework stylesheet/scripts from `trmnl.com` and TRMNL's public device list; it sends no Pantrybox or household data.
 
 3. **GitHub Actions CI**:
-   `.github/workflows/ci.yml` includes a `trmnl` job that runs `test_trmnl_projection.py`, `test_trmnl_fixtures.py`, `trmnlp lint`, and `trmnlp test --report report` against the pinned `trmnl/trmnlp` digest using synthetic data only. It never pushes, deploys, or sends webhooks to TRMNL.
+   `.github/workflows/ci.yml` includes a `trmnl` job that runs `test_trmnl_projection.py`, `test_trmnl_fixtures.py`, `trmnlp lint`, and `trmnlp test --report report` against the pinned `trmnl/trmnlp` digest using synthetic data only, and uploads `trmnl/report/` as the `trmnl-render-report` artifact on both passing and failing runs for visual review. It never pushes, deploys, or sends webhooks to TRMNL.
 
 ## Layout and supported scenarios
 

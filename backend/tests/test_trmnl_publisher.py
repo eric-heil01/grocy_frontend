@@ -23,9 +23,11 @@ from app.trmnl_publisher import (
     EXIT_OK,
     EXIT_SNAPSHOT_ERROR,
     EXIT_UNAVAILABLE,
+    PublisherConfigError,
     ReadOnlyGrocyClient,
     main,
     run_publisher,
+    validate_webhook_url,
 )
 from mock_grocy import MockGrocy
 
@@ -158,6 +160,12 @@ class NoTransmissionSafetyTests(unittest.IsolatedAsyncioTestCase):
             "https://user:pass@trmnl.com/api/custom_plugins/abc",
             "https://trmnl.com:8443/api/custom_plugins/abc",
             "https://trmnl.com/api/custom_plugins/abc\n",
+            f"https://[invalid/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}",
+            f"https://trmnl.com]/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}",
+            f"https://[::1/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}",
+            f"https://[trmnl.com]/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}",
+            f"https://trmnl.com:99999/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}",
+            f"https://trmnl.com:notaport/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}",
         ]
         for bad_url in bad_urls:
             with self.subTest(url=bad_url):
@@ -542,6 +550,59 @@ class CliEntryPointTests(unittest.TestCase):
         payload = json.loads(stderr.getvalue())
         self.assertEqual(payload["outcome"], "disabled")
         assert_no_secrets_or_household_data(self, stderr.getvalue())
+
+    def test_malformed_urlsplit_webhook_returns_sanitized_config_error(self):
+        malformed_urls = [
+            f"https://[invalid/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}",
+            f"https://trmnl.com]/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}",
+            f"https://trmnl.com:99999/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}",
+            f"https://trmnl.com:abc/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}",
+        ]
+        for bad_url in malformed_urls:
+            with self.subTest(url=bad_url):
+                with self.assertRaises(PublisherConfigError):
+                    validate_webhook_url(bad_url)
+                stdout, stderr = io.StringIO(), io.StringIO()
+                env = base_env(TRMNL_WEBHOOK_URL=bad_url)
+                with patch.dict(os.environ, env, clear=True):
+                    with redirect_stdout(stdout), redirect_stderr(stderr):
+                        code = main(["--dry-run", "--synthetic", "normal"])
+                self.assertEqual(code, EXIT_CONFIG_OR_DISABLED)
+                self.assertEqual(stdout.getvalue(), "")
+                payload = json.loads(stderr.getvalue())
+                self.assertEqual(payload["outcome"], "config_error")
+                self.assertFalse(payload["config_valid"])
+                self.assertFalse(payload["would_publish"])
+                assert_no_secrets_or_household_data(self, stderr.getvalue())
+
+
+class SystemdTemplateTests(unittest.TestCase):
+    def test_systemd_service_and_wrapper_resolve_compose_paths_safely(self):
+        from pathlib import Path
+
+        repo_root = Path(__file__).resolve().parents[2]
+        systemd_dir = repo_root / "deploy" / "systemd"
+        service = (systemd_dir / "pantrybox-trmnl-publish.service").read_text(encoding="utf-8")
+        env_example = (systemd_dir / "pantrybox-trmnl-publish.env.example").read_text(encoding="utf-8")
+        wrapper_path = systemd_dir / "run-trmnl-publisher.sh"
+        wrapper_bytes = wrapper_path.read_bytes()
+        wrapper = wrapper_bytes.decode("utf-8")
+
+        self.assertIn("Type=oneshot", service)
+        self.assertIn("Restart=no", service)
+        self.assertIn("TimeoutStartSec=90", service)
+        self.assertIn("PANTRYBOX_REPO_DIR=/opt/pantrybox/grocy_frontend", service)
+        self.assertIn("PANTRYBOX_COMPOSE_FILES=compose.yaml", service)
+        self.assertIn("run-trmnl-publisher.sh", service)
+        # Must not pass relative `-f compose.yaml` directly from systemd ExecStart.
+        self.assertNotIn("-f compose.yaml", service)
+        self.assertIn("compose.yaml", env_example)
+        self.assertIn("compose.grocy-network.yaml", env_example)
+        # Wrapper must use LF endings for Linux /bin/sh compatibility and validate paths.
+        self.assertNotIn(b"\r\n", wrapper_bytes)
+        self.assertIn("--verify-config", wrapper)
+        self.assertIn("--project-directory", wrapper)
+        self.assertIn('cd "$REPO_DIR"', wrapper)
 
 
 if __name__ == "__main__":
