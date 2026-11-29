@@ -1,12 +1,18 @@
 import { useEffect, useState } from 'react'
 import { getRecipeDetail } from './api'
-import type { RecipeDetail } from './api'
+import type { ProductOption, RecipeDetail } from './api'
+import type { RecipeUse } from './workflows'
 import type { CookingSession } from './cookingSession'
 import { useRequirements } from './useRequirements'
 
-export default function CookingMode({ session, update, onQueue }: {
+export default function CookingMode({ session, update, onQueue, onRecordUse, focusProduct, onFocused }: {
   session: CookingSession
   onQueue: () => void
+  /** Opens Inventory's "I used some" form. Navigation itself never writes. */
+  onRecordUse: (product: ProductOption, use: RecipeUse) => void
+  /** Product whose action regains focus after returning from Inventory. */
+  focusProduct: number | null
+  onFocused: () => void
   update: (change: (previous: CookingSession) => CookingSession) => void
 }) {
   const { recipeId, servings } = session
@@ -14,6 +20,11 @@ export default function CookingMode({ session, update, onQueue }: {
   const [recipe, setRecipe] = useState<RecipeDetail | null>(null)
   const [detailError, setDetailError] = useState('')
   const { data, valid, error, refresh } = useRequirements(recipeId, servings)
+  useEffect(() => {
+    if (!data || focusProduct === null) return
+    document.getElementById(`record-use-${focusProduct}`)?.focus()
+    onFocused()
+  }, [data, focusProduct, onFocused])
   useEffect(() => {
     const controller = new AbortController()
     getRecipeDetail(recipeId, controller.signal).then(value => {
@@ -48,6 +59,7 @@ export default function CookingMode({ session, update, onQueue }: {
     <div className="cooking-columns">
       <section className="panel"><h2>Ingredients</h2>
         <p>Check ingredients as you prepare them. Progress is local to this tab. Refresh keeps it when session storage is available.</p>
+        <p>Stock figures are read from Grocy each time this page opens. <strong>Record use in inventory</strong> opens a separate review where you choose the batch and amount; checkmarks never change stock.</p>
         {!valid ? <p role="alert">Enter a positive serving count up to 1,000,000,000.</p>
           : error ? <p role="alert">{error}</p> : !data ? <p role="status">Checking ingredients…</p> : <>
             {!data.complete && <p role="status"><strong>Ingredient check incomplete.</strong> Review the flagged items in Grocy.</p>}
@@ -61,9 +73,15 @@ export default function CookingMode({ session, update, onQueue }: {
                   const prepared = e.target.checked
                   update(previous => ({ ...previous, checked: prepared ? [...previous.checked, key] : previous.checked.filter(k => k !== key) }))
                 }}/><strong>{row.product_name}</strong></label>
-                {row.state === 'manual' ? <p><strong>Manual review.</strong> {row.reason}</p> : <>
+                {row.state === 'manual' ? <p><strong>Manual review.</strong> {row.reason} No inventory quantity is suggested.</p> : <>
                   <p><strong>{row.required} {row.unit_name}</strong> required</p>
                   <p>{row.state === 'enough' ? 'Enough in stock' : 'Missing ' + row.shortage + ' ' + row.unit_name} · In stock: {row.stock} {row.unit_name}</p>
+                  {row.product_id !== null && row.unit_id !== null && row.required !== null &&
+                    <button type="button" className="btn-sm" id={`record-use-${row.product_id}`}
+                      aria-label={`Record use of ${row.product_name} in inventory`}
+                      onClick={() => onRecordUse({ id: row.product_id!, name: row.product_name, unit_id: row.unit_id, unit_name: row.unit_name },
+                        { productId: row.product_id!, recipeName: data.recipe_name, required: row.required!, unitName: row.unit_name,
+                          servings: data.requested_servings })}>Record use in inventory</button>}
                 </>}
                 {row.positions.map((p, i) => <div key={p.id ?? i}>
                   {row.state === 'manual' && <p>Recipe entry: {p.variable_amount || [p.stored_amount, p.unit_name].filter(Boolean).join(' ') || 'Amount unavailable'}</p>}

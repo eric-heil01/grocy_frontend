@@ -1,4 +1,4 @@
-import { ingredientReviewId, restoreDinnerReview } from './workflows.ts'
+import { cookingRecipeId, ingredientReviewId, restoreDinnerReview } from './workflows.ts'
 import type { DinnerReview } from './workflows.ts'
 
 export type CookingSession = {
@@ -16,8 +16,7 @@ export function cookingRoute(recipeId: number, dinner: DinnerReview | null, back
 }
 
 export function isCookingRoute(hash: string) {
-  const match = /^#recipes\/([1-9]\d*)\/cook(?:\/review|\/saved\/[1-9]\d*|\/draft\/[a-f0-9]{32})?$/.exec(hash)
-  return Boolean(match && Number.isSafeInteger(Number(match[1])))
+  return cookingRecipeId(hash) !== null
 }
 
 export function restoreCooking(value: unknown): Record<string, CookingSession> {

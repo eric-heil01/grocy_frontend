@@ -25,7 +25,16 @@ export function restoreDinnerReview(value: unknown): DinnerReview | null {
 }
 export const reviewToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 export type QueueOrigin = `#recipes/${number}/shop/${string}`
-export type WorkflowOrigin = '#' | '#groceries' | '#inventory' | '#products' | IngredientOrigin | QueueOrigin
+/** A cooking session route: standalone, from ingredient review, or bound to one saved or unfinished dinner. */
+export type CookingOrigin = `#recipes/${number}/cook` | `#recipes/${number}/cook/${string}`
+export type WorkflowOrigin = '#' | '#groceries' | '#inventory' | '#products' | IngredientOrigin | QueueOrigin | CookingOrigin
+
+/** Recipe ID of a cooking session route, `#recipes/{id}/cook[/review|/saved/{entry}|/draft/{key}]`. */
+export function cookingRecipeId(hash: string): number | null {
+  const match = /^#recipes\/([1-9]\d*)\/cook(?:\/review|\/saved\/[1-9]\d*|\/draft\/[a-f0-9]{32})?$/.exec(hash)
+  const id = match ? Number(match[1]) : NaN
+  return Number.isSafeInteger(id) ? id : null
+}
 
 /** Recipe ID of a reviewed shopping queue route, `#recipes/{id}/shop/{token}`. */
 export function shoppingQueueId(hash: string): number | null {
@@ -59,6 +68,18 @@ export function restoreRecipeSuggestion(value: unknown): GroceryHandoff | null {
     ...(validAmount(saved.suggestedAmount) && { suggestedAmount: saved.suggestedAmount }) }
 }
 
+/**
+ * The recipe's calculated requirement, shown for reference while recording use.
+ * It is display text only: it never prefills or approves an inventory quantity.
+ */
+export interface RecipeUse {
+  productId: number
+  recipeName: string
+  required: string
+  unitName: string | null
+  servings: string | null
+}
+
 export interface InventoryHandoff {
   requestId: number
   destination: 'inventory'
@@ -67,6 +88,55 @@ export interface InventoryHandoff {
   product: ProductOption
   /** Only an explicitly recorded purchase may prefill an inventory quantity. */
   amount?: number
+  /** Only a cooking session supplies this, and only for recording use. */
+  recipeUse?: RecipeUse
+}
+
+const INVENTORY_ORIGINS = ['#', '#groceries', '#products']
+/** Inventory can return to the screens that hand work to it, including one exact cooking session. */
+export function restoreInventoryOrigin(value: unknown): WorkflowOrigin | null {
+  return typeof value === 'string' && (INVENTORY_ORIGINS.includes(value) || cookingRecipeId(value) !== null) ? value as WorkflowOrigin : null
+}
+
+const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max
+export function restoreRecipeUse(value: unknown): RecipeUse | null {
+  if (!value || typeof value !== 'object') return null
+  const use = value as Partial<RecipeUse>
+  if (!Number.isSafeInteger(use.productId) || Number(use.productId) <= 0 || !text(use.recipeName, 300) || !use.recipeName.trim() ||
+      !text(use.required, 200) || !use.required || (use.unitName !== null && !text(use.unitName, 300)) ||
+      (use.servings !== null && !text(use.servings, 80))) return null
+  return { productId: use.productId!, recipeName: use.recipeName, required: use.required, unitName: use.unitName ?? null, servings: use.servings ?? null }
+}
+
+/** A cooking handoff must record use of the same product its recipe reference describes. */
+export function restoreInventoryHandoff(value: unknown): InventoryHandoff | null {
+  if (!value || typeof value !== 'object') return null
+  const saved = value as Partial<InventoryHandoff>
+  const product = asProduct(saved.product)
+  const origin = restoreInventoryOrigin(saved.origin)
+  const cooking = origin !== null && cookingRecipeId(origin) !== null
+  const recipeUse = saved.recipeUse === undefined ? undefined : restoreRecipeUse(saved.recipeUse)
+  if (!product || !origin || saved.destination !== 'inventory' || (saved.action !== 'add' && saved.action !== 'consume') ||
+      typeof saved.requestId !== 'number' || !Number.isSafeInteger(saved.requestId) || recipeUse === null ||
+      (cooking && (saved.action !== 'consume' || saved.amount !== undefined || recipeUse?.productId !== product.id)) ||
+      (!cooking && recipeUse)) return null
+  return { requestId: saved.requestId, destination: 'inventory', origin, action: saved.action, product,
+    ...(validAmount(saved.amount) && { amount: saved.amount }), ...(recipeUse && { recipeUse }) }
+}
+
+/**
+ * Inventory inputs are unfinished unless they are exactly as the last applied
+ * handoff or confirmed operation left them. A pending recovery always counts.
+ */
+export function hasUnfinishedInventoryDraft(draft: {
+  productId: number | null; query: string; amount: string; batch: string; due: string; never: boolean; note: string
+  locked: boolean; settledProductId: number | null
+}) {
+  if (draft.locked) return true
+  const entered = Boolean(draft.productId || draft.query || draft.amount !== '1' || draft.due || draft.never || draft.note || draft.batch)
+  const untouched = draft.productId !== null && draft.productId === draft.settledProductId &&
+    (draft.amount === '' || draft.amount === '1') && !draft.batch && !draft.due && !draft.never && !draft.note
+  return entered && !untouched
 }
 
 export interface DinnerHandoff {

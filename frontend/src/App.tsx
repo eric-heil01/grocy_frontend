@@ -22,7 +22,7 @@ import Settings from './Settings'
 import { PreferencesProvider } from './theme/PreferencesContext'
 import { usePreferences } from './theme/usePreferences'
 import type { DashboardSectionId } from './theme/preferences'
-import type { DinnerHandoff, GroceryHandoff, InventoryHandoff, WorkflowOrigin } from './workflows'
+import type { DinnerHandoff, GroceryHandoff, InventoryHandoff, RecipeUse, WorkflowOrigin } from './workflows'
 import { asProductOption, ingredientReviewId, restoreDinnerHandoff, restoreDinnerReview, restoreRecipeSuggestion, reviewToken, shoppingQueueId, validAmount } from './workflows'
 import type { DinnerReview } from './workflows'
 import { saveSessionDraftNow, sessionStorageAvailable, useSessionDraft } from './sessionDraft'
@@ -360,6 +360,9 @@ function AppShell() {
   const [productRevision, setProductRevision] = useState(0)
   const [recipeRevision, setRecipeRevision] = useState(0)
   const [inventoryHandoff, setInventoryHandoff] = useState<InventoryHandoff | null>(null)
+  // The cooking ingredient sent to Inventory regains focus when its session is reopened.
+  const [cookingFocus, setCookingFocus] = useState<{ route: string; productId: number; returned: boolean } | null>(null)
+  const clearCookingFocus = useCallback(() => setCookingFocus(null), [])
   const [groceryHandoff, setGroceryHandoff] = useSessionDraft<GroceryHandoff | null>('groceries.request', null, restoreRecipeSuggestion)
   const [dinnerHandoff, setDinnerHandoff] = useSessionDraft<DinnerHandoff | null>('meals.incoming', null, restoreDinnerHandoff)
   const [planningDetail, setPlanningDetail] = useState<number | null>(null)
@@ -483,8 +486,9 @@ function AppShell() {
     window.location.hash = '#meals'
   }
 
-  function handleInventoryAction(product: ProductOption, action: 'add' | 'consume', origin: WorkflowOrigin, amount?: number) {
-    setInventoryHandoff({ requestId: ++nextRequest.current, destination: 'inventory', origin, action, product: asProductOption(product), ...(validAmount(amount) ? { amount } : {}) })
+  function handleInventoryAction(product: ProductOption, action: 'add' | 'consume', origin: WorkflowOrigin, amount?: number, recipeUse?: RecipeUse) {
+    setInventoryHandoff({ requestId: ++nextRequest.current, destination: 'inventory', origin, action, product: asProductOption(product),
+      ...(validAmount(amount) ? { amount } : {}), ...(recipeUse && { recipeUse }) })
     setVisited(previous => new Set([...previous, '#inventory']))
     window.location.hash = '#inventory'
   }
@@ -553,13 +557,22 @@ function AppShell() {
             prefill={inventoryHandoff}
             onPrefillHandled={() => setInventoryHandoff(null)}
             onShopFor={product => handleGroceryAction(product, '#inventory')}
-            onReturn={origin => { window.location.hash = origin }}
+            onReturn={origin => {
+              setCookingFocus(previous => previous?.route === origin ? { ...previous, returned: true } : null)
+              window.location.hash = origin
+            }}
           />
         </div>
       )}
       {isCookingRoute(page) && <div className="screen">
         {cooking[page] ? <CookingMode key={page} session={cooking[page]}
           onQueue={() => openShoppingQueue(cooking[page].recipeId, page, cooking[page].servings)}
+          onRecordUse={(product, use) => {
+            setCookingFocus({ route: page, productId: product.id, returned: false })
+            handleInventoryAction(product, 'consume', page as WorkflowOrigin, undefined, use)
+          }}
+          focusProduct={cookingFocus?.returned && cookingFocus.route === page ? cookingFocus.productId : null}
+          onFocused={clearCookingFocus}
           update={change => setCooking(previous => ({ ...previous, [page]: change(previous[page]) }))}/>
           : <main><h1 tabIndex={-1}>Cooking session unavailable</h1><p>Open cooking again from your recipe or dinner. Reload recovery requires session storage in this tab.</p>
             <nav className="meal-actions" aria-label="Cooking recovery"><a href="#meals">Back to dinners</a><a href="#recipes">Browse recipes</a></nav></main>}

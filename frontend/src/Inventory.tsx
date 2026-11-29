@@ -5,8 +5,8 @@ import type { InventoryOverview, ProductOption, StockAdd, StockConsume, StockDet
 import ProductPicker from './ProductPicker'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asProduct, asString, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
-import type { InventoryHandoff, WorkflowOrigin } from './workflows'
-import { validAmount } from './workflows'
+import type { InventoryHandoff, RecipeUse, WorkflowOrigin } from './workflows'
+import { cookingRecipeId, hasUnfinishedInventoryDraft, restoreInventoryHandoff, restoreInventoryOrigin, restoreRecipeUse, validAmount } from './workflows'
 import './Inventory.css'
 
 type Review =
@@ -70,8 +70,12 @@ export default function Inventory({
   const [status, setStatus] = useState('')
   const [review, setReview] = useState<Review | null>(null)
   const [lastAttempt, setLastAttempt] = useState<Review | null>(null)
-  const [pendingPrefill, setPendingPrefill] = useState<InventoryHandoff | null>(null)
-  const [returnOrigin, setReturnOrigin] = useState<WorkflowOrigin | null>(null)
+  // Handoff context is per-tab session input, so a refresh keeps the conflict choice and the way back.
+  const [pendingPrefill, setPendingPrefill] = useSessionDraft<InventoryHandoff | null>('inventory.incoming', null, restoreInventoryHandoff)
+  const [returnOrigin, setReturnOrigin] = useSessionDraft<WorkflowOrigin | null>('inventory.return', null, restoreInventoryOrigin)
+  const [recipeUse, setRecipeUse] = useSessionDraft<RecipeUse | null>('inventory.recipeUse', null, restoreRecipeUse)
+  const [settledProductId, setSettledProductId] = useSessionDraft<number | null>('inventory.settled', null,
+    value => Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : null)
 
   const pending = useRef(false)
   const confirmButton = useRef<HTMLButtonElement>(null)
@@ -82,6 +86,7 @@ export default function Inventory({
 
   const hasDraft = Boolean(product || query || amount !== '1' || due || never || note)
   useUnsavedChanges(hasDraft)
+  const unfinished = hasUnfinishedInventoryDraft({ productId: product?.id ?? null, query, amount, batch, due, never, note, locked, settledProductId })
 
   useEffect(() => {
     const controller = new AbortController()
@@ -139,18 +144,22 @@ export default function Inventory({
     setError('')
     setPendingPrefill(null)
     setReturnOrigin(next.origin)
+    setRecipeUse(next.recipeUse ?? null)
+    setSettledProductId(next.product.id)
     setStatus(validAmount(next.amount)
       ? `Ready to record ${next.amount} ${next.product.unit_name ?? 'units'} of ${next.product.name}. Check the storage place and package date, then review.`
       : `Ready to ${next.action === 'add' ? 'record purchased' : 'record used'} ${next.product.name}. Enter the amount and review before saving.`)
     requestAnimationFrame(() => formHeading.current?.focus())
-  }, [setMode, setQuery, setProduct, setAmount, setLocation, setDue, setNever, setNote, setBatch])
+  }, [setMode, setQuery, setProduct, setAmount, setLocation, setDue, setNever, setNote, setBatch, setPendingPrefill, setReturnOrigin, setRecipeUse, setSettledProductId])
 
   useEffect(() => {
     if (!prefill || prefill.requestId === lastPrefillId.current) return
     const timer = setTimeout(() => {
       if (prefill.requestId === lastPrefillId.current) return
       lastPrefillId.current = prefill.requestId
-      if (hasDraft) {
+      // The way back is available even when the user keeps the current draft.
+      setReturnOrigin(prefill.origin)
+      if (unfinished) {
         setPendingPrefill(prefill)
       } else {
         applyPrefill(prefill)
@@ -158,7 +167,7 @@ export default function Inventory({
       onPrefillHandled?.()
     }, 0)
     return () => clearTimeout(timer)
-  }, [prefill, hasDraft, onPrefillHandled, applyPrefill])
+  }, [prefill, unfinished, onPrefillHandled, applyPrefill, setReturnOrigin, setPendingPrefill])
 
   function choose(nextQuery: string, next: ProductOption | null) {
     setQuery(nextQuery)
@@ -274,6 +283,7 @@ export default function Inventory({
       setLastAttempt(null)
       setRecoveryNote('')
       setBatch('')
+      setSettledProductId(review.id)
       setStatus(
         `${review.action === 'add' ? 'Added' : 'Used'} ${review.entry.amount} ${review.unit} of ${review.name}. You now have ${current.product.amount} ${current.product.unit_name ?? 'units'}.`
       )
@@ -345,7 +355,7 @@ export default function Inventory({
 
       {returnOrigin && onReturn && (
         <button type="button" className="btn-sm workflow-return" onClick={() => onReturn(returnOrigin)}>
-          Return to {returnOrigin === '#groceries' ? 'groceries' : 'products'}
+          Return to {cookingRecipeId(returnOrigin) !== null ? 'cooking' : returnOrigin === '#groceries' ? 'groceries' : returnOrigin === '#' ? 'dashboard' : 'products'}
         </button>
       )}
 
@@ -379,7 +389,7 @@ export default function Inventory({
       </div>
 
       {pendingPrefill && (
-        <aside className="message" aria-label="Incoming grocery item">
+        <aside className="message" aria-label={pendingPrefill.recipeUse ? 'Incoming cooking ingredient' : 'Incoming grocery item'}>
           <p>
             You already have an unsaved inventory draft. Replace it with{' '}
             <strong>
@@ -496,6 +506,13 @@ export default function Inventory({
                         <p className="message">{details.product.manage_reason}</p>
                       ) : (
                         <>
+                          {mode === 'consume' && recipeUse?.productId === details.product.id && (
+                            <p className="message recipe-use" aria-label="Recipe reference">
+                              <strong>Recipe reference:</strong> {recipeUse.recipeName} needs {recipeUse.required} {recipeUse.unitName ?? ''}
+                              {recipeUse.servings ? ` for ${recipeUse.servings} servings` : ''}. This is not submitted. Choose the batch you
+                              actually used and enter the amount you took from it.
+                            </p>
+                          )}
                           {mode === 'consume' && (
                             <fieldset className="batch-fieldset">
                               <legend className="mono-meta">Which batch did you use?</legend>
