@@ -18,9 +18,18 @@ class MockGrocy:
                        'qu_id': 6, 'note': 'Whole milk', 'done': 0, 'userfields': {'keep': 'value'}},
                       {'id': 102, 'shopping_list_id': 3, 'product_id': None, 'amount': 1,
                        'qu_id': None, 'note': 'Paper bags', 'done': 1}]
-        self.recipes = [{'id': '20', 'name': 'Pasta', 'type': 'normal', 'base_servings': '2'},
+        self.recipes = [{'id': '20', 'name': 'Pasta', 'type': 'normal', 'base_servings': '2',
+                         'description': '<p>Warm the milk.</p><p>Toss with pasta.</p>', 'desired_servings': '8'},
                         {'id': '21', 'name': 'Curry', 'type': 'normal', 'base_servings': '4'},
-                        {'id': '22', 'name': 'Internal plan', 'type': 'mealplan-day', 'base_servings': '1'}]
+                        {'id': '22', 'name': '2026-12-31', 'type': 'mealplan-day', 'base_servings': '1'},
+                        {'id': '23', 'name': '2026-53', 'type': 'mealplan-week', 'base_servings': '1'},
+                        {'id': '24', 'name': '2026-12-31#7', 'type': 'mealplan-shadow', 'base_servings': '1'}]
+        self.recipe_positions = [
+            {'id': '301', 'recipe_id': '20', 'product_id': '10', 'amount': '0.5', 'qu_id': '6',
+             'only_check_single_unit_in_stock': '0', 'note': 'For the sauce', 'variable_amount': ''},
+            {'id': '302', 'recipe_id': '24', 'product_id': '11', 'amount': '1', 'qu_id': '5',
+             'only_check_single_unit_in_stock': '0'},
+        ]
         self.sections = [{'id': '1', 'name': 'Dinner'}, {'id': '2', 'name': 'Lunch'}]
         self.meals = []
         self.requests = []
@@ -118,8 +127,18 @@ class MockGrocy:
                 return httpx.Response(204)
         if path == 'stock/volatile':
             return httpx.Response(200, json={'missing_products': [dict(id=int(p['id']), name=p['name'], amount_missing=float(p['min_stock_amount']) - sum(float(r['amount']) for r in self.stock if r['product_id'] == int(p['id']))) for p in self.products if float(p['min_stock_amount']) > sum(float(r['amount']) for r in self.stock if r['product_id'] == int(p['id']))]})
-        if path == 'objects/recipes':
-            return httpx.Response(200, json=self.recipes)
+        if path == 'objects/recipes' and request.method == 'GET':
+            records = self.recipes
+            if 'type=normal' in request.url.params.get_list('query[]'):
+                records = [r for r in records if isinstance(r, dict) and r.get('type') == 'normal']
+            return httpx.Response(200, json=records)
+        if path.startswith('objects/recipes/') and request.method == 'GET':
+            identifier = path.split('/')[-1]
+            record = next((r for r in self.recipes if isinstance(r, dict) and str(r.get('id')) == identifier), None)
+            return httpx.Response(200, json=record) if record else httpx.Response(404)
+        if path == 'objects/recipes_pos' and request.method == 'GET':
+            selected = request.url.params.get('query[]', '').removeprefix('recipe_id=')
+            return httpx.Response(200, json=[r for r in self.recipe_positions if not selected or str(r.get('recipe_id')) == selected])
         if path == 'objects/meal_plan_sections':
             return httpx.Response(200, json=self.sections)
         if path == 'objects/meal_plan':

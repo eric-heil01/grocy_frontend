@@ -11,13 +11,17 @@ export default function AppHeader({ page, onAdd }: { page: string; onAdd: () => 
     { href: '#meals', label: 'Meals', icon: 'meals' },
     { href: '#products', label: 'Products', icon: 'products' },
   ]
+  function currentItem(href: string) {
+    if (page === href) return 'page'
+    if (href === '#meals' && (page === '#recipes' || page.startsWith('#recipes/'))) return 'location'
+  }
   const desktopLinks = sections.map(({ href, label }) => (
-    <a key={href} href={href} aria-current={page === href ? 'page' : undefined}>
+    <a key={href} href={href} aria-current={currentItem(href)}>
       <span>{label}</span>
     </a>
   ))
   const mobileLinks = sections.map(({ href, label, icon }) => (
-    <a key={href} href={href} aria-current={page === href ? 'page' : undefined}>
+    <a key={href} href={href} aria-current={currentItem(href)}>
       <Icon name={icon} />
       <span>{label}</span>
     </a>

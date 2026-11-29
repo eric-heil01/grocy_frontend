@@ -1,0 +1,104 @@
+.recipe-page {
+  overflow-wrap: anywhere;
+}
+
+.recipe-search {
+  margin-bottom: 18px;
+  max-width: 38rem;
+}
+
+.recipe-search label {
+  display: block;
+  margin-bottom: 5px;
+  font-weight: 750;
+}
+
+.recipe-count {
+  margin-bottom: 8px;
+}
+
+.recipe-status {
+  padding: var(--pad-panel);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+
+.library-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--gap-grid);
+}
+
+.library-results a {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: var(--pad-panel);
+  border: var(--border-w) solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  text-decoration: none;
+  scroll-margin-block: 5rem;
+}
+
+.library-results a:hover,
+.library-results a:focus-visible {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.library-results strong {
+  font-size: 1.1rem;
+}
+
+.recipe-arrow {
+  color: var(--accent);
+  font-weight: 800;
+}
+
+.recipe-detail-grid {
+  display: grid;
+  gap: var(--gap-grid);
+  align-items: start;
+}
+
+.recipe-ingredients li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: var(--pad-row) 0;
+}
+
+.recipe-ingredients li:first-child { padding-top: 0; }
+.recipe-ingredients li:last-child { padding-bottom: 0; }
+.recipe-ingredients li + li { border-top: 1px solid var(--border-soft); }
+
+.recipe-ingredients li > div {
+  min-width: 0;
+  flex: 1 1 9rem;
+}
+
+.recipe-ingredients .mono-qty {
+  font-size: 0.93rem;
+}
+
+.recipe-instructions,
+.recipe-ingredients p {
+  white-space: pre-line;
+}
+
+.recipe-instructions {
+  max-width: 70ch;
+  line-height: 1.65;
+}
+
+@media (min-width: 800px) {
+  .recipe-detail-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}

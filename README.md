@@ -1,6 +1,8 @@
 # Grocy Frontend
 
-A mobile-friendly household dashboard, grocery manager, dinner planner, product catalog, and inventory manager for Grocy. Grocy remains the source of truth; no separate database is used. Inventory supports explicit purchased-stock additions and selected-batch consumption, each with review and confirmation. Grocery entries remain separate from inventory purchases, and dinners use existing recipes.
+A mobile-friendly household dashboard, grocery manager, dinner planner, recipe library, product catalog, and inventory manager for Grocy. Grocy remains the source of truth; no separate database is used. Inventory supports explicit purchased-stock additions and selected-batch consumption, each with review and confirmation. Grocery entries remain separate from inventory purchases, and dinners use existing recipes.
+
+**Recipe library (Phase 6A).** Open **Meals → Browse recipes** to search the full household collection and read servings, ingredients and preparation instructions. You can return to the dinner you were planning with your entries intact. The library uses read-only Grocy requests. Real-Grocy compatibility is **UNVERIFIED**. [API contracts, source mappings and Phase 6B handoff design](docs/phase-6a-recipe-library.md)
 
 **Connected workflows (Phase 5.6):** Running-low items can open a grocery draft, inventory products can be sent to a chosen shopping list, and product details can open the matching stock action. Handoffs never write on navigation. Unfinished drafts survive refresh within a browser tab where session storage is available; uncertain-write recovery requires an explicit refresh. See [Phase 5.6 details and safety limits](docs/phase-5.6-connected-workflows.md).
 

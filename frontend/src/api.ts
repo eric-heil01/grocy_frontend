@@ -63,6 +63,40 @@ export const removeGroceryItem = (listId: number, entryId: number) => groceryReq
 export interface PlannedMeal { id: number; name: string; recipe_id: number | null; type: string; recipe_servings: number | null }
 export interface MealWeek { today: string; timezone: string; start: string; days: (Omit<MealDay, 'meals'> & { meals: PlannedMeal[] })[] }
 export interface RecipeOption { id: number; name: string; base_servings: number | null }
+export interface RecipeIngredient {
+  id: number | null
+  product_id: number | null
+  product_name: string | null
+  amount: number | null
+  /** Unit of the stored numeric amount, when known. */
+  unit_id: number | null
+  unit_name: string | null
+  /** Grocy's preferred unit for the row can differ from the amount's unit. */
+  preferred_unit_id: number | null
+  preferred_unit_name: string | null
+  variable_amount: string | null
+  note: string | null
+}
+export interface RecipeDetail extends RecipeOption {
+  instructions: string | null
+  ingredients: RecipeIngredient[]
+}
+
+export class RecipeReadError extends Error {}
+
+async function recipeRead<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(`/api/recipe-library${path}`, { signal, headers: { Accept: 'application/json' } })
+  if (!response.ok) {
+    if (response.status === 404 && path.startsWith('/')) throw new RecipeReadError('This recipe is no longer available.')
+    throw new RecipeReadError('Unable to load recipes. Please try again.')
+  }
+  return response.json()
+}
+
+export const getRecipeLibrary = (query: string, signal?: AbortSignal) =>
+  recipeRead<RecipeOption[]>(query ? `?q=${encodeURIComponent(query)}` : '', signal)
+export const getRecipeDetail = (id: number, signal?: AbortSignal) => recipeRead<RecipeDetail>(`/${id}`, signal)
+
 export interface MealChanges { day?: string; recipe_id?: number; recipe_servings?: number }
 async function mealRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${path}`, { ...options, headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) } })

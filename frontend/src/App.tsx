@@ -4,6 +4,7 @@ import type { Dashboard, MealDay, ProductOption } from './api'
 import './App.css'
 import Groceries from './Groceries'
 import Meals from './Meals'
+import { RecipeDetailView, RecipeLibrary } from './Recipes'
 import Products from './Products'
 import { ProductCreationDialog } from './ProductCreationDialog'
 import AppHeader from './AppHeader'
@@ -323,10 +324,18 @@ function DashboardHome({ active, onAddProduct, onShopFor }: { active: boolean; o
   )
 }
 
-const VALID_ROUTES = ['#groceries', '#meals', '#products', '#inventory', '#settings']
+const VALID_ROUTES = ['#groceries', '#meals', '#recipes', '#products', '#inventory', '#settings']
+
+function recipeDetailId(hash: string): number | null {
+  const match = /^#recipes\/([1-9]\d*)$/.exec(hash)
+  if (!match) return null
+  const id = Number(match[1])
+  return Number.isSafeInteger(id) ? id : null
+}
 
 function currentRoute(): string {
-  return VALID_ROUTES.includes(window.location.hash) ? window.location.hash : '#'
+  const hash = window.location.hash
+  return VALID_ROUTES.includes(hash) || recipeDetailId(hash) !== null ? hash : '#'
 }
 
 function AppShell() {
@@ -346,6 +355,7 @@ function AppShell() {
   })
   const [visited, setVisited] = useState(() => new Set([page]))
   const [notice, setNotice] = useState('')
+  const detailId = recipeDetailId(page)
 
   useEffect(() => {
     if (!initialLandingApplied.current) {
@@ -361,11 +371,12 @@ function AppShell() {
       '#': 'Home',
       '#groceries': 'Groceries',
       '#meals': 'Meals',
+      '#recipes': 'Recipe library',
       '#products': 'Products',
       '#inventory': 'Inventory',
       '#settings': 'Settings',
     }
-    document.title = `${titles[page] ?? 'Home'} | Pantrybox`
+    document.title = `${detailId !== null ? 'Recipe details' : titles[page] ?? 'Home'} | Pantrybox`
 
     const onHashChange = () => {
       if (document.querySelector('dialog[open]')) {
@@ -373,17 +384,25 @@ function AppShell() {
         return
       }
       const next = currentRoute()
-      setVisited(previous => new Set([...previous, next]))
+      if (recipeDetailId(next) === null) setVisited(previous => new Set([...previous, next]))
       setPage(next)
       setNotice('')
       requestAnimationFrame(() => {
-        document.querySelector<HTMLElement>('.screen:not([hidden]) h1')?.focus()
-        window.scrollTo(0, 0)
+        // Keep the user's place when retracing a recipe browsing session.
+        const returnLink = next === '#recipes' && detailId !== null
+          ? document.getElementById(`recipe-link-${detailId}`)
+          : next === '#meals' && page === '#recipes' ? document.getElementById('browse-recipes') : null
+        if (returnLink) {
+          returnLink.focus()
+        } else {
+          document.querySelector<HTMLElement>('.screen:not([hidden]) h1')?.focus()
+          window.scrollTo(0, 0)
+        }
       })
     }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
-  }, [page])
+  }, [page, detailId])
 
   function handleInventoryAction(product: ProductOption, action: 'add' | 'consume', origin: WorkflowOrigin, amount?: number) {
     setInventoryHandoff({ requestId: ++nextRequest.current, destination: 'inventory', origin, action, product: asProductOption(product), ...(validAmount(amount) ? { amount } : {}) })
@@ -461,6 +480,16 @@ function AppShell() {
       {visited.has('#meals') && (
         <div className="screen" hidden={page !== '#meals'}>
           <Meals />
+        </div>
+      )}
+      {visited.has('#recipes') && (
+        <div className="screen" hidden={page !== '#recipes'}>
+          <RecipeLibrary />
+        </div>
+      )}
+      {detailId !== null && (
+        <div className="screen">
+          <RecipeDetailView key={detailId} id={detailId} />
         </div>
       )}
       {visited.has('#products') && (

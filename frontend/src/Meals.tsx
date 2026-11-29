@@ -266,6 +266,7 @@ export default function Meals() {
           <h1 tabIndex={-1}>Plan your dinners.</h1>
         </div>
         <div className="header-strip-actions">
+          <a id="browse-recipes" className="panel-cta" href="#recipes">Browse recipes</a>
           <button type="button" className="btn-sm" disabled={busy} onClick={() => changeWeek(week?.start)}>
             Refresh dinners
           </button>

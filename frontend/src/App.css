@@ -85,7 +85,7 @@ main {
   color: var(--ink);
 }
 
-.desktop-navigation a[aria-current='page'] {
+.desktop-navigation a[aria-current] {
   background: var(--nav-active-bg);
   color: var(--nav-active-ink);
   box-shadow: inset 0 -3px 0 var(--nav-active-accent);
@@ -523,7 +523,7 @@ main {
     flex-basis: 18px;
   }
 
-  .mobile-navigation a[aria-current='page'] {
+  .mobile-navigation a[aria-current] {
     background: var(--accent);
     color: var(--accent-ink);
   }

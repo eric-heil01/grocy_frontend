@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from app.calendar_config import dinner_configuration, dinner_section
 from app.dashboard import meals, rows
 from app.meal_models import MealWeek, RecipeOption
+from app.recipe_library import is_normal_recipe
 
 
 class MealService:
@@ -17,10 +18,10 @@ class MealService:
             raise HTTPException(503, 'Dinner section is unavailable. Check dinner configuration.') from None
 
     async def recipes(self, query=''):
-        # Fail closed for unknown recipe types; never offer internal day/week/shadow recipes.
+        # Keep the planner's strict validation and upstream ordering.
         result = []
         for record in rows(await self.client.get('objects/recipes')):
-            if record.get('type') != 'normal':
+            if not is_normal_recipe(record):
                 continue
             option = RecipeOption(id=int(record['id']), name=record['name'], base_servings=record.get('base_servings'))
             if query.casefold() in option.name.casefold():

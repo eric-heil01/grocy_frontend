@@ -88,7 +88,42 @@ test('failed grocery writes reject without revealing bodies or retrying', async 
   } finally { globalThis.fetch = original }
 })
 
-import { getMeals, searchRecipes, addMeal, updateMeal, removeMeal, shiftDate } from '../src/api.ts'
+import { getMeals, searchRecipes, addMeal, updateMeal, removeMeal, shiftDate, getRecipeLibrary, getRecipeDetail } from '../src/api.ts'
+
+test('recipe library reads the full collection or an encoded name search and forwards cancellation', async t => {
+  const controller = new AbortController()
+  const calls = []
+  const library = Array.from({ length: 45 }, (_, index) => ({
+    id: index + 1, name: `Recipe ${index + 1}`, base_servings: null,
+  }))
+  const ingredient = {
+    id: 301, product_id: 10, product_name: 'Milk', amount: 0.5, unit_id: 5, unit_name: 'bottle',
+    preferred_unit_id: 6, preferred_unit_name: 'pack', variable_amount: null, note: 'For the sauce',
+  }
+  const detail = { ...library[44], instructions: 'Warm the milk.', ingredients: [ingredient] }
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, options.method ?? 'GET', options.body, options.signal])
+    return Response.json(url.endsWith('/45') ? detail : library)
+  })
+  assert.deepEqual(await getRecipeLibrary('', controller.signal), library)
+  await getRecipeLibrary('rice & beans?', controller.signal)
+  assert.deepEqual(await getRecipeDetail(45, controller.signal), detail)
+  assert.deepEqual(calls, [
+    ['/api/recipe-library', 'GET', undefined, controller.signal],
+    ['/api/recipe-library?q=rice%20%26%20beans%3F', 'GET', undefined, controller.signal],
+    ['/api/recipe-library/45', 'GET', undefined, controller.signal],
+  ])
+})
+
+test('recipe errors distinguish a missing recipe and withhold upstream response text', async t => {
+  let status = 404
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('private upstream text', { status }))
+  await assert.rejects(getRecipeDetail(999), error => /no longer available/i.test(error.message) && !error.message.includes('private upstream text'))
+  status = 502
+  await assert.rejects(getRecipeLibrary(''), error => /recipe/i.test(error.message) && !error.message.includes('private upstream text'))
+  await assert.rejects(getRecipeDetail(45), error => /recipe/i.test(error.message) && !error.message.includes('private upstream text'))
+  assert.equal(fetch.mock.callCount(), 3)
+})
 
 test('meal requests use safe relative paths, intended fields and individual IDs', async () => {
   const original = globalThis.fetch
