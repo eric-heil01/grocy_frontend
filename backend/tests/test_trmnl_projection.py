@@ -10,8 +10,9 @@ from app.main import app
 from app.models import Dashboard, Inventory, LowStockItem, Meal, MealDay, ShoppingItem, ShoppingList
 import httpx
 from app.grocy_client import GrocyClient
-from app.trmnl_projection import (MAX_PAYLOAD_BYTES, NAME_MAX_CHARS, NOTE_PLACEHOLDER, project_trmnl,
-                                  serialize_trmnl_projection)
+from app.trmnl_projection import (MAX_PAYLOAD_BYTES, NAME_MAX_CHARS, NOTE_PLACEHOLDER, TrmnlDinnerDay,
+                                  TrmnlGroceries, TrmnlLowStock, project_trmnl,
+                                  serialize_trmnl_projection, validate_trmnl_projection)
 from mock_grocy import MockGrocy
 
 TODAY = date(2026, 11, 15)
@@ -318,13 +319,60 @@ class PayloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             serialize_trmnl_projection(huge)
 
+    def test_valid_projection_over_budget_is_refused(self):
+        from unittest.mock import patch
+        projection = project_trmnl(dashboard(plans={0: ['Chili']}), NOW)
+        with patch('app.trmnl_projection.MAX_PAYLOAD_BYTES', 32):
+            with self.assertRaises(ValueError):
+                serialize_trmnl_projection(projection)
+
+    def test_malformed_schema_v1_fields_fail_validation(self):
+        base = project_trmnl(dashboard(plans={0: ['Chili']}, items=[grocery(1, 'Milk')], low=['Rice']), NOW)
+        validate_trmnl_projection(base)
+        bad_cases = [
+            ('missing_timestamp', base.model_copy(update={'updated_at': ''})),
+            ('invalid_timestamp', base.model_copy(update={'updated_at': 'not-a-timestamp'})),
+            ('date_only_timestamp', base.model_copy(update={'updated_at': '2026-11-15'})),
+            ('naive_timestamp', base.model_copy(update={'updated_at': '2026-11-15T18:30:05'})),
+            ('mismatched_timestamp_date', base.model_copy(update={'updated_at': '2026-11-16T18:30:05-07:00'})),
+            ('available_groceries_null_counts', base.model_copy(update={
+                'groceries': TrmnlGroceries(status='available', outstanding=None, total=None)})),
+            ('available_groceries_zero_total', base.model_copy(update={
+                'groceries': TrmnlGroceries(status='available', outstanding=0, total=0)})),
+            ('available_groceries_outstanding_gt_total', base.model_copy(update={
+                'groceries': TrmnlGroceries(status='available', outstanding=4, total=2)})),
+            ('empty_groceries_nonzero', base.model_copy(update={
+                'groceries': TrmnlGroceries(status='empty', outstanding=0, total=2)})),
+            ('unavailable_groceries_with_counts', base.model_copy(update={
+                'groceries': TrmnlGroceries(status='unavailable', outstanding=0, total=0)})),
+            ('available_low_stock_null_count', base.model_copy(update={
+                'low_stock': TrmnlLowStock(status='available', count=None, names=['Rice'])})),
+            ('available_low_stock_no_names', base.model_copy(update={
+                'low_stock': TrmnlLowStock(status='available', count=2, names=[])})),
+            ('empty_low_stock_nonzero', base.model_copy(update={
+                'low_stock': TrmnlLowStock(status='empty', count=1, names=[])})),
+            ('unavailable_low_stock_with_count', base.model_copy(update={
+                'low_stock': TrmnlLowStock(status='unavailable', count=0, names=[])})),
+            ('planned_tonight_empty_meals', base.model_copy(update={
+                'tonight': TrmnlDinnerDay(date=TODAY, status='planned', meals=[], more=0)})),
+            ('not_planned_tonight_with_meals', base.model_copy(update={
+                'tonight': TrmnlDinnerDay(date=TODAY, status='not_planned', meals=['Chili'], more=0)})),
+            ('short_upcoming_list', base.model_copy(update={'upcoming': base.upcoming[:2]})),
+        ]
+        for label, bad in bad_cases:
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError):
+                    serialize_trmnl_projection(bad)
+
 
 class TimeTests(unittest.TestCase):
     def test_naive_timestamp_and_bad_timezone_are_rejected(self):
         with self.assertRaises(ValueError):
             project_trmnl(dashboard(), datetime(2026, 11, 15, 18, 0))
-        with self.assertRaises(ValueError):
-            project_trmnl(dashboard(tz='Not/AZone'), NOW)
+        for bad_tz in ['Not/AZone', '', '   ']:
+            with self.subTest(tz=bad_tz):
+                with self.assertRaises(ValueError):
+                    project_trmnl(dashboard(tz=bad_tz), NOW)
 
     def test_household_midnight_boundary(self):
         source = dashboard(plans={0: ['Soup'], 1: ['Tacos'], 4: ['Curry']})

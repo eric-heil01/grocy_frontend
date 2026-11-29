@@ -1,5 +1,5 @@
 #
-# Pantrybox TRMNL private plugin definition (Phase 8A2, local preview only).
+# Pantrybox TRMNL private plugin definition (Phase 8A3, local preview only).
 #
 # Docs: https://help.trmnl.com/en/articles/10542599-importing-and-exporting-private-plugins#h_581fb988f0
 #
@@ -16,4 +16,5 @@ dark_mode: 'no'
 static_data: ''
 # Pinned to the framework release this layout was verified against.
 framework_version: 3.4.0
-refresh_interval: 1440
+# Initial TRMNL plugin refresh default in minutes; adjustable in TRMNL settings without code changes.
+refresh_interval: 60

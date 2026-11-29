@@ -136,8 +136,10 @@ def project_trmnl(dashboard: Dashboard, now: datetime) -> TrmnlProjection:
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("Projection timestamp must be timezone-aware")
     try:
+        if not isinstance(dashboard.timezone, str) or not dashboard.timezone.strip():
+            raise ValueError()
         zone = ZoneInfo(dashboard.timezone)
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, TypeError):
         raise ValueError("Dashboard timezone is invalid") from None
     local = now.astimezone(zone).replace(microsecond=0)
     today = local.date()
@@ -155,8 +157,78 @@ def project_trmnl(dashboard: Dashboard, now: datetime) -> TrmnlProjection:
     )
 
 
+def _validate_dinner_day(day: TrmnlDinnerDay, expected_date: date, meal_limit: int) -> None:
+    if day.date != expected_date:
+        raise ValueError("TRMNL projection dinner date does not match snapshot window")
+    if day.status == "planned":
+        if not day.meals or len(day.meals) > meal_limit or day.more < 0:
+            raise ValueError("TRMNL projection planned dinner day is invalid")
+        if any(not isinstance(m, str) or not m.strip() or len(m) > NAME_MAX_CHARS for m in day.meals):
+            raise ValueError("TRMNL projection dinner meal label is invalid")
+    elif day.status in ("not_planned", "unavailable"):
+        if day.meals or day.more != 0:
+            raise ValueError("TRMNL projection non-planned dinner day must have no meals")
+    else:
+        raise ValueError("TRMNL projection dinner status is invalid")
+
+
+def validate_trmnl_projection(projection: TrmnlProjection) -> None:
+    """Enforce schema-v1 invariants so malformed projections fail closed."""
+    if not isinstance(projection, TrmnlProjection):
+        raise ValueError("Expected a TrmnlProjection instance")
+    if projection.schema_version != SCHEMA_VERSION:
+        raise ValueError("Unsupported TRMNL projection schema version")
+    try:
+        if not isinstance(projection.updated_at, str) or "T" not in projection.updated_at:
+            raise ValueError()
+        parsed_ts = datetime.fromisoformat(projection.updated_at)
+    except (ValueError, TypeError):
+        raise ValueError("TRMNL projection updated_at must be a valid ISO timestamp") from None
+    if parsed_ts.tzinfo is None or parsed_ts.utcoffset() is None or parsed_ts.microsecond != 0:
+        raise ValueError("TRMNL projection updated_at must be timezone-aware to whole seconds")
+    if parsed_ts.date() != projection.date:
+        raise ValueError("TRMNL projection date must match updated_at date")
+
+    _validate_dinner_day(projection.tonight, projection.date, TONIGHT_MEAL_LIMIT)
+    if len(projection.upcoming) != UPCOMING_DAYS:
+        raise ValueError("TRMNL projection must include exactly three upcoming days")
+    for offset, day in enumerate(projection.upcoming, start=1):
+        _validate_dinner_day(day, projection.date + timedelta(days=offset), UPCOMING_MEAL_LIMIT)
+
+    grocery = projection.groceries
+    if grocery.status == "available":
+        if (grocery.outstanding is None or grocery.total is None
+                or grocery.total < 1 or not 0 <= grocery.outstanding <= grocery.total):
+            raise ValueError("TRMNL projection available groceries must have valid counts")
+    elif grocery.status == "empty":
+        if grocery.outstanding != 0 or grocery.total != 0:
+            raise ValueError("TRMNL projection empty groceries must have zero counts")
+    elif grocery.status == "unavailable":
+        if grocery.outstanding is not None or grocery.total is not None:
+            raise ValueError("TRMNL projection unavailable groceries must have null counts")
+    else:
+        raise ValueError("TRMNL projection groceries status is invalid")
+
+    low = projection.low_stock
+    if low.status == "available":
+        if (low.count is None or low.count < 1 or not low.names
+                or len(low.names) > min(low.count, LOW_STOCK_NAME_LIMIT)):
+            raise ValueError("TRMNL projection available low_stock must have valid count and names")
+        if any(not isinstance(n, str) or not n.strip() or len(n) > NAME_MAX_CHARS for n in low.names):
+            raise ValueError("TRMNL projection low_stock name is invalid")
+    elif low.status == "empty":
+        if low.count != 0 or low.names:
+            raise ValueError("TRMNL projection empty low_stock must have zero count and no names")
+    elif low.status == "unavailable":
+        if low.count is not None or low.names:
+            raise ValueError("TRMNL projection unavailable low_stock must have null count and no names")
+    else:
+        raise ValueError("TRMNL projection low_stock status is invalid")
+
+
 def serialize_trmnl_projection(projection: TrmnlProjection) -> bytes:
-    """Canonical compact UTF-8 JSON; raises if it would exceed MAX_PAYLOAD_BYTES."""
+    """Validate and serialize to canonical compact UTF-8 JSON within MAX_PAYLOAD_BYTES."""
+    validate_trmnl_projection(projection)
     payload = json.dumps(projection.model_dump(mode="json"), ensure_ascii=False,
                          separators=(",", ":"), sort_keys=True).encode("utf-8")
     if len(payload) > MAX_PAYLOAD_BYTES:

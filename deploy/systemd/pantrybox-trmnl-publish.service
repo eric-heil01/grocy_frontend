@@ -1,0 +1,38 @@
+# Pantrybox TRMNL one-shot webhook publisher — systemd service template (Phase 8B).
+#
+# TEMPLATE ONLY: Not installed or enabled automatically.
+# See docs/phase-8b-trmnl-publisher.md for installation, configuration, and troubleshooting.
+#
+# Before installing on Ubuntu:
+#   1. Replace REPLACE_WITH_SERVICE_USER with the non-root Ubuntu user authorized to run Docker Compose.
+#   2. Copy deploy/systemd/pantrybox-trmnl-publish.env.example to /etc/pantrybox/trmnl-publish.env
+#      and set PANTRYBOX_REPO_DIR (and PANTRYBOX_COMPOSE_ARGS if using compose.grocy-network.yaml).
+#   3. Confirm TRMNL_PUBLISH_ENABLED=true and TRMNL_WEBHOOK_URL are set in the repo's private .env file.
+
+[Unit]
+Description=Pantrybox TRMNL one-shot webhook publisher
+Documentation=https://github.com/eric-heil01/grocy_frontend
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=REPLACE_WITH_SERVICE_USER
+Group=docker
+RuntimeDirectory=pantrybox-trmnl-publish
+RuntimeDirectoryMode=0750
+Environment=PANTRYBOX_REPO_DIR=/opt/pantrybox/grocy_frontend
+Environment="PANTRYBOX_COMPOSE_ARGS=-f compose.yaml"
+EnvironmentFile=-/etc/pantrybox/trmnl-publish.env
+TimeoutStartSec=90
+Restart=no
+NoNewPrivileges=yes
+PrivateTmp=yes
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pantrybox-trmnl-publish
+
+# Prevent overlapping executions even if manually invoked while a timer run is active.
+# Runs a single short-lived container using the existing API image and .env, then removes it.
+ExecStart=/usr/bin/flock -n /run/pantrybox-trmnl-publish/publish.lock /usr/bin/docker compose --project-directory ${PANTRYBOX_REPO_DIR} $PANTRYBOX_COMPOSE_ARGS run --rm --no-deps -T api python -m app.trmnl_publisher

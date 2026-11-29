@@ -72,3 +72,31 @@ jobs:
             frontend/playwright-report/
             frontend/test-results/
           retention-days: 7
+
+  trmnl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Pinned to trmnlp 0.34.1 multi-arch OCI index (linux/amd64 + linux/arm64).
+      TRMNLP_IMAGE: trmnl/trmnlp@sha256:11d5b54740daf399155d7c2dbbecc4085a021c818de5b677fcac5df2e60c6045
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Verify TRMNL fixture consistency and schema v1 contract (synthetic only)
+        working-directory: backend
+        run: python -m unittest discover -s tests -p "test_trmnl*.py" -v
+      - name: Lint TRMNL Liquid view and plugin settings (synthetic only)
+        run: docker run --rm -v "${GITHUB_WORKSPACE}/trmnl:/plugin:ro" "${TRMNLP_IMAGE}" lint
+      - name: Render and verify TRMNL fixtures on Original TRMNL 1-bit and 2-bit screens
+        run: docker run --rm -v "${GITHUB_WORKSPACE}/trmnl:/plugin" "${TRMNLP_IMAGE}" test --report report
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: trmnl-failure-report
+          path: trmnl/report/
+          retention-days: 7

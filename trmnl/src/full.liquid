@@ -2,8 +2,9 @@
   Pantrybox — full view for the Original TRMNL (800 × 480, 1-bit or 2-bit e-ink).
 
   Data contract: Phase 8A1 projection, schema_version 1 (backend/app/trmnl_projection.py).
-  Every projected string is plain text and is printed through `escape`. Counts are
-  coerced with `plus: 0` so only numbers can reach the screen. Status fields decide
+  Every projected string is plain text and is printed through `escape`. Counts and
+  timestamps are validated strictly so missing or malformed values fail closed rather
+  than rendering fabricated zeros or fabricated update times. Status fields decide
   what is drawn; a missing or unknown payload shows a neutral waiting message.
 {%- endcomment -%}
 {%- assign valid = false -%}
@@ -15,13 +16,49 @@
 {%- if valid %}
   <div class="grid grid--cols-3 gap--large stretch-y">
     <div class="col--span-2 flex flex--col flex--left flex--top gap--small">
+      {%- assign t_date_valid = false -%}
+      {%- if tonight.date != nil -%}
+        {%- assign t_date_str = tonight.date | append: "" -%}
+        {%- assign t_date_len = t_date_str | size -%}
+        {%- assign t_d1 = t_date_str | slice: 4, 1 -%}
+        {%- assign t_d2 = t_date_str | slice: 7, 1 -%}
+        {%- if t_date_len == 10 and t_d1 == "-" and t_d2 == "-" -%}
+          {%- assign t_date_iso = t_date_str | date: "%Y-%m-%d" -%}
+          {%- assign t_date_fmt = t_date_str | date: "%A %-d %B" -%}
+          {%- if t_date_iso == t_date_str and t_date_fmt != "" and t_date_fmt != t_date_str -%}
+            {%- assign t_date_valid = true -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endif -%}
       <div class="flex flex--row gap--small">
         <span class="label label--inverted">Tonight</span>
-        <span class="label label--underline">{{ tonight.date | date: "%A %-d %B" | escape }}</span>
+        {%- if t_date_valid %}
+        <span class="label label--underline">{{ t_date_fmt | escape }}</span>
+        {%- endif %}
       </div>
-      {%- case tonight.status -%}
+      {%- assign t_more_valid = false -%}
+      {%- if tonight.more != nil -%}
+        {%- assign t_more_raw = tonight.more | append: "" -%}
+        {%- assign t_more = tonight.more | plus: 0 | floor -%}
+        {%- assign t_more_str = t_more | append: "" -%}
+        {%- if t_more_raw != "" and t_more_raw == t_more_str and tonight.more == t_more and t_more >= 0 -%}
+          {%- assign t_more_valid = true -%}
+        {%- endif -%}
+      {%- endif -%}
+      {%- assign tonight_state = "unavailable" -%}
+      {%- if tonight.status == "planned" -%}
+        {%- if tonight.meals.first != nil and tonight.meals[0] != nil and t_more_valid -%}
+          {%- assign tonight_state = "planned" -%}
+        {%- endif -%}
+      {%- elsif tonight.status == "not_planned" -%}
+        {%- if tonight.meals != nil and tonight.meals.size == 0 and tonight.meals.first == nil and t_more_valid and t_more == 0 -%}
+          {%- assign tonight_state = "not_planned" -%}
+        {%- endif -%}
+      {%- endif -%}
+      {%- case tonight_state -%}
       {%- when "planned" -%}
         {%- assign tonight_count = tonight.meals | size -%}
+        {%- if tonight_count > 3 -%}{%- assign tonight_count = 3 -%}{%- endif -%}
         {%- if tonight_count == 1 -%}
           {%- assign tonight_size = "title--xxlarge" -%}{%- assign tonight_clamp = 2 -%}
         {%- elsif tonight_count == 2 -%}
@@ -29,12 +66,11 @@
         {%- else -%}
           {%- assign tonight_size = "title--large" -%}{%- assign tonight_clamp = 1 -%}
         {%- endif -%}
-        {%- for meal in tonight.meals %}
+        {%- for meal in tonight.meals limit: 3 %}
       <span class="title {{ tonight_size }} w--full" data-clamp="{{ tonight_clamp }}">{{ meal | escape }}</span>
         {%- endfor -%}
-        {%- assign tonight_more = tonight.more | plus: 0 -%}
-        {%- if tonight_more > 0 %}
-      <span class="label label--outline">+ {{ tonight_more }} more</span>
+        {%- if t_more > 0 %}
+      <span class="label label--outline">+ {{ t_more }} more</span>
         {%- endif -%}
       {%- when "not_planned" %}
       <span class="title title--xlarge">Nothing planned</span>
@@ -48,12 +84,39 @@
     <div class="flex flex--col flex--left flex--top gap--medium">
       <div class="flex flex--col flex--left flex--top gap--xsmall">
         <span class="label label--inverted">Groceries</span>
-        {%- case groceries.status -%}
-        {%- when "available" -%}
-          {%- assign grocery_total = groceries.total | plus: 0 %}
+        {%- assign g_out_valid = false -%}
+        {%- if groceries.outstanding != nil -%}
+          {%- assign g_out_raw = groceries.outstanding | append: "" -%}
+          {%- assign g_out = groceries.outstanding | plus: 0 | floor -%}
+          {%- assign g_out_str = g_out | append: "" -%}
+          {%- if g_out_raw != "" and g_out_raw == g_out_str and groceries.outstanding == g_out and g_out >= 0 -%}
+            {%- assign g_out_valid = true -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- assign g_tot_valid = false -%}
+        {%- if groceries.total != nil -%}
+          {%- assign g_tot_raw = groceries.total | append: "" -%}
+          {%- assign g_tot = groceries.total | plus: 0 | floor -%}
+          {%- assign g_tot_str = g_tot | append: "" -%}
+          {%- if g_tot_raw != "" and g_tot_raw == g_tot_str and groceries.total == g_tot and g_tot >= 0 -%}
+            {%- assign g_tot_valid = true -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- assign groceries_state = "unavailable" -%}
+        {%- if groceries.status == "available" -%}
+          {%- if g_out_valid and g_tot_valid and g_tot > 0 and g_out <= g_tot -%}
+            {%- assign groceries_state = "available" -%}
+          {%- endif -%}
+        {%- elsif groceries.status == "empty" -%}
+          {%- if g_out_valid and g_tot_valid and g_out == 0 and g_tot == 0 -%}
+            {%- assign groceries_state = "empty" -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- case groceries_state -%}
+        {%- when "available" %}
         <div class="flex flex--row gap--small">
-          <span class="value value--xlarge value--tnums">{{ groceries.outstanding | plus: 0 }}</span>
-          <span class="description description--large">to buy <br>of {{ grocery_total }} {% if grocery_total == 1 %}entry{% else %}entries{% endif %}</span>
+          <span class="value value--xlarge value--tnums">{{ g_out }}</span>
+          <span class="description description--large">to buy <br>of {{ g_tot }} {% if g_tot == 1 %}entry{% else %}entries{% endif %}</span>
         </div>
         {%- when "empty" %}
         <div class="flex flex--row gap--small">
@@ -67,16 +130,38 @@
 
       <div class="flex flex--col flex--left flex--top gap--xsmall w--full">
         <span class="label label--inverted">Low stock</span>
-        {%- case low_stock.status -%}
+        {%- assign low_count_valid = false -%}
+        {%- if low_stock.count != nil -%}
+          {%- assign low_count_raw = low_stock.count | append: "" -%}
+          {%- assign low_count = low_stock.count | plus: 0 | floor -%}
+          {%- assign low_count_str = low_count | append: "" -%}
+          {%- if low_count_raw != "" and low_count_raw == low_count_str and low_stock.count == low_count and low_count >= 0 -%}
+            {%- assign low_count_valid = true -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- assign low_stock_state = "unavailable" -%}
+        {%- if low_stock.status == "available" -%}
+          {%- if low_count_valid and low_count > 0 and low_stock.names.first != nil and low_stock.names[0] != nil -%}
+            {%- assign low_shown = low_stock.names | size -%}
+            {%- if low_shown <= low_count -%}
+              {%- assign low_stock_state = "available" -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- elsif low_stock.status == "empty" -%}
+          {%- if low_count_valid and low_count == 0 and low_stock.names != nil and low_stock.names.size == 0 and low_stock.names.first == nil -%}
+            {%- assign low_stock_state = "empty" -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- case low_stock_state -%}
         {%- when "available" -%}
-          {%- assign low_count = low_stock.count | plus: 0 -%}
-          {%- assign low_shown = low_stock.names | size -%}
-          {%- assign low_more = low_count | minus: low_shown %}
+          {%- assign low_displayed = low_shown -%}
+          {%- if low_displayed > 2 -%}{%- assign low_displayed = 2 -%}{%- endif -%}
+          {%- assign low_more = low_count | minus: low_displayed %}
         <div class="flex flex--row gap--small">
           <span class="value value--large value--tnums">{{ low_count }}</span>
           <span class="description description--large">{% if low_count == 1 %}product{% else %}products{% endif %} <br>running low</span>
         </div>
-          {%- for name in low_stock.names %}
+          {%- for name in low_stock.names limit: 2 %}
         <span class="title title--small w--full" data-clamp="1">{{ name | escape }}</span>
           {%- endfor -%}
           {%- if low_more > 0 %}
@@ -99,17 +184,61 @@
   {%- comment -%} gap--none keeps each column on a whole pixel (780 / 3); a scaled gap lands the
      middle column on x.5, which thickens its text on 1-bit screens. pr--16 separates the columns. {%- endcomment %}
   <div class="grid grid--cols-3 gap--none">
-    {%- for day in upcoming limit: 3 %}
+    {%- assign upcoming_is_array = false -%}
+    {%- if upcoming.first != nil and upcoming[0] != nil -%}
+      {%- assign upcoming_is_array = true -%}
+    {%- endif -%}
+    {%- for idx in (0..2) -%}
+      {%- assign day = nil -%}
+      {%- if upcoming_is_array -%}
+        {%- assign day = upcoming[idx] -%}
+      {%- endif -%}
+      {%- assign d_date_valid = false -%}
+      {%- if day != nil and day.date != nil -%}
+        {%- assign d_date_str = day.date | append: "" -%}
+        {%- assign d_date_len = d_date_str | size -%}
+        {%- assign d_d1 = d_date_str | slice: 4, 1 -%}
+        {%- assign d_d2 = d_date_str | slice: 7, 1 -%}
+        {%- if d_date_len == 10 and d_d1 == "-" and d_d2 == "-" -%}
+          {%- assign d_date_iso = d_date_str | date: "%Y-%m-%d" -%}
+          {%- assign d_date_fmt = d_date_str | date: "%a %-d %b" -%}
+          {%- if d_date_iso == d_date_str and d_date_fmt != "" and d_date_fmt != d_date_str -%}
+            {%- assign d_date_valid = true -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endif -%}
+      {%- assign d_more_valid = false -%}
+      {%- if day != nil and day.more != nil -%}
+        {%- assign d_more_raw = day.more | append: "" -%}
+        {%- assign d_more = day.more | plus: 0 | floor -%}
+        {%- assign d_more_str = d_more | append: "" -%}
+        {%- if d_more_raw != "" and d_more_raw == d_more_str and day.more == d_more and d_more >= 0 -%}
+          {%- assign d_more_valid = true -%}
+        {%- endif -%}
+      {%- endif -%}
+      {%- assign day_state = "unavailable" -%}
+      {%- if day != nil -%}
+        {%- if day.status == "planned" -%}
+          {%- if day.meals.first != nil and day.meals[0] != nil and d_more_valid -%}
+            {%- assign day_state = "planned" -%}
+          {%- endif -%}
+        {%- elsif day.status == "not_planned" -%}
+          {%- if day.meals != nil and day.meals.size == 0 and day.meals.first == nil and d_more_valid and d_more == 0 -%}
+            {%- assign day_state = "not_planned" -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endif %}
     <div class="flex flex--col flex--left flex--top gap--xsmall pr--16">
-      <span class="label label--underline">{{ day.date | date: "%a %-d %b" | escape }}</span>
-      {%- case day.status -%}
+      {%- if d_date_valid %}
+      <span class="label label--underline">{{ d_date_fmt | escape }}</span>
+      {%- endif -%}
+      {%- case day_state -%}
       {%- when "planned" -%}
-        {%- for meal in day.meals %}
+        {%- for meal in day.meals limit: 2 %}
       <span class="title title--small w--full" data-clamp="1">{{ meal | escape }}</span>
         {%- endfor -%}
-        {%- assign day_more = day.more | plus: 0 -%}
-        {%- if day_more > 0 %}
-      <span class="label label--small label--outline">+ {{ day_more }} more</span>
+        {%- if d_more > 0 %}
+      <span class="label label--small label--outline">+ {{ d_more }} more</span>
         {%- endif -%}
       {%- when "not_planned" %}
       <span class="description description--large">Nothing planned</span>
@@ -127,11 +256,58 @@
 
 <div class="title_bar">
   <span class="title">Pantrybox</span>
-  {%- if valid -%}
-    {%- assign hour = updated_at | slice: 11, 2 | plus: 0 -%}
-    {%- assign minute = updated_at | slice: 14, 2 -%}
-    {%- assign hour12 = hour | modulo: 12 -%}
-    {%- if hour12 == 0 -%}{%- assign hour12 = 12 -%}{%- endif %}
-  <span class="instance">Updated {{ date | date: "%a %-d %b" | escape }}, {{ hour12 }}:{{ minute | escape }} {% if hour < 12 %}AM{% else %}PM{% endif %}</span>
+  {%- if valid and updated_at != nil -%}
+    {%- assign ts = updated_at | append: "" -%}
+    {%- assign ts_len = ts | size -%}
+    {%- assign ts_valid = false -%}
+    {%- if ts_len == 20 or ts_len == 25 -%}
+      {%- assign ts_d1 = ts | slice: 4, 1 -%}
+      {%- assign ts_d2 = ts | slice: 7, 1 -%}
+      {%- assign ts_t = ts | slice: 10, 1 -%}
+      {%- assign ts_c1 = ts | slice: 13, 1 -%}
+      {%- assign ts_c2 = ts | slice: 16, 1 -%}
+      {%- if ts_d1 == "-" and ts_d2 == "-" and ts_t == "T" and ts_c1 == ":" and ts_c2 == ":" -%}
+        {%- assign ts_date = ts | slice: 0, 10 -%}
+        {%- assign ts_date_iso = ts_date | date: "%Y-%m-%d" -%}
+        {%- assign ts_date_fmt = ts_date | date: "%a %-d %b" -%}
+        {%- assign ts_h_str = ts | slice: 11, 2 -%}
+        {%- assign ts_h = ts_h_str | plus: 0 | floor -%}
+        {%- if ts_h < 10 -%}{%- assign ts_h_chk = "0" | append: ts_h -%}{%- else -%}{%- assign ts_h_chk = "" | append: ts_h -%}{%- endif -%}
+        {%- assign ts_m_str = ts | slice: 14, 2 -%}
+        {%- assign ts_m = ts_m_str | plus: 0 | floor -%}
+        {%- if ts_m < 10 -%}{%- assign ts_m_chk = "0" | append: ts_m -%}{%- else -%}{%- assign ts_m_chk = "" | append: ts_m -%}{%- endif -%}
+        {%- assign ts_s_str = ts | slice: 17, 2 -%}
+        {%- assign ts_s = ts_s_str | plus: 0 | floor -%}
+        {%- if ts_s < 10 -%}{%- assign ts_s_chk = "0" | append: ts_s -%}{%- else -%}{%- assign ts_s_chk = "" | append: ts_s -%}{%- endif -%}
+        {%- assign ts_tz_ok = false -%}
+        {%- assign ts_tz_sign = ts | slice: 19, 1 -%}
+        {%- if ts_len == 20 and ts_tz_sign == "Z" -%}
+          {%- assign ts_tz_ok = true -%}
+        {%- elsif ts_len == 25 -%}
+          {%- assign ts_tz_col = ts | slice: 22, 1 -%}
+          {%- if ts_tz_sign == "+" or ts_tz_sign == "-" -%}
+            {%- if ts_tz_col == ":" -%}
+              {%- assign ts_tzh_str = ts | slice: 20, 2 -%}
+              {%- assign ts_tzh = ts_tzh_str | plus: 0 | floor -%}
+              {%- if ts_tzh < 10 -%}{%- assign ts_tzh_chk = "0" | append: ts_tzh -%}{%- else -%}{%- assign ts_tzh_chk = "" | append: ts_tzh -%}{%- endif -%}
+              {%- assign ts_tzm_str = ts | slice: 23, 2 -%}
+              {%- assign ts_tzm = ts_tzm_str | plus: 0 | floor -%}
+              {%- if ts_tzm < 10 -%}{%- assign ts_tzm_chk = "0" | append: ts_tzm -%}{%- else -%}{%- assign ts_tzm_chk = "" | append: ts_tzm -%}{%- endif -%}
+              {%- if ts_tzh_chk == ts_tzh_str and ts_tzh >= 0 and ts_tzh <= 23 and ts_tzm_chk == ts_tzm_str and ts_tzm >= 0 and ts_tzm <= 59 -%}
+                {%- assign ts_tz_ok = true -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- if ts_date_iso == ts_date and ts_date_fmt != "" and ts_date_fmt != ts_date and ts_h_chk == ts_h_str and ts_h >= 0 and ts_h <= 23 and ts_m_chk == ts_m_str and ts_m >= 0 and ts_m <= 59 and ts_s_chk == ts_s_str and ts_s >= 0 and ts_s <= 59 and ts_tz_ok -%}
+          {%- assign ts_valid = true -%}
+        {%- endif -%}
+      {%- endif -%}
+    {%- endif -%}
+    {%- if ts_valid -%}
+      {%- assign hour12 = ts_h | modulo: 12 -%}
+      {%- if hour12 == 0 -%}{%- assign hour12 = 12 -%}{%- endif %}
+  <span class="instance">Updated {{ ts_date_fmt | escape }}, {{ hour12 }}:{{ ts_m_str | escape }} {% if ts_h < 12 %}AM{% else %}PM{% endif %}</span>
+    {%- endif -%}
   {%- endif %}
 </div>

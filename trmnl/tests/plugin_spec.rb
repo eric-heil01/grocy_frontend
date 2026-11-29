@@ -93,12 +93,110 @@ RSpec.describe 'Pantrybox' do
     expect(screen).to have_text('+ 55 more')
   end
 
-  it 'waits for data when no snapshot or an unknown schema arrives' do
-    [{}, fixture.call('normal').merge('schema_version' => 2)].each do |data|
+  it 'waits for data when no snapshot, missing section, or an unknown schema arrives' do
+    missing_section = fixture.call('normal').reject { |k, _| k == 'groceries' }
+    [{}, missing_section, fixture.call('normal').merge('schema_version' => 2)].each do |data|
       screen = trmnl.render(now:, data:)
       expect(screen).to have_text('Waiting for Pantrybox data')
       expect(screen).to have_no_css('.title_bar .instance')
       expect(screen).to have_no_leaked_text
     end
+  end
+
+  it 'never fabricates a last-updated time when updated_at is missing or invalid' do
+    bad_timestamps = [
+      nil,
+      '',
+      'not-a-timestamp',
+      '2026-11-15',
+      '2026-11-15T18:30:05',
+      '2026-11-15T25:99:00-07:00',
+      '2026-11-15Tab:cd:00-07:00',
+      '2026-02-30T18:30:05-07:00',
+      '2026-11-15T18:30:05+99:00'
+    ]
+    bad_timestamps.each do |bad_ts|
+      data = fixture.call('normal').merge('updated_at' => bad_ts)
+      screen = trmnl.render(now:, data:)
+      expect(screen).to have_no_problems
+      expect(screen).to have_no_leaked_text
+      expect(screen).to have_no_css('.title_bar .instance')
+      expect(screen).to have_no_text('Updated')
+    end
+  end
+
+  it 'formats UTC Z and midnight timestamps accurately' do
+    data = fixture.call('normal').merge('updated_at' => '2026-11-15T00:05:00Z')
+    screen = trmnl.render(now:, data:)
+    expect(screen).to have_no_problems
+    expect(screen).to have_css('.title_bar .instance', exact_text: 'Updated Sun 15 Nov, 12:05 AM')
+  end
+
+  it 'fails closed when groceries claims available or empty with missing or contradictory counts' do
+    bad_groceries = [
+      { 'status' => 'available', 'outstanding' => nil, 'total' => nil },
+      { 'status' => 'available', 'outstanding' => nil, 'total' => 5 },
+      { 'status' => 'available', 'outstanding' => 'bad', 'total' => 5 },
+      { 'status' => 'available', 'outstanding' => -1, 'total' => 5 },
+      { 'status' => 'available', 'outstanding' => 6, 'total' => 5 },
+      { 'status' => 'available', 'outstanding' => 0, 'total' => 0 },
+      { 'status' => 'empty', 'outstanding' => nil, 'total' => nil },
+      { 'status' => 'empty', 'outstanding' => 1, 'total' => 2 }
+    ]
+    bad_groceries.each do |bad|
+      data = fixture.call('normal').merge('groceries' => bad)
+      screen = trmnl.render(now:, data:)
+      expect(screen).to have_no_problems
+      expect(screen).to have_no_leaked_text
+      expect(screen).to have_no_overflow
+      expect(screen).to have_css('.label--outline', exact_text: 'Unavailable', count: 1)
+      expect(screen).to have_no_text('to buy')
+      expect(screen).to have_no_text('List is empty')
+      # Other sections stay intact.
+      expect(screen).to have_css('.title', exact_text: 'Turkey chili')
+      expect(screen).to have_text('products running low')
+    end
+  end
+
+  it 'fails closed when low stock claims available or empty with missing or contradictory counts' do
+    bad_low_stock = [
+      { 'status' => 'available', 'count' => nil, 'names' => ['Coffee beans'] },
+      { 'status' => 'available', 'count' => 'bad', 'names' => ['Coffee beans'] },
+      { 'status' => 'available', 'count' => 0, 'names' => [] },
+      { 'status' => 'available', 'count' => 3, 'names' => [] },
+      { 'status' => 'available', 'count' => 1, 'names' => ['A', 'B'] },
+      { 'status' => 'available', 'count' => 2, 'names' => 'not-an-array' },
+      { 'status' => 'empty', 'count' => nil, 'names' => [] },
+      { 'status' => 'empty', 'count' => 1, 'names' => ['Coffee beans'] }
+    ]
+    bad_low_stock.each do |bad|
+      data = fixture.call('normal').merge('low_stock' => bad)
+      screen = trmnl.render(now:, data:)
+      expect(screen).to have_no_problems
+      expect(screen).to have_no_leaked_text
+      expect(screen).to have_no_overflow
+      expect(screen).to have_css('.label--outline', exact_text: 'Unavailable', count: 1)
+      expect(screen).to have_no_text('running low')
+      # Other sections stay intact.
+      expect(screen).to have_css('.title', exact_text: 'Turkey chili')
+      expect(screen).to have_text('to buy of 7 entries')
+    end
+  end
+
+  it 'fails closed when dinner sections have malformed fields, bad dates, or truncated upcoming days' do
+    data = fixture.call('normal').merge(
+      'tonight' => { 'date' => 'not-a-date', 'status' => 'planned', 'meals' => [], 'more' => 0 },
+      'upcoming' => [
+        { 'date' => '2026-11-16', 'status' => 'not_planned', 'meals' => ['Stray'], 'more' => 0 }
+      ]
+    )
+    screen = trmnl.render(now:, data:)
+    expect(screen).to have_no_problems
+    expect(screen).to have_no_leaked_text
+    expect(screen).to have_no_overflow
+    expect(screen).to have_css('.title', exact_text: 'Dinner unavailable')
+    expect(screen).to have_no_text('not-a-date')
+    expect(screen).to have_no_text('Stray')
+    expect(screen).to have_css('.label--outline', exact_text: 'Unavailable', count: 3)
   end
 end

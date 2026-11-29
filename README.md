@@ -8,7 +8,7 @@ A mobile-friendly household dashboard, grocery manager, dinner planner, recipe l
 
 **Connected workflows (Phase 5.6):** Running-low items can open a grocery draft, inventory products can be sent to a chosen shopping list, and product details can open the matching stock action. Handoffs never write on navigation. Unfinished drafts survive refresh within a browser tab where session storage is available; uncertain-write recovery requires an explicit refresh. See [Phase 5.6 details and safety limits](docs/phase-5.6-connected-workflows.md).
 
-**TRMNL e-ink dashboard (Phases 8A1–8A2, local preview only).** `backend/app/trmnl_projection.py` reduces the dashboard to a small, privacy-filtered payload, and [`trmnl/`](trmnl/README.md) holds the full-screen Liquid view for the Original TRMNL with synthetic fixtures and `trmnlp` preview/test instructions. Nothing is sent to TRMNL yet; no webhook URL or credential is stored.
+**TRMNL e-ink dashboard (Phases 8A1–8A3 & opt-in Phase 8B publisher, disabled by default).** `backend/app/trmnl_projection.py` reduces and validates the dashboard into a small, privacy-filtered schema-v1 payload; [`trmnl/`](trmnl/README.md) holds the hardened full-screen Liquid view for the Original TRMNL (800 × 480, initial `refresh_interval: 60`), synthetic fixtures, `trmnlp` lint/render tests, and CI validation; and `backend/app/trmnl_publisher.py` plus [`deploy/systemd/`](deploy/systemd/) provide an opt-in, disabled-by-default one-shot webhook publisher and Ubuntu timer templates. No TRMNL plugin is installed yet and no webhook URL or credential is stored. See [Phase 8B publisher operations](docs/phase-8b-trmnl-publisher.md).
 
 ## Native local development
 
@@ -121,6 +121,9 @@ Set values in `.env.local` for native development or `.env` for Compose. No API 
 | `GROCY_SHOPPING_LIST_ID` | Optional dashboard list scope and initial grocery selection; blank means all dashboard lists |
 | `GROCY_DINNER_SECTION_ID` | Optional dinner section ID, including `-1` for unsectioned plans; blank requires a unique section named `Dinner` |
 | `GROCY_DOCKER_NETWORK` | Compose-only existing external network name; required only for Option B |
+| `TRMNL_PUBLISH_ENABLED` | Optional Phase 8B TRMNL publisher opt-in switch (`false` by default; only `true` allows live webhook posts) |
+| `TRMNL_WEBHOOK_URL` | Optional secret HTTPS TRMNL Private Plugin webhook URL (blank by default; never committed) |
+| `TRMNL_TIMEOUT_SECONDS` | Optional TRMNL publisher HTTP timeout in seconds (`1`–`60`, default `10`) |
 
 Missing/ambiguous dinner configuration displays unavailable rather than an empty dinner. Grocery list IDs and dinner section IDs must match the selected test installation.
 

@@ -1,0 +1,19 @@
+# Pantrybox TRMNL hourly webhook publish timer — systemd timer template (Phase 8B).
+#
+# TEMPLATE ONLY: Not installed or enabled automatically.
+# See docs/phase-8b-trmnl-publisher.md for installation, start/stop/disable, and troubleshooting.
+
+[Unit]
+Description=Run Pantrybox TRMNL webhook publisher once per hour
+Documentation=https://github.com/eric-heil01/grocy_frontend
+
+[Timer]
+# Trigger once per hour with small jitter to avoid top-of-hour bursts.
+OnCalendar=hourly
+RandomizedDelaySec=120
+# Do not burst-fire missed runs after downtime; wait for the next scheduled hour.
+Persistent=false
+Unit=pantrybox-trmnl-publish.service
+
+[Install]
+WantedBy=timers.target
