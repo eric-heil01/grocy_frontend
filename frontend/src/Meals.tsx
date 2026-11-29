@@ -66,7 +66,7 @@ function DinnerForm({
   draft: DinnerDraft
   change: (fields: Partial<DinnerDraft>) => void
   reviewId: string
-  checkIngredients: (recipeId: number) => void
+  checkIngredients: (recipeId: number, cook?: boolean) => void
   disabled: boolean
   save: (changes: MealChanges) => void
   cancel: () => void
@@ -181,6 +181,7 @@ function DinnerForm({
           </button>
           {recipe && <button type="button" className="btn-sm" id={reviewId}
             onClick={() => checkIngredients(recipe.id)}>Check ingredients</button>}
+          {recipe && <button type="button" className="btn-sm" id={reviewId.replace('review-', 'cook-')} onClick={() => checkIngredients(recipe.id, true)}>Start cooking</button>}
           <button type="button" className="btn-sm" onClick={cancel}>
             Cancel
           </button>
@@ -191,12 +192,12 @@ function DinnerForm({
 }
 
 export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onReview, returning, onReturned }: {
-  onReview: (context: Omit<DinnerReview, 'token'>) => void
-  returning: DinnerReview | null
+  onReview: (context: Omit<DinnerReview, 'token'>, cook?: boolean) => void
+  returning: (DinnerReview & { cooking?: boolean }) | null
   onReturned: () => void
   incoming: DinnerHandoff | null
   onHandled: () => void
-  onOpenPlannedRecipe: (recipeId: number, day: string, entryId: number) => void
+  onOpenPlannedRecipe: (context: Omit<DinnerReview, 'token'>, day: string) => void
 }) {
   const [week, setWeek] = useState<MealWeek | null>(null)
   const [busy, setBusy] = useState(true)
@@ -219,7 +220,7 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
   useEffect(() => {
     if (!returning || busy) return
     const controller = new AbortController()
-    async function restore(task: DinnerReview) {
+    async function restore(task: DinnerReview & { cooking?: boolean }) {
       const matchesWeek = week?.start === task.week
       let found = matchesWeek && editor?.key === task.target && editor.draft.recipe?.id === task.recipeId
       try {
@@ -240,7 +241,7 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
       }
       onReturned()
       requestAnimationFrame(() => {
-        const target = found && document.getElementById(`review-${task.source}-${task.target}`)
+        const target = found && document.getElementById(`${task.cooking ? 'cook' : 'review'}-${task.source}-${task.target}`)
         ;(target || document.querySelector<HTMLElement>('.meal-page h1'))?.focus()
       })
     }
@@ -477,7 +478,8 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
                                     ? <a id={`planned-recipe-${meal.id}`} href={`#recipes/${meal.recipe_id}`}
                                         onClick={event => {
                                           if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey)
-                                            onOpenPlannedRecipe(meal.recipe_id!, day.date, meal.id)
+                                            onOpenPlannedRecipe({ source: 'saved', target: String(meal.id), recipeId: meal.recipe_id!,
+                                              week: week.start, servings: String(meal.recipe_servings ?? '') }, day.date)
                                         }}>{meal.name}</a> : meal.name}</strong>
                                   <p className="muted">
                                     {meal.type === 'recipe'
@@ -488,6 +490,9 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
                                   </p>
                                 </div>
                                 <div className="meal-actions">
+                                  {meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0 && <button type="button" className="btn-sm"
+                                    id={`cook-saved-${meal.id}`} onClick={() => onReview({ source: 'saved', target: String(meal.id), recipeId: meal.recipe_id!,
+                                      week: week.start, servings: String(meal.recipe_servings ?? '') }, true)}>Start cooking</button>}
                                   {meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0 && <button type="button" className="btn-sm"
                                     id={`review-saved-${meal.id}`} onClick={() => onReview({ source: 'saved', target: String(meal.id),
                                       recipeId: meal.recipe_id!, week: week.start, servings: String(meal.recipe_servings ?? '') })}>Check ingredients</button>}
@@ -567,8 +572,8 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
                         draft={editor.draft}
                         change={changeDraft}
                         reviewId={`review-draft-${editor.key}`}
-                        checkIngredients={recipeId => onReview({ source: 'draft', target: editor.key,
-                          week: week.start, recipeId, servings: editor.draft.servings })}
+                        checkIngredients={(recipeId, cook) => onReview({ source: 'draft', target: editor.key,
+                          week: week.start, recipeId, servings: editor.draft.servings }, cook)}
                         disabled={disabled || !!incoming || deleting !== null}
                         cancel={finishEditor}
                         save={changes =>

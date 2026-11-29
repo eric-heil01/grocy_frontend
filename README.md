@@ -217,6 +217,8 @@ Each day supports multiple independent dinners. Choose **Add dinner** and search
 
 Choose **Check ingredients** on a recipe-based dinner or inside an unfinished dinner task to check stock for its serving count. You can adjust the preview, send one missing product to Groceries, and return to the same dinner. The planner keeps your unfinished inputs, and a grocery addition requires a separate **Add to list** action. Real-Grocy integration is **UNVERIFIED**. [Dinner ingredient handoffs](docs/phase-6.5b-dinner-ingredient-handoffs.md)
 
+Choose **Start cooking** from a recipe, ingredient review, saved recipe dinner, or unfinished dinner with a recipe selected. Cooking mode shows the preparation instructions alongside a checklist scaled to the selected servings where quantities can be verified. Checkmarks track preparation in this tab. **Reset preparation progress** clears the session’s checks. Cooking mode only reads Grocy. Stock consumption is outside this phase, and real-Grocy integration remains **UNVERIFIED**. [Cooking mode, recovery, and limitations](docs/phase-6.5c1-cooking-mode.md)
+
 The planner locks editing and period navigation during writes. A failed write or failed read-back pauses further changes until **Refresh dinners** succeeds. The tab checkpoints its recovery state before each mutation so a reload can restore the warning. Compare the refreshed plan before choosing whether to save again. Search requests are debounced and obsolete requests cancelled. Empty plans show **Nothing planned**. Upstream or configuration errors display a message and disable mutation controls.
 
 | Method | Route | Purpose |

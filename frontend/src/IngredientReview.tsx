@@ -1,36 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
-import type { ProductOption, RecipeIngredient } from './api'
+import { useEffect, useRef } from 'react'
+import type { ProductOption } from './api'
+import { useRequirements } from './useRequirements'
 import { useSessionDraft } from './sessionDraft'
 import type { DinnerReview, IngredientOrigin } from './workflows'
 
-interface Requirement {
-  product_id: number | null
-  product_name: string
-  unit_id: number | null
-  unit_name: string | null
-  positions: (RecipeIngredient & { stored_amount: string | null; ingredient_group: string | null })[]
-  state: 'enough' | 'missing' | 'manual'
-  reason: string | null
-  required: string | null
-  stock: string | null
-  shortage: string | null
-  suggested_amount: number | null
-  shopping_amount: string | null
-  shopping_entries: number
-}
-
-interface Assessment {
-  recipe_id: number
-  recipe_name: string
-  base_servings: string | null
-  requested_servings: string | null
-  complete: boolean
-  ingredients: Requirement[]
-  included_recipes: { recipe_id: number | null; name: string; servings: string | null }[]
-}
-
 type Props = {
   context: DinnerReview | null
+  onCook: (servings: string | null) => void
   onContextServings: (value: string) => void
   id: number
   active: boolean
@@ -47,12 +23,12 @@ function StandaloneReview(props: Props) {
     value => typeof value === 'string' ? value.slice(0, 40) : null)
   return <ReviewSession {...props} servings={servings} setServings={setServings} />
 }
-function ReviewSession({ id, active, onShop, context, servings, setServings }: Props & {
+function ReviewSession({ id, active, onShop, onCook, context, servings, setServings }: Props & {
   servings: string | null; setServings: (value: string) => void
 }) {
   const returnProduct = useRef<number | null>(null)
   // Unmount the assessment when hidden. Returning always starts with a fresh read.
-  return active && <Review id={id} context={context} servings={servings} onServings={setServings}
+  return active && <Review id={id} onCook={() => onCook(servings)} context={context} servings={servings} onServings={setServings}
     onLoaded={() => {
       if (returnProduct.current !== null) {
         const card = document.getElementById(`requirement-${id}-${returnProduct.current}`)
@@ -66,36 +42,13 @@ function ReviewSession({ id, active, onShop, context, servings, setServings }: P
     }}/>
 }
 
-function Review({ id, context, servings, onServings, onChoose, onLoaded }: {
+function Review({ id, onCook, context, servings, onServings, onChoose, onLoaded }: {
   context: DinnerReview | null
+  onCook: () => void
   id: number; servings: string | null; onServings: (value: string) => void
   onChoose: (product: ProductOption, amount?: number) => void; onLoaded: () => void
 }) {
-  const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState<{ key: string; data?: Assessment; error?: string } | null>(null)
-  const key = JSON.stringify([id, servings, attempt])
-  const valid = servings === null || (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(servings) && Number(servings) > 0 && Number(servings) <= 1e9)
-  const current = result?.key === key ? result : null
-  const data = current?.data
-  useEffect(() => {
-    if (!valid) return
-    const controller = new AbortController()
-    async function load() {
-      const query = servings === null ? '' : '?servings=' + encodeURIComponent(servings)
-      try {
-        const response = await fetch(`/api/recipe-library/${id}/requirements${query}`, { signal: controller.signal, cache: 'no-store' })
-        if (!response.ok) throw new Error(response.status === 404 ? 'Recipe information is unavailable.' :
-          'Could not check ingredients. Refresh to try again.')
-        const data: Assessment = await response.json()
-        if (!controller.signal.aborted) setResult({ key, data })
-      } catch (error) {
-        if (!controller.signal.aborted) setResult({ key, error: error instanceof Error && error.message.startsWith('Recipe information')
-          ? error.message : 'Could not check ingredients. Refresh to try again.' })
-      }
-    }
-    const timer = setTimeout(() => void load(), 150)
-    return () => { clearTimeout(timer); controller.abort() }
-  }, [id, key, servings, valid])
+  const { data, valid, error, refresh } = useRequirements(id, servings)
   useEffect(() => { if (data) onLoaded() }, [data, onLoaded])
 
   return <main className="recipe-page" tabIndex={-1}>
@@ -108,10 +61,11 @@ function Review({ id, context, servings, onServings, onChoose, onLoaded }: {
       {context && <p>Servings from your {context.source === 'saved' ? 'planned dinner' : 'dinner draft'}. Changes here apply only to this ingredient check.</p>}
       <label>Servings to check<input inputMode="decimal" maxLength={40} value={servings ?? data?.requested_servings ?? ''}
         onChange={event => onServings(event.target.value)} /></label>
-      <button type="button" onClick={() => setAttempt(n => n + 1)}>Refresh ingredients</button>
+      <button type="button" onClick={onCook}>Start cooking</button>
+      <button type="button" onClick={refresh}>Refresh ingredients</button>
     </div>
     {!valid ? <p role="alert">Enter a positive serving count up to 1,000,000,000.</p>
-      : current?.error ? <p role="alert">{current.error}</p>
+      : error ? <p role="alert">{error}</p>
       : !data ? <p role="status">Checking current stock and groceries…</p> : <>
         {!data.complete && <p className="message" role="status">This check is incomplete. Review the ingredients marked below in Grocy.</p>}
         {data.included_recipes.map((child, i) => <section className="panel recipe-fields" key={i}>

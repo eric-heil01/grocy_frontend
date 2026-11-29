@@ -109,8 +109,8 @@ function ingredientQuantity(row: RecipeIngredient) {
   return row.unit_name ? `${row.amount} ${row.unit_name}` : `${row.amount} · Unit unavailable`
 }
 
-export function RecipeDetailView({ id, onPlan, fromMeals }: {
-  id: number; onPlan: (recipe: RecipeOption) => void; fromMeals: boolean
+export function RecipeDetailView({ id, onPlan, onCook, fromMeals, reviewHref }: {
+  id: number; onCook: () => void; onPlan: (recipe: RecipeOption) => void; fromMeals: boolean; reviewHref: string
 }) {
   const load = useCallback((signal: AbortSignal) => getRecipeDetail(id, signal), [id])
   const { data: recipe, error, retry } = useRecipeRead(load)
@@ -127,8 +127,9 @@ export function RecipeDetailView({ id, onPlan, fromMeals }: {
         </div>
       </div>
       {(recipe || fromMeals) && <div className="meal-actions recipe-plan-actions">
+        {recipe && <button type="button" onClick={onCook}>Start cooking</button>}
         {recipe && <button className="primary" type="button" onClick={() => onPlan(recipe)}>Plan for dinner</button>}
-        {recipe && <a className="panel-cta" id={`check-ingredients-${id}`} href={`#recipes/${id}/ingredients`}>Check ingredients</a>}
+        {recipe && <a className="panel-cta" id={`check-ingredients-${id}`} href={reviewHref}>Check ingredients</a>}
         {fromMeals && <a className="panel-cta" href="#meals">Back to dinners</a>}
       </div>}
       {!recipe ? <ReadFeedback loading="Loading recipe..." error={error} retry={retry} /> : (

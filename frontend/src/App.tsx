@@ -7,6 +7,9 @@ import Meals from './Meals'
 import { RecipeDetailView, RecipeLibrary } from './Recipes'
 import RecipeEditor from './RecipeEditor'
 import EditRecipe from './EditRecipe'
+import CookingMode from './CookingMode'
+import { cookingRoute, isCookingRoute, openCooking, restoreCooking } from './cookingSession'
+import type { CookingSession } from './cookingSession'
 import IngredientReview from './IngredientReview'
 import Products from './Products'
 import { ProductCreationDialog } from './ProductCreationDialog'
@@ -340,7 +343,7 @@ function recipeDetailId(hash: string): number | null {
 
 function currentRoute(): string {
   const hash = window.location.hash
-  return VALID_ROUTES.includes(hash) || recipeDetailId(hash) !== null || editId(hash) !== null || ingredientReviewId(hash) !== null ? hash : '#'
+  return isCookingRoute(hash) || VALID_ROUTES.includes(hash) || recipeDetailId(hash) !== null || editId(hash) !== null || ingredientReviewId(hash) !== null ? hash : '#'
 }
 
 function editId(hash: string) {
@@ -356,7 +359,17 @@ function AppShell() {
   const [groceryHandoff, setGroceryHandoff] = useSessionDraft<GroceryHandoff | null>('groceries.request', null, restoreRecipeSuggestion)
   const [dinnerHandoff, setDinnerHandoff] = useSessionDraft<DinnerHandoff | null>('meals.incoming', null, restoreDinnerHandoff)
   const [planningDetail, setPlanningDetail] = useState<number | null>(null)
-  const [plannedSource, setPlannedSource] = useState<{ recipeId: number; day: string; entryId: number } | null>(null)
+  const [plannedSource, setPlannedSource] = useSessionDraft<{ dinner: DinnerReview; day: string } | null>('meals.detailSource', null, value => {
+    if (!value || typeof value !== 'object' || !('day' in value) || typeof value.day !== 'string' || !('dinner' in value)) return null
+    const dinner = restoreDinnerReview(value.dinner)
+    return dinner?.source === 'saved' ? { dinner, day: value.day } : null
+  })
+  const [cooking, setCooking] = useSessionDraft<Record<string, CookingSession>>('recipes.cooking', {}, restoreCooking)
+  function startCooking(recipeId: number, dinner: DinnerReview | null, back: string, initial: string | null) {
+    const route = cookingRoute(recipeId, dinner, back)
+    setCooking(previous => ({ ...previous, [route]: openCooking(previous[route], recipeId, dinner, back, initial) }))
+    window.location.hash = route
+  }
   const nextRequest = useRef(groceryHandoff?.requestId ?? 0)
   const [reviews, setReviews] = useSessionDraft<Record<string, DinnerReview>>('meals.ingredientReviews', {}, value => {
     const result: Record<string, DinnerReview> = {}
@@ -366,7 +379,7 @@ function AppShell() {
     }
     return result
   })
-  const [returnTask, setReturnTask] = useState<DinnerReview | null>(null)
+  const [returnTask, setReturnTask] = useState<(DinnerReview & { cooking?: boolean }) | null>(null)
   const initialLandingApplied = useRef(false)
 
   const [page, setPage] = useState(() => {
@@ -400,7 +413,7 @@ function AppShell() {
       '#inventory': 'Inventory',
       '#settings': 'Settings',
     }
-    document.title = `${ingredientReviewId(page) ? 'Check ingredients' : editId(page) !== null ? 'Edit recipe' : detailId !== null ? 'Recipe details' : titles[page] ?? 'Home'} | Pantrybox`
+    document.title = `${isCookingRoute(page) ? 'Cooking mode' : ingredientReviewId(page) ? 'Check ingredients' : editId(page) !== null ? 'Edit recipe' : detailId !== null ? 'Recipe details' : titles[page] ?? 'Home'} | Pantrybox`
 
     const onHashChange = () => {
       if (document.querySelector('dialog[open]')) {
@@ -409,8 +422,11 @@ function AppShell() {
       }
       const next = currentRoute()
       const previousReview = reviews[page.split('/').at(-1) ?? '']
-      setReturnTask(next === '#meals' && previousReview?.recipeId === ingredientReviewId(page) ? previousReview : null)
-      if (next !== '#meals' && recipeDetailId(next) === null) {
+      const cookedDinner = cooking[page]?.dinner
+      const dinnerReturn = cookedDinner ? { ...cookedDinner, cooking: true }
+        : previousReview?.recipeId === ingredientReviewId(page) ? previousReview : null
+      setReturnTask(next === '#meals' ? dinnerReturn : null)
+      if (next !== '#meals' && next !== '#recipes/' + plannedSource?.dinner.recipeId) {
         setPlannedSource(null)
         setPlanningDetail(null)
       }
@@ -424,7 +440,7 @@ function AppShell() {
           : ingredientReviewId(page) && recipeDetailId(next) === ingredientReviewId(page) ? document.getElementById(`check-ingredients-${recipeDetailId(next)}`)
           : next === '#meals' && page === '#recipes' ? document.getElementById('browse-recipes')
           : next === '#meals' && detailId ? document.querySelector<HTMLElement>('.meal-page [data-dinner-focus]') ??
-            (plannedSource?.recipeId === detailId ? document.getElementById(`planned-recipe-${plannedSource.entryId}`) : null)
+            (plannedSource?.dinner.recipeId === detailId ? document.getElementById(`planned-recipe-${plannedSource.dinner.target}`) : null)
           : null
         if (returnLink) {
           returnLink.focus()
@@ -436,13 +452,13 @@ function AppShell() {
     }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
-  }, [page, detailId, plannedSource, reviews])
+  }, [page, detailId, plannedSource, reviews, cooking, setPlannedSource])
 
   function planDinner(recipe: RecipeOption) {
     setPlanningDetail(recipe.id)
     setDinnerHandoff({ requestId: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
       destination: 'meals', origin: `#recipes/${recipe.id}`, recipeId: recipe.id, recipeName: recipe.name,
-      ...(plannedSource?.recipeId === recipe.id && { date: plannedSource.day }),
+      ...(plannedSource?.dinner.recipeId === recipe.id && { date: plannedSource.day }),
       ...(validAmount(recipe.base_servings) && { suggestedServings: recipe.base_servings }) })
     window.location.hash = '#meals'
   }
@@ -520,16 +536,27 @@ function AppShell() {
           />
         </div>
       )}
+      {isCookingRoute(page) && <div className="screen">
+        {cooking[page] ? <CookingMode key={page} session={cooking[page]}
+          update={change => setCooking(previous => ({ ...previous, [page]: change(previous[page]) }))}/>
+          : <main><h1 tabIndex={-1}>Cooking session unavailable</h1><p>Open cooking again from your recipe or dinner. Reload recovery requires session storage in this tab.</p>
+            <nav className="meal-actions" aria-label="Cooking recovery"><a href="#meals">Back to dinners</a><a href="#recipes">Browse recipes</a></nav></main>}
+      </div>}
       {visited.has('#meals') && (
         <div className="screen" hidden={page !== '#meals'}>
           <Meals incoming={page === '#meals' ? dinnerHandoff : null} onHandled={() => setDinnerHandoff(null)}
             returning={page === '#meals' ? returnTask : null} onReturned={() => setReturnTask(null)}
-            onReview={context => {
+            onReview={(context, cook) => {
               const token = reviewToken()
+              if (cook) return startCooking(context.recipeId, { ...context, token }, '#meals', context.servings)
               setReviews(previous => ({ ...previous, [token]: { ...context, token } }))
               window.location.hash = `#recipes/${context.recipeId}/ingredients/dinner/${token}`
             }}
-            onOpenPlannedRecipe={(recipeId, day, entryId) => setPlannedSource({ recipeId, day, entryId })} />
+            onOpenPlannedRecipe={(context, day) => {
+              const dinner = { ...context, token: reviewToken() }
+              setPlannedSource({ dinner, day })
+              setReviews(previous => ({ ...previous, [dinner.token]: dinner }))
+            }} />
         </div>
       )}
       {visited.has('#recipes') && (
@@ -555,6 +582,7 @@ function AppShell() {
           <p>This tab could not restore the original dinner. Open it again from the planner.</p><a href="#meals">Back to dinners</a></main>
         if (reviewId) return <div key={route} className="screen" hidden={page !== route}>
           <IngredientReview id={reviewId} active={page === route} onShop={handleGroceryAction} context={context}
+            onCook={servings => startCooking(reviewId, context, route, servings)}
             onContextServings={servings => { if (context) setReviews(previous => ({ ...previous, [context.token]: { ...context, servings } })) }} />
         </div>
         const id = editId(route)
@@ -570,7 +598,13 @@ function AppShell() {
       })}
       {mountedDetail !== null && (
         <div className="screen" hidden={detailId === null}>
-          <RecipeDetailView key={mountedDetail} id={mountedDetail} onPlan={planDinner} fromMeals={visited.has('#meals')} />
+          <RecipeDetailView key={mountedDetail} id={mountedDetail} onPlan={planDinner} fromMeals={visited.has('#meals') || plannedSource?.dinner.recipeId === mountedDetail}
+            reviewHref={plannedSource?.dinner.recipeId === mountedDetail
+              ? `#recipes/${mountedDetail}/ingredients/dinner/${plannedSource.dinner.token}` : `#recipes/${mountedDetail}/ingredients`}
+            onCook={() => {
+              const dinner = plannedSource?.dinner.recipeId === mountedDetail ? plannedSource.dinner : null
+              startCooking(mountedDetail, dinner, dinner ? '#meals' : page, dinner?.servings ?? null)
+            }} />
         </div>
       )}
       {visited.has('#products') && (
