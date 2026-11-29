@@ -8,8 +8,11 @@ from app.dashboard import build_dashboard
 from app.grocy_client import GrocyUnavailable
 from app.main import app
 from app.models import Dashboard, Inventory, LowStockItem, Meal, MealDay, ShoppingItem, ShoppingList
-from app.trmnl_projection import (MAX_PAYLOAD_BYTES, NAME_MAX_CHARS, project_trmnl,
+import httpx
+from app.grocy_client import GrocyClient
+from app.trmnl_projection import (MAX_PAYLOAD_BYTES, NAME_MAX_CHARS, NOTE_PLACEHOLDER, project_trmnl,
                                   serialize_trmnl_projection)
+from mock_grocy import MockGrocy
 
 TODAY = date(2026, 11, 15)
 DENVER = ZoneInfo('America/Denver')
@@ -28,7 +31,7 @@ def week(start=TODAY, plans=None, available=True):
         names = plans.get(offset, [])
         days.append(MealDay(date=start + timedelta(days=offset), available=available,
                             planned=bool(names) if available else None,
-                            meals=[meal(n, 100 + i) for i, n in enumerate(names)]))
+                            meals=[meal(n, 100 + i) if isinstance(n, str) else n for i, n in enumerate(names)]))
     return days
 
 
@@ -100,6 +103,18 @@ class NormalDataTests(unittest.TestCase):
         self.assertEqual([d.status for d in unavailable.upcoming], ['unavailable'] * 3)
         self.assertEqual((unavailable.tonight.meals, unavailable.tonight.more), ([], 0))
 
+    def test_inconsistent_grocery_counts_are_unavailable(self):
+        for remaining, total in [(-1, 2), (0, -1), (-1, -1), (-1, 0), (3, 2), (1, 0)]:
+            with self.subTest(remaining=remaining, total=total):
+                source = dashboard(shopping=ShoppingList(available=True, id=2, remaining_items=remaining, total_items=total))
+                result = project_trmnl(source, NOW).groceries
+                self.assertEqual((result.status, result.outstanding, result.total), ('unavailable', None, None))
+        for remaining, total, status in [(0, 0, 'empty'), (0, 2, 'available'), (2, 2, 'available')]:
+            with self.subTest(remaining=remaining, total=total):
+                source = dashboard(shopping=ShoppingList(available=True, id=2, remaining_items=remaining, total_items=total))
+                result = project_trmnl(source, NOW).groceries
+                self.assertEqual((result.status, result.outstanding, result.total), (status, remaining, total))
+
     def test_empty_low_stock_differs_from_unavailable(self):
         empty = project_trmnl(dashboard(low=[]), NOW).low_stock
         self.assertEqual((empty.status, empty.count, empty.names), ('empty', 0, []))
@@ -142,7 +157,9 @@ class UnavailableDataTests(unittest.IsolatedAsyncioTestCase):
         groceries_down = project_trmnl(await build_dashboard(client({'objects/shopping_list'}), TODAY, 'America/Denver'), NOW)
         self.assertEqual(groceries_down.groceries.status, 'unavailable')
         self.assertEqual(groceries_down.tonight.meals, ['Soup'])
-        self.assertEqual(groceries_down.upcoming[0].meals, ['Leftovers'])
+        # The note entry keeps the day planned but its text is withheld.
+        self.assertEqual(groceries_down.upcoming[0].meals, [NOTE_PLACEHOLDER])
+        self.assertNotIn(b'Leftovers', serialize_trmnl_projection(groceries_down))
         self.assertEqual(groceries_down.low_stock.names, ['Milk'])
 
         meals_down = project_trmnl(await build_dashboard(client({'objects/meal_plan'}), TODAY, 'America/Denver'), NOW)
@@ -165,6 +182,63 @@ class UnavailableDataTests(unittest.IsolatedAsyncioTestCase):
         # Day 3 is absent from the dashboard window entirely.
         self.assertEqual([d.status for d in result.upcoming], ['unavailable'] * 3)
         self.assertEqual(result.tonight.status, 'planned')
+
+
+SECRET_NOTE = 'SECRET gate code 4242 <b>&</b>'
+
+
+class NotePrivacyTests(unittest.IsolatedAsyncioTestCase):
+    def assert_no_secret(self, projection):
+        payload = serialize_trmnl_projection(projection)
+        for fragment in [b'SECRET', b'4242', b'gate code', b'Other private']:
+            self.assertNotIn(fragment, payload)
+
+    def test_mixed_recipe_product_and_note_dinners(self):
+        note = Meal(id=3, name=SECRET_NOTE, type='note')
+        source = dashboard(plans={
+            0: [Meal(id=1, name='Soup', recipe_id=8, type='recipe'), Meal(id=2, name='Frozen pizza', type='product'), note],
+            1: [note, Meal(id=4, name='Other private note', type='note'), Meal(id=5, name='Curry', recipe_id=9)],
+            2: [note],
+        })
+        result = project_trmnl(source, NOW)
+        self.assertEqual((result.tonight.status, result.tonight.meals, result.tonight.more),
+                         ('planned', ['Soup', 'Frozen pizza', NOTE_PLACEHOLDER], 0))
+        self.assertEqual((result.upcoming[0].meals, result.upcoming[0].more), ([NOTE_PLACEHOLDER] * 2, 1))
+        # A note-only dinner is still planned, not "not_planned" or "unavailable".
+        self.assertEqual((result.upcoming[1].status, result.upcoming[1].meals), ('planned', [NOTE_PLACEHOLDER]))
+        self.assert_no_secret(result)
+
+    def test_unrecognized_meal_types_are_hidden(self):
+        source = dashboard(plans={0: [Meal(id=1, name=SECRET_NOTE, type='mystery')]})
+        result = project_trmnl(source, NOW)
+        self.assertEqual(result.tonight.meals, [NOTE_PLACEHOLDER])
+        self.assert_no_secret(result)
+
+    async def test_notes_hidden_through_mock_grocy_with_partial_availability(self):
+        grocy = MockGrocy()
+        grocy.meals = [
+            {'id': 1, 'day': '2026-11-15', 'section_id': 1, 'type': 'recipe', 'recipe_id': 20, 'recipe_servings': 2},
+            {'id': 2, 'day': '2026-11-15', 'section_id': 1, 'type': 'product', 'product_id': 11},
+            {'id': 3, 'day': '2026-11-15', 'section_id': 1, 'type': 'note', 'note': SECRET_NOTE},
+            {'id': 4, 'day': '2026-11-16', 'section_id': 1, 'type': 'note', 'note': 'Other private note'},
+            {'id': 5, 'day': '2026-11-17', 'section_id': 1, 'type': 'recipe', 'recipe_id': 999},
+        ]
+        for failing in [set(), {'objects/shopping_list'}, {'stock/volatile'}, {'objects/shopping_list', 'stock/volatile'}]:
+            with self.subTest(failing=sorted(failing)):
+                def handler(request, failing=failing):
+                    if request.url.path.removeprefix('/api/') in failing:
+                        return httpx.Response(500, json={'error_message': 'SECRET upstream'})
+                    return grocy(request)
+                async with httpx.AsyncClient(base_url='http://mock/api/', transport=httpx.MockTransport(handler)) as http:
+                    source = await build_dashboard(GrocyClient(http), TODAY, 'America/Denver')
+                # The interactive dashboard contract still carries the note text unchanged.
+                self.assertEqual(source.dinner_tonight.meals[2].name, SECRET_NOTE)
+                result = project_trmnl(source, NOW)
+                self.assertEqual(result.tonight.meals, ['Pasta', 'Tea', NOTE_PLACEHOLDER])
+                self.assertEqual([d.meals for d in result.upcoming], [[NOTE_PLACEHOLDER], ['Recipe name unavailable'], []])
+                self.assertEqual(result.groceries.status == 'unavailable', 'objects/shopping_list' in failing)
+                self.assertEqual(result.low_stock.status == 'unavailable', 'stock/volatile' in failing)
+                self.assert_no_secret(result)
 
 
 class TextTests(unittest.TestCase):

@@ -4,6 +4,17 @@ This module is pure: it performs no I/O, reads no clock, and never contacts
 Grocy. Callers supply a Dashboard already built by app.dashboard.build_dashboard
 and a timezone-aware timestamp. Output text is plain (not HTML-escaped);
 presenters must escape it for their own markup.
+
+Snapshot time: `updated_at` (and the household `date`) are derived solely from
+the timestamp the caller supplies; this module cannot know when the Dashboard was
+actually read. A publisher (planned for Phase 8B) must therefore obtain a fresh
+dashboard read for every snapshot and pass the time that read was captured, not
+re-project an older Dashboard with a newer timestamp.
+
+Privacy: meal-plan entries of type "note" are household free text. Only recipe
+and product names are exported; every other dinner entry is replaced by
+NOTE_PLACEHOLDER, which still marks the dinner as planned. The interactive
+dashboard is unaffected.
 """
 import json
 import unicodedata
@@ -11,7 +22,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field
-from app.models import Dashboard, MealDay
+from app.models import Dashboard, Meal, MealDay
 
 SCHEMA_VERSION = 1
 UPCOMING_DAYS = 3
@@ -21,6 +32,9 @@ LOW_STOCK_NAME_LIMIT = 2
 NAME_MAX_CHARS = 32
 MAX_PAYLOAD_BYTES = 2048
 UNTITLED = "Untitled"
+NOTE_PLACEHOLDER = "Dinner note (hidden)"
+# Meal types whose names come from Grocy catalog objects rather than free text.
+NAMED_MEAL_TYPES = frozenset({"recipe", "product"})
 ELLIPSIS = "…"
 # Bidirectional embedding/override/isolate controls can reorder surrounding text.
 BIDI_CONTROLS = frozenset("‎‏‪‫‬‭‮⁦⁧⁨⁩")
@@ -55,6 +69,7 @@ class TrmnlLowStock(_Strict):
 class TrmnlProjection(_Strict):
     schema_version: Literal[1]
     date: date
+    # Caller-supplied snapshot capture time in the household timezone (see module docstring).
     updated_at: str
     tonight: TrmnlDinnerDay
     upcoming: list[TrmnlDinnerDay]
@@ -74,19 +89,26 @@ def display_text(value):
     return text or UNTITLED
 
 
+def meal_label(meal: Meal) -> str:
+    # Allowlist: notes and any unrecognized type never export their text.
+    return display_text(meal.name) if meal.type in NAMED_MEAL_TYPES else NOTE_PLACEHOLDER
+
+
 def dinner_day(day: date, source: MealDay | None, limit: int) -> TrmnlDinnerDay:
     # Fail closed: a missing day or inconsistent planned/meals state is unavailable, never "not planned".
     if source is None or not source.available or source.planned is None or source.planned != bool(source.meals):
         return TrmnlDinnerDay(date=day, status="unavailable", meals=[], more=0)
     if not source.meals:
         return TrmnlDinnerDay(date=day, status="not_planned", meals=[], more=0)
-    names = [display_text(meal.name) for meal in source.meals[:limit]]
+    names = [meal_label(meal) for meal in source.meals[:limit]]
     return TrmnlDinnerDay(date=day, status="planned", meals=names, more=len(source.meals) - len(names))
 
 
 def groceries(dashboard: Dashboard) -> TrmnlGroceries:
     grocery = dashboard.shopping_list
-    if not grocery.available or grocery.remaining_items is None or grocery.total_items is None:
+    remaining, total = grocery.remaining_items, grocery.total_items
+    # Fail closed: missing, negative, or contradictory counts are unavailable, never "empty".
+    if not grocery.available or remaining is None or total is None or not 0 <= remaining <= total:
         return TrmnlGroceries(status="unavailable", outstanding=None, total=None)
     status = "empty" if grocery.total_items == 0 else "available"
     return TrmnlGroceries(status=status, outstanding=grocery.remaining_items, total=grocery.total_items)
@@ -104,6 +126,9 @@ def low_stock(dashboard: Dashboard) -> TrmnlLowStock:
 def project_trmnl(dashboard: Dashboard, now: datetime) -> TrmnlProjection:
     """Project a Dashboard for TRMNL as of `now`, a timezone-aware instant.
 
+    `now` must be the capture time of the read that produced `dashboard`; it
+    becomes `updated_at` verbatim (to the second), so a stale Dashboard paired
+    with a fresh timestamp would be misreported as current.
     The household date comes from `now` in the dashboard's household timezone.
     Dinners are matched by calendar date, so dates outside the dashboard's
     window are reported as unavailable rather than shifted or guessed.
