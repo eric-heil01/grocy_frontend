@@ -34,11 +34,13 @@ export interface GroceryItem {
   id: number; list_id: number; product_id: number | null; name: string
   note: string | null; amount: number | null; done: boolean
   unit_id: number | null; unit_name: string | null; display_unit_id: number | null
+  display_amount?: string | null; display_unit_name?: string | null
 }
 export interface GroceryEntries {
   id: number; name: string; remaining_items: number; total_items: number; items: GroceryItem[]
 }
-export interface GroceryCreate { product_id: number | null; amount: number; note: string; expected_unit_id?: number }
+export interface ReviewedMeasurement { unit_id: number; amount: string; fingerprint: string }
+export interface GroceryCreate { product_id: number | null; amount: number; note: string; expected_unit_id?: number; measurement?: ReviewedMeasurement }
 export interface GroceryUpdate { amount?: number; note?: string; done?: boolean }
 
 /**
@@ -246,7 +248,7 @@ export interface StockProduct {
 }
 export interface InventoryOverview { today: string; products: StockProduct[]; track_dates: boolean; track_locations: boolean }
 export interface StockDetails { product: StockProduct; locations: { id: number; name: string }[]; track_dates: boolean; track_locations: boolean }
-export interface StockChange { amount: number; unit_id: number; expected_version: string }
+export interface StockChange { amount: number; unit_id: number; expected_version: string; measurement?: ReviewedMeasurement }
 export interface StockAdd extends StockChange { location_id: number; best_before_date?: string; never_expires?: boolean; note: string }
 export interface StockConsume extends StockChange { entry_id: number }
 export class InventoryRequestError extends Error {

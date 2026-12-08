@@ -26,7 +26,7 @@ async def overview(client: Client):
 
 @router.get('/products/{product_id}', response_model=StockDetails)
 async def details(product_id: PositivePath, client: Client):
-    result, _ = await InventoryService(client).details(product_id)
+    result, _, _ = await InventoryService(client).details(product_id)
     return result
 
 @router.post('/products/{product_id}/add', response_model=MutationResult, status_code=201)

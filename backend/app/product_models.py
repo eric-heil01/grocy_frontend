@@ -1,5 +1,5 @@
 """Small public product contracts; unrelated Grocy properties are never writable."""
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from app.grocery_models import Identifier
 
@@ -26,6 +26,7 @@ class ProductDetails(BaseModel):
     unit_id: int | None
     unit_name: str | None
     purchase_unit_name: str | None
+    purchase_unit_id: int | None = None
     min_stock_amount: Minimum
     default_best_before_days: int
     active: bool
@@ -59,6 +60,25 @@ class ProductCreate(ProductFields):
     min_stock_amount: Minimum = 0
     default_best_before_days: DueDays = 0
     allow_similar_name: StrictBool = False
+
+
+class PurchaseMeasurement(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    expected_version: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
+    stock_unit_id: Identifier
+    purchase_unit_id: Identifier
+    factor: Annotated[str, Field(min_length=1, max_length=48, pattern=r'^[0-9]+(\.[0-9]+)?$')]
+
+
+class PurchaseReview(BaseModel):
+    state: Literal['needs_conversion', 'conversion_exists', 'complete']
+    product: ProductDetails
+
+
+class PurchaseReviewQuery(PurchaseMeasurement):
+    # Query parameters arrive as text; JSON writes retain strict integer IDs.
+    stock_unit_id: Annotated[int, Field(gt=0)]
+    purchase_unit_id: Annotated[int, Field(gt=0)]
 
 
 class ProductUpdate(ProductFields):

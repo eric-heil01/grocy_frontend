@@ -1,9 +1,11 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { NewProduct, ProductDetails, ProductFields, ProductSetup } from './api'
 import { key } from './productNames'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asString, clearSessionDraft, useSessionDraft } from './sessionDraft'
+import MeasurementManager from './MeasurementManager'
+import type { MeasurementUnit } from './measurementCatalog'
 
 export default function ProductForm({
   product,
@@ -16,6 +18,8 @@ export default function ProductForm({
   onCancel,
   onChoose,
   draftKey,
+  onMeasurement,
+  onBusy,
 }: {
   product: ProductDetails | null
   initialName: string
@@ -27,7 +31,10 @@ export default function ProductForm({
   onCancel: () => void
   onChoose: (product: ProductDetails) => void
   draftKey: string
+  onMeasurement: (unit: MeasurementUnit) => void
+  onBusy?: (busy: boolean) => void
 }) {
+  const [addingUnit, setAddingUnit] = useState(false)
   const initial = {
     name: product?.name ?? initialName, unit: '', location: String(product?.location_id ?? ''),
     minimum: String(product?.min_stock_amount ?? 0), days: String(product?.default_best_before_days ?? 0), allowSimilar: false,
@@ -87,6 +94,14 @@ export default function ProductForm({
       }
       onSave({ ...changes, allow_similar_name: allowSimilar })
     }
+  }
+
+  if (addingUnit) {
+    return <MeasurementManager onChoose={created => {
+      onMeasurement(created)
+      setUnit(String(created.id))
+      setAddingUnit(false)
+    }} onCancel={() => setAddingUnit(false)} onBusy={onBusy} />
   }
 
   return (
@@ -163,8 +178,9 @@ export default function ProductForm({
               </select>
             </label>
             <p id={`${formId}-unit-explanation`} className="product-help">
-              Choose the unit you use to count it. Package sizes and conversions are not assumed.
+              Choose the measurement you use for inventory.
             </p>
+            <button type="button" className="btn-sm" onClick={() => setAddingUnit(true)}>Add a measurement</button>
           </>
         )}
 
@@ -190,8 +206,8 @@ export default function ProductForm({
 
         {!product && missingSetup && (
           <p role="alert" className="message error">
-            A household administrator needs to add at least one measurement unit and storage place in Grocy before you
-            can create products.
+            {!setup.units.length && 'Add a measurement to use for inventory. '}
+            {!setup.locations.length && 'A household administrator needs to add a storage place in Grocy.'}
           </p>
         )}
 

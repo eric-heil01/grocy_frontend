@@ -2,6 +2,7 @@
 from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from app.models import ShoppingItem
+from app.reviewed_measurement import ReviewedMeasurement
 
 Identifier = Annotated[int, Field(gt=0, strict=True)]
 Quantity = Annotated[float, Field(gt=0, le=1_000_000_000, allow_inf_nan=False)]
@@ -22,6 +23,8 @@ class GroceryItem(ShoppingItem):
     unit_id: int | None = None
     unit_name: str | None = None
     display_unit_id: int | None = None
+    display_amount: str | None = None
+    display_unit_name: str | None = None
 
 
 class GroceryEntries(BaseModel):
@@ -43,6 +46,7 @@ class GroceryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     product_id: Identifier | None = None
     expected_unit_id: Identifier | None = None
+    measurement: ReviewedMeasurement | None = None
     amount: Quantity = 1
     note: Note = ""
 
@@ -55,6 +59,8 @@ class GroceryCreate(BaseModel):
 
     @model_validator(mode="after")
     def require_product_or_note(self):
+        if self.measurement and (self.product_id is None or self.expected_unit_id is None):
+            raise ValueError("Choose a product and review its stock unit.")
         if self.product_id is None and not self.note:
             raise ValueError("Choose a product or enter a free-text item")
         return self

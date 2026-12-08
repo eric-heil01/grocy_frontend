@@ -3,6 +3,8 @@ import asyncio
 from fastapi import HTTPException
 from app.dashboard import optional_id, rows, shopping
 from app.grocery_models import GroceryEntries, GroceryItem, GroceryListInfo, ProductOption
+from app.grocy_client import GrocyUnavailable
+from app.measurements import MeasurementService
 
 
 def object_row(value):
@@ -60,13 +62,27 @@ class GroceryService:
         normalized = shopping(records, [selected.model_dump()], products, list_id)
         records_by_id = {int(row["id"]): row for row in rows(records)}
         items = []
+        catalogs = {}
+        measurements = MeasurementService(self.client)
         for item in normalized.items:
             row = records_by_id[item.id]
             product = by_product.get(item.product_id, {})
             unit_id = optional_id(product.get("qu_id_stock")) if item.product_id else optional_id(row.get("qu_id"))
+            preferred = optional_id(row.get("qu_id"))
+            display_amount = display_name = None
+            if item.product_id and product and preferred and preferred != unit_id and item.amount:
+                try:
+                    if item.product_id not in catalogs:
+                        catalogs[item.product_id] = await measurements.for_product(product)
+                    option = catalogs[item.product_id].resolve(preferred)
+                    display_amount = format(option.from_stock(item.amount), 'f')
+                    display_name = option.name
+                except (HTTPException, GrocyUnavailable, ValueError, KeyError, TypeError):
+                    # Grocy's stored amount remains usable in the stock unit even when display is unavailable.
+                    pass
             items.append(GroceryItem(
                 **item.model_dump(), unit_id=unit_id, unit_name=units.get(unit_id),
-                display_unit_id=optional_id(row.get("qu_id")),
+                display_unit_id=preferred, display_amount=display_amount, display_unit_name=display_name,
             ))
         return GroceryEntries(id=list_id, name=selected.name, items=items,
                               remaining_items=normalized.remaining_items, total_items=normalized.total_items)
@@ -93,6 +109,9 @@ class GroceryService:
             if entry.expected_unit_id is not None and entry.expected_unit_id != unit_id:
                 raise HTTPException(409, "The product's stock unit changed.")
             payload["qu_id"] = unit_id
+            if entry.measurement:
+                await entry.measurement.verify(self.client, product, unit_id, entry.amount, purchase=True)
+                payload["qu_id"] = entry.measurement.unit_id
         # Same create path as Grocy's item form: separate entries retain separate notes.
         await self.client.post("objects/shopping_list", payload)
 

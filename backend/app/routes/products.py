@@ -1,7 +1,8 @@
 from typing import Annotated
-from fastapi import APIRouter, Query
+import asyncio
+from fastapi import APIRouter, Query, Request
 from app.routes.groceries import Client, PositivePath
-from app.product_models import ProductCreate, ProductUpdate, ProductDetails, ProductSetup
+from app.product_models import ProductCreate, ProductUpdate, ProductDetails, ProductSetup, PurchaseMeasurement, PurchaseReview, PurchaseReviewQuery
 from app.products import ProductService
 
 router = APIRouter(prefix='/api/product-catalog', tags=['Products'])
@@ -30,3 +31,15 @@ async def create(entry: ProductCreate, client: Client):
 @router.patch('/{product_id}', response_model=ProductDetails)
 async def update(product_id: PositivePath, changes: ProductUpdate, client: Client):
     return await ProductService(client).update(product_id, changes)
+
+
+@router.get('/{product_id}/purchase-measurement', response_model=PurchaseReview)
+async def review_purchase(product_id: PositivePath, change: Annotated[PurchaseReviewQuery, Query()], client: Client):
+    return await ProductService(client).purchase_measurement(product_id, change)
+
+
+@router.post('/{product_id}/purchase-measurement', response_model=PurchaseReview)
+async def save_purchase(product_id: PositivePath, change: PurchaseMeasurement, client: Client, request: Request):
+    lock = request.app.state.inventory_locks.setdefault(product_id, asyncio.Lock())
+    async with lock:
+        return await ProductService(client).purchase_measurement(product_id, change, commit=True)

@@ -1,13 +1,15 @@
-"""Product definitions only. No stock, recipe, unit-conversion or shopping writes."""
+"""Product definitions and reviewed, additive purchase measurement setup."""
 import asyncio
 import hashlib
 import json
 import unicodedata
 from difflib import SequenceMatcher
+from decimal import Decimal
 from fastapi import HTTPException
 from app.dashboard import rows, optional_id, done_flag
 from app.groceries import object_row
-from app.product_models import NamedOption, ProductSetup, ProductDetails
+from app.product_models import NamedOption, ProductSetup, ProductDetails, PurchaseReview
+from app.measurements import MeasurementService, identifier
 
 
 def name_key(name):
@@ -28,8 +30,8 @@ class ProductService:
         self.client = client
 
     async def setup(self):
-        units, locations = await asyncio.gather(self.client.get('objects/quantity_units'), self.client.get('objects/locations'))
-        return ProductSetup(units=[NamedOption(**{'id': r['id'], 'name': r['name']}) for r in rows(units)],
+        units, locations = await asyncio.gather(MeasurementService(self.client).units(), self.client.get('objects/locations'))
+        return ProductSetup(units=[NamedOption(id=u.id, name=u.name) for u in units if u.active],
                             locations=[NamedOption(**{'id': r['id'], 'name': r['name']}) for r in rows(locations)])
 
     def normalize(self, record, setup):
@@ -40,6 +42,7 @@ class ProductService:
         locations = {l.id: l.name for l in setup.locations}
         return ProductDetails(id=record['id'], name=record['name'], unit_id=unit_id, unit_name=units.get(unit_id),
                               location_id=location_id, location_name=locations.get(location_id),
+                              purchase_unit_id=optional_id(record.get('qu_id_purchase')),
                               purchase_unit_name=units.get(optional_id(record.get('qu_id_purchase'))),
                               min_stock_amount=record['min_stock_amount'], default_best_before_days=record['default_best_before_days'],
                               active=done_flag(record.get('active', 1)), version=version(record))
@@ -96,7 +99,87 @@ class ProductService:
         created = result['created_object_id']
         if isinstance(created, bool) or not str(created).isdigit() or int(created) <= 0:
             raise ValueError('Invalid creation response')
-        return await self.detail(int(created))
+        record = object_row(await self.client.get(f'objects/products/{int(created)}'))
+        if (identifier(record['id']) != int(created) or record['name'] != entry.name
+                or any(identifier(record[field]) != payload[field] for field in (
+                    'qu_id_stock', 'qu_id_purchase', 'qu_id_consume', 'qu_id_price', 'location_id'))
+                or not done_flag(record['active']) or int(record['default_best_before_days']) != entry.default_best_before_days
+                or Decimal(str(record['min_stock_amount'])) != Decimal(str(entry.min_stock_amount))):
+            raise ValueError('Unconfirmed product creation')
+        return self.normalize(record, setup)
+
+    async def require_independent_product(self, current):
+        product_id = identifier(current['id'])
+        stock_id = identifier(current['qu_id_stock'])
+        if (not done_flag(current['active']) or done_flag(current['enable_tare_weight_handling'])
+                or done_flag(current['no_own_stock']) or optional_id(current.get('parent_product_id'))
+                or any(optional_id(current.get(k)) != stock_id for k in ('qu_id_price', 'qu_id_consume'))):
+            raise HTTPException(409, {'code': 'unsupported_purchase'})
+        # Block uncertainty about existing preferred quantities or barcode defaults.
+        # Grocy can also resolve conversions through other units for the same product.
+        recipes, groceries, barcodes, children = await asyncio.gather(
+            *(self.client.get(f'objects/{table}', params={'query[]': f'product_id={product_id}'})
+              for table in ('recipes_pos', 'shopping_list', 'product_barcodes')),
+            self.client.get('objects/products', params={'query[]': f'parent_product_id={product_id}'}),
+        )
+        if (any(identifier(r['product_id']) == product_id for r in rows(barcodes))
+                or any(optional_id(r.get('parent_product_id')) == product_id for r in rows(children))
+                or any(optional_id(r.get('product_id')) == product_id and optional_id(r.get('qu_id')) != stock_id
+                       for listing in (recipes, groceries) for r in rows(listing))):
+            raise HTTPException(409, {'code': 'unsupported_purchase'})
+
+    async def purchase_measurement(self, product_id, change, *, commit=False):
+        service = MeasurementService(self.client)
+        await service.require_supported_version()
+        path = f'objects/products/{product_id}'
+        current = object_row(await self.client.get(path))
+        if identifier(current['id']) != product_id:
+            raise ValueError('Unexpected product identifier')
+        stock_id, purchase_id = change.stock_unit_id, change.purchase_unit_id
+        if stock_id == purchase_id or optional_id(current.get('qu_id_stock')) != stock_id:
+            raise HTTPException(409, {'code': 'stale'})
+        selected = optional_id(current.get('qu_id_purchase'))
+        complete = selected == purchase_id
+        if not complete and (selected != stock_id or version(current) != change.expected_version):
+            raise HTTPException(409, {'code': 'stale'})
+        factor, missing = await service.purchase_factor(current, purchase_id, change.factor)
+        if complete and missing:
+            raise HTTPException(409, {'code': 'unsupported_purchase'})
+        if not complete:
+            await self.require_independent_product(current)
+        state = 'complete' if complete else 'needs_conversion' if missing else 'conversion_exists'
+        if not commit or complete:
+            return PurchaseReview(product=self.normalize(current, await self.setup()), state=state)
+
+        await self.safe_write()
+        if missing:
+            edge = {'product_id': product_id, 'from_qu_id': purchase_id, 'to_qu_id': stock_id}
+            result = object_row(await self.client.post('objects/quantity_unit_conversions', {**edge, 'factor': float(factor)}))
+            row_id = identifier(result['created_object_id'])
+            row = object_row(await self.client.get(f'objects/quantity_unit_conversions/{row_id}'))
+            if (identifier(row['id']) != row_id or any(identifier(row[k]) != v for k, v in edge.items())
+                    or Decimal(str(row['factor'])) != factor):
+                raise ValueError('Unconfirmed conversion creation')
+
+        # The relationship and product update are separate Grocy writes. Bind the
+        # second to the verified product and actual relationship on every attempt.
+        current = object_row(await self.client.get(path))
+        if version(current) != change.expected_version:
+            raise HTTPException(409, {'code': 'stale'})
+        _, still_missing = await service.purchase_factor(current, purchase_id, change.factor)
+        if still_missing:
+            raise ValueError('Conversion unavailable after creation')
+        await self.require_independent_product(current)
+        await self.safe_write()
+        await self.client.put(path, {'qu_id_purchase': purchase_id})
+        saved = object_row(await self.client.get(path))
+        if (identifier(saved['id']) != product_id or identifier(saved['qu_id_stock']) != stock_id
+                or identifier(saved['qu_id_purchase']) != purchase_id):
+            raise ValueError('Unconfirmed purchase measurement')
+        _, still_missing = await service.purchase_factor(saved, purchase_id, change.factor)
+        if still_missing:
+            raise ValueError('Unconfirmed purchase conversion')
+        return PurchaseReview(product=self.normalize(saved, await self.setup()), state='complete')
 
     async def update(self, product_id, changes):
         current = object_row(await self.client.get(f'objects/products/{product_id}'))

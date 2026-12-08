@@ -253,6 +253,10 @@ export default function Products({
           product={editor === 'new' ? null : editor}
           initialName={initialName}
           setup={setup}
+          onMeasurement={unit => setSetup(previous => previous && ({
+            ...previous, units: [...previous.units.filter(item => item.id !== unit.id), unit],
+          }))}
+          onBusy={onBusy}
           catalog={catalog}
           disabled={disabled}
           similarRequired={conflict?.code === 'similar'}

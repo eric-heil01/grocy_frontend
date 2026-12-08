@@ -7,6 +7,7 @@ from app.routes.meals import router as meal_router
 from app.routes.products import router as product_router
 from app.routes.inventory import router as inventory_router
 from app.routes.recipes import router as recipe_library_router, creation_router
+from app.routes.measurements import router as measurement_router
 
 
 def create_app():
@@ -21,6 +22,8 @@ def create_app():
     application.state.recipe_creations = {}
     application.state.recipe_edits = {}
     application.state.recipe_edit_lock = asyncio.Lock()
+    application.state.measurement_lock = asyncio.Lock()
+    application.include_router(measurement_router)
     application.include_router(edit_router)
     application.include_router(router)
     application.include_router(grocery_router)

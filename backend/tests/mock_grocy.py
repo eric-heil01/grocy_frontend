@@ -99,7 +99,15 @@ class MockGrocy:
                 self.products.append(record)
                 return httpx.Response(200, json={'created_object_id': record['id']})
         if path == 'objects/quantity_units':
-            return httpx.Response(200, json=self.units)
+            if request.method == 'GET':
+                return httpx.Response(200, json=self.units)
+            if request.method == 'POST':
+                self.units.append(dict(payload, id=self.next_id))
+                self.next_id += 1
+                return httpx.Response(200, json={'created_object_id': self.next_id - 1})
+        if path.startswith('objects/quantity_units/') and request.method == 'GET':
+            unit = next((u for u in self.units if str(u['id']) == path.split('/')[-1]), None)
+            return httpx.Response(200, json=unit) if unit else httpx.Response(404)
         if path.startswith('objects/products/'):
             product = next((p for p in self.products if int(p['id']) == int(path.split('/')[-1])), None)
             if not product:

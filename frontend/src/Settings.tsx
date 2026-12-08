@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import MeasurementManager from './MeasurementManager'
 import { THEMES } from './theme/themes'
 import type { AppearanceMode, DashboardSectionId, Density, LandingRoute, TextSize } from './theme/preferences'
 import { usePreferences } from './theme/usePreferences'
@@ -12,6 +14,7 @@ const SECTION_META: Record<DashboardSectionId, { title: string; description: str
 }
 
 export default function Settings() {
+  const [showMeasurements, setShowMeasurements] = useState(false)
   const {
     preferences,
     effectiveAppearance,
@@ -50,7 +53,7 @@ export default function Settings() {
           <p className="mono-meta">LOCAL APPEARANCE &amp; HOUSEHOLD LAYOUT</p>
           <h1 tabIndex={-1}>Appearance &amp; Settings</h1>
           <p className="header-strip-sub">
-            Personalize your household view. Changes apply immediately and never modify Grocy records.
+            Personalize this device or manage your household's measurements.
           </p>
         </div>
         <div className="header-strip-actions">
@@ -240,9 +243,16 @@ export default function Settings() {
 
             <aside className="scope-callout" aria-label="Preference storage notice">
               <strong>Grocy-safe storage:</strong> Theme, appearance mode, text size, spacing density, landing screen,
-              household name, and dashboard layout are stored locally in this browser. Grocy records, shopping lists,
-              and inventory are never modified by settings.
+              household name, and dashboard layout are stored locally in this browser.
             </aside>
+          </div>
+        </section>
+        <section className="panel" aria-labelledby="settings-measurements-heading">
+          <div className="panel-bar"><span id="settings-measurements-heading">Household measurements</span></div>
+          <div className="panel-body">
+            <button type="button" className="btn-sm" aria-expanded={showMeasurements}
+              onClick={() => setShowMeasurements(open => !open)}>Manage measurements</button>
+            {showMeasurements && <MeasurementManager />}
           </div>
         </section>
       </div>

@@ -108,10 +108,10 @@ class InventoryService:
             reject('stale', 'This product is no longer available. Refresh inventory.', 404)
         product, entries = await self.snapshot(raw_product, units, locations, flags)
         product.running_low = product.id in missing_ids
-        return StockDetails(product=product, locations=[NamedOption(id=r['id'], name=r['name']) for r in locations], **flags), entries
+        return StockDetails(product=product, locations=[NamedOption(id=r['id'], name=r['name']) for r in locations], **flags), entries, raw_product
 
-    async def preflight(self, product_id, change):
-        details, entries = await self.details(product_id)
+    async def preflight(self, product_id, change, *, purchase):
+        details, entries, raw_product = await self.details(product_id)
         product = details.product
         if product.manage_reason:
             reject('unsupported', product.manage_reason)
@@ -120,6 +120,8 @@ class InventoryService:
         settings = object_row(await self.client.get('user/settings'))
         if done_flag(settings['shopping_list_auto_add_below_min_stock_amount']):
             reject('configuration', 'Automatic shopping additions are enabled in Grocy. Turn them off for the connected Grocy user before changing inventory here.')
+        if change.measurement:
+            await change.measurement.verify(self.client, raw_product, change.unit_id, change.amount, purchase=purchase)
         return details, entries
 
     async def write(self, product_id, action, payload):
@@ -137,7 +139,7 @@ class InventoryService:
             reject('uncertain', 'This change may have been saved. Refresh inventory and check the quantities before recording another change.', 502)
 
     async def add(self, product_id, change):
-        details, _ = await self.preflight(product_id, change)
+        details, _ = await self.preflight(product_id, change, purchase=True)
         if not any(l.id == change.location_id for l in details.locations):
             reject('validation', 'Choose an available storage location.', 422)
         if not details.track_locations and change.location_id != details.product.default_location_id:
@@ -153,7 +155,7 @@ class InventoryService:
         await self.write(product_id, 'add', payload)
 
     async def consume(self, product_id, change):
-        details, entries = await self.preflight(product_id, change)
+        details, entries = await self.preflight(product_id, change, purchase=False)
         entry = next((e for e in details.product.entries if e.id == change.entry_id), None)
         if entry is None:
             reject('stale', 'That batch is no longer available. Refresh inventory and choose again.')
