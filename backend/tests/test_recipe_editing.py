@@ -113,6 +113,43 @@ class EditTests(unittest.TestCase):
         self.assertTrue(after['editable_instructions'])
         self.assertEqual(after['instructions'], 'Fold <gently>.\nServe.')
 
+    # Phase 9B: ingredient-free recipes gain and lose ingredients through the same reviewed edits.
+    def test_add_ingredients_to_an_empty_recipe_later(self):
+        self.path = '/api/recipe-edits/21'
+        before = self.http.get(self.path).json()
+        self.assertEqual((before['ingredients'], before['includes_recipes']), ([], False))
+        url = self.ticket(rows=[self.row, dict(product_id=10, unit_id=5, amount=0.5)])
+        self.assertEqual(self.writes(), [])
+        result = self.http.post(url + '/confirm').json()
+        self.assertEqual((result['state'], result['verified']), ('complete', 2))
+        self.assertEqual([(m, p) for m, p, _ in self.writes()], [('POST', 'objects/recipes_pos'), ('POST', 'objects/recipes_pos')])
+        self.assertEqual(self.writes()[0][2], dict(product_id=11, qu_id=5, amount=2, note='Steep', recipe_id=21, only_check_single_unit_in_stock=0))
+        detail = self.http.get('/api/recipe-library/21').json()
+        self.assertEqual([row['product_name'] for row in detail['ingredients']], ['Tea', 'Milk'])
+        self.assertEqual(self.fixture.recipes[1]['name'], 'Curry')
+
+    def test_remove_final_ingredient_keeps_recipe_and_dinners(self):
+        self.fixture.recipe_positions[0]['qu_id'] = '5'
+        self.fixture.meals.append({'id': 1, 'day': '2026-12-31', 'section_id': 1, 'type': 'recipe', 'recipe_id': 20, 'recipe_servings': 2})
+        header = dict(self.fixture.recipes[0])
+        url = self.ticket(removed=[301])
+        self.assertEqual(self.http.post(url + '/confirm').json()['state'], 'complete')
+        self.assertEqual(self.writes(), [('DELETE', 'objects/recipes_pos/301', None)])
+        self.assertEqual(self.fixture.recipes[0], header)
+        self.assertEqual([m['id'] for m in self.fixture.meals], [1])
+        self.assertEqual([r['id'] for r in self.fixture.recipe_positions], ['302'])
+        after = self.http.get(self.path).json()
+        self.assertEqual((after['name'], after['ingredients'], after['includes_recipes']), ('Pasta', [], False))
+        detail = self.http.get('/api/recipe-library/20').json()
+        self.assertEqual((detail['ingredients'], detail['instructions']), ([], 'Warm the milk.\nToss with pasta.'))
+        requirements = self.http.get('/api/recipe-library/20/requirements').json()
+        self.assertEqual((requirements['ingredient_free'], requirements['complete'], requirements['ingredients']), (True, False, []))
+        # Another ingredient can be added again afterwards, and the recipe stays plannable.
+        url = self.ticket(rows=[self.row])
+        self.assertEqual(self.http.post(url + '/confirm').json()['state'], 'complete')
+        self.assertEqual(len(self.http.get('/api/recipe-library/20').json()['ingredients']), 1)
+        self.assertIn(20, [r['id'] for r in self.http.get('/api/recipes?q=pasta').json()])
+
     def test_change_quantity_preserves_original_note_verbatim(self):
         self.fixture.recipe_positions[0].update(qu_id='5', note='  <i>Keep this</i> &amp; more  ')
         row = self.fixture.recipe_positions[0]

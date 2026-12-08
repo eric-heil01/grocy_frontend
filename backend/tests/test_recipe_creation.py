@@ -51,7 +51,7 @@ class RecipeCreationTests(unittest.TestCase):
 
     def test_draft_validation_and_authoritative_references_before_writes(self):
         for fields in ({'name': '  '}, {'base_servings': 0}, {'base_servings': True}, {'type': 'mealplan-day'},
-                       {'ingredients': []}, {'name': 'x<b>y'}, {'name': 'x&lt;b&gt;'}):
+                       {'ingredients': None}, {'ingredients': [{}]}, {'name': 'x<b>y'}, {'name': 'x&lt;b&gt;'}):
             self.assertEqual(self.client.post(self.path, json=self.payload | fields).status_code, 422)
         for fields in ({'amount': -1}, {'amount': 'nan'}, {'product_id': True}, {'product_id': 999},
                        {'product_id': 12}, {'unit_id': 6}, {'product_name': 'Milk'}, {'unit_id': 99}):
@@ -117,6 +117,79 @@ class RecipeCreationTests(unittest.TestCase):
         self.app.state.recipe_creations.clear()
         self.assertEqual(self.client.post(path + '/continue').status_code, 410)
         self.assertEqual(len(self.writes()), 3)
+
+    # Phase 9B: ingredient-free recipes.
+    def test_name_only_recipe_is_a_complete_normal_recipe_with_default_servings(self):
+        response = self.client.post(self.path, json={'name': 'Taco Bell'})
+        self.assertEqual(response.status_code, 200, response.text)
+        ready = response.json()
+        self.assertEqual((ready['state'], ready['total'], ready['can_continue']), ('ready', 0, True))
+        self.assertEqual(self.writes(), [])
+        path = self.path + '/' + ready['ticket']
+        result = self.client.post(path + '/save').json()
+        self.assertEqual((result['state'], result['recipe_id'], result['position_ids'], result['total']), ('complete', 103, [], 0))
+        self.assertIn('No ingredients', result['message'])
+        self.assertEqual(self.writes(), [('objects/recipes', {'type': 'normal', 'name': 'Taco Bell', 'base_servings': 1,
+                                                              'desired_servings': 1, 'description': ''})])
+        # Saving again or continuing never repeats the header write; checking stays complete.
+        self.assertEqual(self.client.post(path + '/save').json()['state'], 'complete')
+        self.assertEqual(self.client.post(path + '/continue').json()['state'], 'complete')
+        self.assertEqual(self.client.get(path).json()['state'], 'complete')
+        self.assertEqual(len(self.writes()), 1)
+        detail = self.client.get('/api/recipe-library/103').json()
+        self.assertEqual((detail['name'], detail['base_servings'], detail['instructions'], detail['ingredients'], detail['includes_recipes']),
+                         ('Taco Bell', 1, None, [], False))
+        self.assertIn({'id': 103, 'name': 'Taco Bell', 'base_servings': 1}, self.client.get('/api/recipe-library?q=taco').json())
+        # The planner can schedule it like any other normal recipe.
+        self.assertIn(103, [r['id'] for r in self.client.get('/api/recipes?q=taco').json()])
+        # No stock, shopping or product writes happened at any point.
+        self.assertFalse([w for w in self.writes() if not w[0].startswith('objects/recipes')])
+
+    def test_instructions_without_ingredients_round_trip(self):
+        response = self.client.post(self.path, json={'name': 'Pizza night', 'instructions': 'Order by 6.\n\nPick up at 7.'})
+        self.assertEqual(response.status_code, 200, response.text)
+        path = self.path + '/' + response.json()['ticket']
+        self.assertEqual(self.client.post(path + '/save').json()['state'], 'complete')
+        detail = self.client.get('/api/recipe-library/103').json()
+        self.assertEqual((detail['instructions'], detail['ingredients']), ('Order by 6.\n\nPick up at 7.', []))
+        self.assertEqual([p for p, _ in self.writes()], ['objects/recipes'])
+        # Explicit servings still override the default for an ingredient-free recipe.
+        response = self.client.post(self.path, json={'name': 'Chocolate chip cookies', 'base_servings': 24, 'ingredients': []})
+        self.assertEqual(self.client.post(self.path + '/' + response.json()['ticket'] + '/save').json()['state'], 'complete')
+        self.assertEqual(self.client.get('/api/recipe-library/104').json()['base_servings'], 24)
+
+    def test_interrupted_ingredient_free_creation_is_recoverable_without_replay(self):
+        response = self.client.post(self.path, json={'name': 'Leftovers'})
+        path = self.path + '/' + response.json()['ticket']
+        def lost(req):
+            result = self.fixture(req)
+            if req.method == 'POST':
+                raise httpx.ReadTimeout('SECRET after save', request=req)
+            return result
+        self.app.state.grocy_transport = httpx.MockTransport(lost)
+        result = self.client.post(path + '/save').json()
+        self.assertEqual((result['state'], result['recipe_id'], result['can_continue']), ('uncertain', None, False))
+        self.app.state.grocy_transport = httpx.MockTransport(self.fixture)
+        checked = self.client.get(path).json()
+        self.assertEqual(checked['state'], 'uncertain')
+        self.assertEqual(checked['possible_recipe_ids'], [103])
+        self.assertEqual(checked['possible_position_ids'], [])
+        self.assertNotIn('SECRET', str(checked))
+        self.assertEqual(self.client.post(path + '/continue').json()['state'], 'uncertain')
+        self.assertEqual(len(self.writes()), 1)
+        # A failed header read-back leaves a partial state that a later check can complete.
+        response = self.client.post(self.path, json={'name': 'Soup night'})
+        path = self.path + '/' + response.json()['ticket']
+        def fail_read(req):
+            if req.method == 'GET' and req.url.path.endswith('recipes/104'):
+                return httpx.Response(503, text='SECRET')
+            return self.fixture(req)
+        self.app.state.grocy_transport = httpx.MockTransport(fail_read)
+        partial = self.client.post(path + '/save').json()
+        self.assertEqual((partial['state'], partial['recipe_id'], partial['can_continue']), ('partial', 104, False))
+        self.app.state.grocy_transport = httpx.MockTransport(self.fixture)
+        self.assertEqual(self.client.get(path).json()['state'], 'complete')
+        self.assertEqual(len(self.writes()), 2)
 
     def test_missing_receipt_and_nonmatching_readback_keep_draft_recoverable(self):
         path = self.start()

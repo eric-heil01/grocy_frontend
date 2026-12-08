@@ -2,7 +2,7 @@ export interface MealDay {
   date: string
   available: boolean
   planned: boolean | null
-  meals: { id: number; name: string; recipe_id: number | null }[]
+  meals: { id: number; name: string; recipe_id: number | null; type: string; note: string | null }[]
 }
 export interface Dashboard {
   today: string
@@ -73,7 +73,8 @@ export const addGroceryItem = (listId: number, entry: GroceryCreate) => groceryR
 export const updateGroceryItem = (listId: number, entryId: number, changes: GroceryUpdate) => groceryRequest<{ ok: boolean }>(`${listPath(listId)}/${entryId}`, { method: 'PATCH', body: JSON.stringify(changes) })
 export const removeGroceryItem = (listId: number, entryId: number) => groceryRequest<{ ok: boolean }>(`${listPath(listId)}/${entryId}`, { method: 'DELETE' })
 
-export interface PlannedMeal { id: number; name: string; recipe_id: number | null; type: string; recipe_servings: number | null }
+/** `note` carries the text of a free-text dinner note; it is null for recipe and product entries. */
+export interface PlannedMeal { id: number; name: string; recipe_id: number | null; type: string; recipe_servings: number | null; note: string | null }
 export interface MealWeek { today: string; timezone: string; start: string; days: (Omit<MealDay, 'meals'> & { meals: PlannedMeal[] })[] }
 export interface RecipeOption { id: number; name: string; base_servings: number | null }
 export interface RecipeIngredient {
@@ -93,7 +94,13 @@ export interface RecipeIngredient {
 export interface RecipeDetail extends RecipeOption {
   instructions: string | null
   ingredients: RecipeIngredient[]
+  /** Grocy links other recipes into this one; its ingredients live there. */
+  includes_recipes: boolean
 }
+
+/** A recipe saved with nothing but a name and optional instructions (Phase 9B). */
+export const isIngredientFree = (recipe: Pick<RecipeDetail, 'ingredients' | 'includes_recipes'>) =>
+  recipe.ingredients.length === 0 && !recipe.includes_recipes
 
 export class RecipeReadError extends Error {}
 
@@ -157,7 +164,12 @@ export const checkRecipeCreation = (ticket: string) => recipeCreationRequest(`/$
 export const writeNewRecipe = (ticket: string, resume: boolean) =>
   recipeCreationRequest(`/${encodeURIComponent(ticket)}/${resume ? 'continue' : 'save'}`, 'POST')
 
-export interface MealChanges { day?: string; recipe_id?: number; recipe_servings?: number }
+/**
+ * A new recipe dinner sends day, recipe_id and recipe_servings (the original contract, `type`
+ * optional). A new dinner note sends `type: 'note'`, day and note. Edits send only changed fields
+ * and never change an entry's type.
+ */
+export interface MealChanges { type?: 'recipe' | 'note'; day?: string; recipe_id?: number; recipe_servings?: number; note?: string }
 async function mealRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${path}`, { ...options, headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) } })
   if (!response.ok) {
@@ -165,7 +177,7 @@ async function mealRequest<T>(path: string, options: RequestInit = {}): Promise<
       if ((await response.json().catch(() => null))?.detail === 'Select an existing normal recipe.') {
         throw new Error('The selected recipe is no longer available for dinner. Refresh dinners and choose another recipe.')
       }
-      throw new Error('Check the date, recipe selection, and servings. Refresh before trying again.')
+      throw new Error('Check the date, the dinner note or recipe selection, and servings. Refresh before trying again.')
     }
     if (response.status === 503) throw new Error('Dinner configuration is unavailable. Check the household timezone and dinner section.')
     if (response.status === 404) throw new Error('This dinner is no longer available. Refresh before trying again.')

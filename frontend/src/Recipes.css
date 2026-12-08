@@ -57,6 +57,29 @@
 }
 .recipe-editor textarea:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 .recipe-row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.recipe-save-actions { margin-top: 1rem; }
+.recipe-help { color: var(--ink-muted); font-size: 0.9rem; margin: 0; }
+.recipe-editor .recipe-options {
+  margin-top: 1rem;
+  padding: 12px 14px;
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 0.8rem;
+}
+.recipe-editor .recipe-options summary {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
+.recipe-editor .recipe-options label { display: grid; gap: 4px; font-weight: 700; max-width: 14rem; }
 
 .recipe-search {
   margin-bottom: 18px;

@@ -16,6 +16,8 @@ Safety invariants:
   its last successful snapshot.
 - Never logs secrets, webhook URLs, API keys, raw upstream bodies, or
   household item/meal names.
+- Free-text dinner notes stay hidden unless TRMNL_INCLUDE_DINNER_NOTES is
+  exactly "true" (Phase 9C). Missing or malformed values fail closed.
 """
 import argparse
 import asyncio
@@ -86,6 +88,8 @@ class PublisherConfig:
     grocy_api_key: str | None
     shopping_list_id: int | None
     dinner_section_id: int | None
+    # Phase 9C: export free-text dinner notes instead of the privacy placeholder. Off by default.
+    include_dinner_notes: bool = False
 
 
 @dataclass(frozen=True)
@@ -104,6 +108,8 @@ class PublishReport:
     http_status: int | None
     reason: str
     exit_code: int
+    # Whether this run's payload carried dinner-note text (never the text itself).
+    dinner_notes_included: bool = False
 
     def to_safe_json(self) -> str:
         data = asdict(self)
@@ -144,6 +150,22 @@ def parse_publish_enabled(raw: str | None) -> bool:
     if normalized == "true":
         return True
     raise PublisherConfigError("TRMNL_PUBLISH_ENABLED must be 'true' or 'false'.")
+
+
+def parse_include_dinner_notes(raw: str | None) -> bool:
+    """TRMNL_INCLUDE_DINNER_NOTES: only the exact word "true" (any case) opts in.
+
+    Missing or blank keeps the default (hidden). Any other value is a configuration
+    error so a typo can never enable disclosure.
+    """
+    if raw is None:
+        return False
+    normalized = raw.strip().lower()
+    if normalized in ("", "false"):
+        return False
+    if normalized == "true":
+        return True
+    raise PublisherConfigError("TRMNL_INCLUDE_DINNER_NOTES must be 'true' or 'false'.")
 
 
 def validate_webhook_url(raw: str | None) -> str | None:
@@ -250,6 +272,7 @@ def load_config(
     webhook_url = validate_webhook_url(env.get("TRMNL_WEBHOOK_URL"))
     timeout_seconds = parse_timeout_seconds(env.get("TRMNL_TIMEOUT_SECONDS"))
     timezone_name = parse_timezone_name(env.get("HOUSEHOLD_TIMEZONE"))
+    include_dinner_notes = parse_include_dinner_notes(env.get("TRMNL_INCLUDE_DINNER_NOTES"))
 
     if publish_enabled and webhook_url is None:
         raise PublisherConfigError(
@@ -272,6 +295,7 @@ def load_config(
         grocy_api_key=grocy_api_key,
         shopping_list_id=shopping_list_id,
         dinner_section_id=dinner_section_id,
+        include_dinner_notes=include_dinner_notes,
     )
 
 
@@ -544,6 +568,7 @@ async def run_publisher(
             outcome="snapshot_error",
             config_valid=True,
             publish_enabled=config.publish_enabled,
+            dinner_notes_included=config.include_dinner_notes,
             webhook_configured=config.webhook_url is not None,
             dry_run=dry_run,
             would_publish=False,
@@ -582,13 +607,14 @@ async def run_publisher(
             )
 
     try:
-        projection = project_trmnl(dashboard, captured_at)
+        projection = project_trmnl(dashboard, captured_at, include_dinner_notes=config.include_dinner_notes)
         projection_bytes, wrapper_bytes = build_webhook_payload(projection)
     except ValueError:
         return PublishReport(
             outcome="snapshot_error",
             config_valid=True,
             publish_enabled=config.publish_enabled,
+            dinner_notes_included=config.include_dinner_notes,
             webhook_configured=config.webhook_url is not None,
             dry_run=dry_run,
             would_publish=False,
@@ -618,6 +644,7 @@ async def run_publisher(
             outcome="dry_run",
             config_valid=True,
             publish_enabled=config.publish_enabled,
+            dinner_notes_included=config.include_dinner_notes,
             webhook_configured=config.webhook_url is not None,
             dry_run=True,
             would_publish=would_publish,
@@ -636,6 +663,7 @@ async def run_publisher(
             outcome="skipped_unavailable",
             config_valid=True,
             publish_enabled=config.publish_enabled,
+            dinner_notes_included=config.include_dinner_notes,
             webhook_configured=config.webhook_url is not None,
             dry_run=False,
             would_publish=False,
@@ -667,6 +695,7 @@ async def run_publisher(
             outcome="timeout",
             config_valid=True,
             publish_enabled=config.publish_enabled,
+            dinner_notes_included=config.include_dinner_notes,
             webhook_configured=True,
             dry_run=False,
             would_publish=True,
@@ -684,6 +713,7 @@ async def run_publisher(
             outcome="network_error",
             config_valid=True,
             publish_enabled=config.publish_enabled,
+            dinner_notes_included=config.include_dinner_notes,
             webhook_configured=True,
             dry_run=False,
             would_publish=True,
@@ -702,6 +732,7 @@ async def run_publisher(
         outcome=outcome,
         config_valid=True,
         publish_enabled=config.publish_enabled,
+        dinner_notes_included=config.include_dinner_notes,
         webhook_configured=True,
         dry_run=False,
         would_publish=True,

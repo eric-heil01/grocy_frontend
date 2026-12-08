@@ -7,7 +7,7 @@
 require 'json'
 
 RSpec.describe 'Pantrybox' do
-  scenarios = %w[normal empty multiple_dinners unavailable partial long_names]
+  scenarios = %w[normal empty multiple_dinners unavailable partial long_names dinner_notes_shown]
   # Original TRMNL: 1-bit (og_png) and 2-bit (og_plus), both 800 × 480 landscape.
   devices = %w[og_png og_plus]
   fixture = ->(name) { JSON.parse(File.read(File.join(__dir__, '..', 'fixtures', "#{name}.json"))) }
@@ -63,6 +63,19 @@ RSpec.describe 'Pantrybox' do
     expect(screen).to have_text('to buy of 4 entries')
     expect(screen).to have_text('product running low')
     expect(screen).to have_no_text('gate code')
+  end
+
+  it 'shows opted-in dinner notes as literal text, never as markup' do
+    screen = trmnl.render(now:, data: fixture.call('dinner_notes_shown'))
+    expect(screen).to have_no_problems
+    expect(screen).to have_no_leaked_text
+    expect(screen).to have_css('.title', exact_text: 'Dinner at Amilias')
+    expect(screen).to have_css('.title', exact_text: 'Garden salad')
+    expect(screen).to have_text('<b>Pizza</b> & "movie" <script>')
+    expect(screen).to have_no_css('.layout b')
+    expect(screen).to have_no_css('.layout script')
+    expect(screen).to have_css('.title', exact_text: 'Takeout')
+    expect(screen).to have_no_text('Dinner note (hidden)')
   end
 
   it 'marks every section unavailable without inventing zeros' do

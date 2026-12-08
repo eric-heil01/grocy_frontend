@@ -419,6 +419,12 @@ small {
   overflow-wrap: anywhere;
 }
 
+/* A free-text dinner note reads differently from a recipe or product name. */
+.meal-name-note {
+  font-style: italic;
+  font-weight: 600;
+}
+
 footer {
   color: var(--ink-muted);
   font-family: var(--font-mono);

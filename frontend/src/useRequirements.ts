@@ -23,6 +23,8 @@ export interface Assessment {
   base_servings: string | null
   requested_servings: string | null
   complete: boolean
+  /** No direct ingredients and no included recipes: nothing to check, which is not "enough". */
+  ingredient_free: boolean
   ingredients: Requirement[]
   included_recipes: { recipe_id: number | null; name: string; servings: string | null }[]
 }

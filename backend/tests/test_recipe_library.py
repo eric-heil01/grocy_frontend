@@ -39,7 +39,12 @@ class RecipeLibraryTests(unittest.TestCase):
                          ('Milk', 0.5, 5, 6))
         self.assertEqual((unresolved['product_id'], unresolved['product_name'], unresolved['unit_id'], unresolved['amount']),
                          (999, None, None, None))
-        self.assertEqual(self.client.get('/api/recipe-library/21').json()['ingredients'], [])
+        empty = self.client.get('/api/recipe-library/21').json()
+        self.assertEqual((empty['ingredients'], empty['includes_recipes']), ([], False))
+        self.fixture.nestings.append({'id': 40, 'recipe_id': 21, 'includes_recipe_id': 20, 'servings': 2})
+        nested = self.client.get('/api/recipe-library/21').json()
+        self.assertEqual((nested['ingredients'], nested['includes_recipes']), ([], True))
+        self.assertFalse(self.client.get('/api/recipe-library/20').json()['includes_recipes'])
 
     def test_validation_and_sanitized_upstream_failures(self):
         for identifier in ('0', '-1', 'bad', '9007199254740992'):

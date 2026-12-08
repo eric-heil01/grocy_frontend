@@ -43,20 +43,40 @@ export function restoreRecipe(value: unknown): RecipeDraft {
     recipeId: Number.isSafeInteger(saved.recipeId) && Number(saved.recipeId) > 0 ? Number(saved.recipeId) : null }
 }
 
+/** An optional ingredient placeholder nobody has typed into. It is left out when saving. */
+export function isUntouchedRow(row: IngredientDraft) {
+  return row.product === null && !row.query.trim() && !row.amount.trim() && !row.note.trim()
+}
+
+/** The rows that count when saving: untouched placeholders are dropped, everything else must be complete. */
+export function activeRows<T extends IngredientDraft>(rows: T[]): T[] {
+  return rows.filter(row => !isUntouchedRow(row))
+}
+
 function quantity(input: string) {
   return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(input.trim()) ? Number(input) : NaN
 }
+
+/** Blank servings mean one; anything else must be a positive number. */
+export function servingsInput(input: string): number {
+  if (!input.trim()) return 1
+  const value = quantity(input)
+  if (!validAmount(value)) throw new Error('Enter positive base servings, up to 1,000,000,000, or leave them blank for one.')
+  return value
+}
+
 export function recipeInput(draft: RecipeDraft): NewRecipe {
   if (!draft.name.trim() || /[<>]/.test(draft.name) || [...draft.name].some(ch => ch.charCodeAt(0) < 32)) throw new Error('Enter a recipe name without angle brackets or control characters.')
-  if (!validAmount(quantity(draft.servings))) throw new Error('Enter positive base servings, up to 1,000,000,000.')
-  if (!draft.rows.length) throw new Error('Add at least one ingredient.')
-  const ingredients = draft.rows.map(ingredientInput)
-  return { name: draft.name.trim(), base_servings: quantity(draft.servings), instructions: draft.instructions, ingredients }
+  const base_servings = servingsInput(draft.servings)
+  // Ingredients are optional (Phase 9B). Only untouched placeholders are skipped; a row someone
+  // started typing into must be finished or removed so nothing is dropped silently.
+  const ingredients = draft.rows.map((row, index) => isUntouchedRow(row) ? null : ingredientInput(row, index)).filter(row => row !== null)
+  return { name: draft.name.trim(), base_servings, instructions: draft.instructions, ingredients }
 }
 
 export function ingredientInput(row: IngredientDraft, index: number) {
   const prefix = `Ingredient ${index + 1}`
-  if (!row.product) throw new Error(`${prefix}: choose a product from the search results.`)
+  if (!row.product) throw new Error(`${prefix}: choose a product from the search results, or remove this ingredient.`)
   if (!row.product.unit_id || !row.product.unit_name) throw new Error(`${prefix}: this product needs a stock unit in Grocy.`)
   const amount = quantity(row.amount)
   if (!validAmount(amount)) throw new Error(`${prefix}: enter a positive quantity, up to 1,000,000,000.`)

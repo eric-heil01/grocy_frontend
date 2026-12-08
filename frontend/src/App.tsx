@@ -33,7 +33,8 @@ function MealNames({ day }: { day: MealDay }) {
   return (
     <>
       {day.meals.map(meal => (
-        <span className="meal-name" key={meal.id}>
+        <span className={`meal-name${meal.type === 'note' ? ' meal-name-note' : ''}`} key={meal.id}>
+          {meal.type === 'note' && <span className="sr-only">Dinner note: </span>}
           {meal.name}
         </span>
       ))}

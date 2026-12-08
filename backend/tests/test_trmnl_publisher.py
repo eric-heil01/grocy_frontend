@@ -16,7 +16,7 @@ import httpx
 
 from app.dashboard import build_dashboard
 from app.grocy_client import GrocyClient
-from app.trmnl_projection import NOTE_PLACEHOLDER, project_trmnl, serialize_trmnl_projection
+from app.trmnl_projection import NOTE_PLACEHOLDER, display_text, project_trmnl, serialize_trmnl_projection
 from app.trmnl_publisher import (
     EXIT_CONFIG_OR_DISABLED,
     EXIT_DELIVERY_ERROR,
@@ -26,6 +26,7 @@ from app.trmnl_publisher import (
     PublisherConfigError,
     ReadOnlyGrocyClient,
     main,
+    parse_include_dinner_notes,
     run_publisher,
     validate_webhook_url,
 )
@@ -37,6 +38,8 @@ FAKE_WEBHOOK_URL = f"https://trmnl.com/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}"
 FAKE_LEGACY_WEBHOOK_URL = f"https://usetrmnl.com/api/custom_plugins/{FAKE_WEBHOOK_TOKEN}"
 SECRET_DINNER_NOTE = "SECRET gate code 4242 pick up keys"
 SECRET_GROCERY_NOTE = "SECRET shop note 9999"
+# What the projector exports for SECRET_DINNER_NOTE when notes are opted in (same 32-char limit as names).
+SHOWN_DINNER_NOTE = display_text(SECRET_DINNER_NOTE)
 DENVER = ZoneInfo("America/Denver")
 FIXED_NOW = datetime(2026, 11, 15, 18, 30, 5, 654321, tzinfo=DENVER)
 
@@ -417,6 +420,119 @@ class ConfigAndAvailabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mv["tonight"]["meals"], ["Pasta", NOTE_PLACEHOLDER])
         self.assertEqual(mv["low_stock"], {"status": "empty", "count": 0, "names": []})
         assert_no_secrets_or_household_data(self, report.to_safe_json())
+
+
+class DinnerNotePrivacyTests(unittest.IsolatedAsyncioTestCase):
+    """Phase 9C: TRMNL_INCLUDE_DINNER_NOTES is server-side, off by default and fails closed."""
+
+    async def publish(self, **overrides):
+        grocy_calls = RecordingTransport(make_mock_grocy())
+        webhook_calls = RecordingTransport(lambda r: httpx.Response(204))
+        report = await run_publisher(env=base_env(**overrides), clock=lambda: FIXED_NOW,
+                                     grocy_transport=grocy_calls.as_httpx_transport(),
+                                     webhook_transport=webhook_calls.as_httpx_transport())
+        return report, grocy_calls, webhook_calls
+
+    async def test_missing_blank_and_false_keep_notes_hidden(self):
+        for raw in (None, "", "   ", "false", "FALSE", " False "):
+            with self.subTest(raw=raw):
+                overrides = {} if raw is None else {"TRMNL_INCLUDE_DINNER_NOTES": raw}
+                env = base_env(**overrides)
+                if raw is None:
+                    env.pop("TRMNL_INCLUDE_DINNER_NOTES", None)
+                webhook_calls = RecordingTransport(lambda r: httpx.Response(204))
+                report = await run_publisher(env=env, clock=lambda: FIXED_NOW,
+                                             grocy_transport=httpx.MockTransport(make_mock_grocy()),
+                                             webhook_transport=webhook_calls.as_httpx_transport())
+                self.assertEqual(report.outcome, "published")
+                self.assertFalse(report.dinner_notes_included)
+                self.assertFalse(json.loads(report.to_safe_json())["dinner_notes_included"])
+                sent = webhook_calls.requests[0].content.decode("utf-8")
+                self.assertNotIn("SECRET gate code", sent)
+                self.assertIn(NOTE_PLACEHOLDER, sent)
+                assert_no_secrets_or_household_data(self, report.to_safe_json())
+
+    async def test_malformed_values_fail_closed_without_reading_grocy_or_transmitting(self):
+        for raw in ("yes", "1", "on", "True!", "enabled", "tru e", "0"):
+            with self.subTest(raw=raw):
+                report, grocy_calls, webhook_calls = await self.publish(TRMNL_INCLUDE_DINNER_NOTES=raw)
+                self.assertEqual(report.outcome, "config_error")
+                self.assertEqual(report.exit_code, EXIT_CONFIG_OR_DISABLED)
+                self.assertFalse(report.config_valid)
+                self.assertFalse(report.dinner_notes_included)
+                self.assertEqual(grocy_calls.requests, [])
+                self.assertEqual(webhook_calls.requests, [])
+                self.assertIn("TRMNL_INCLUDE_DINNER_NOTES", report.reason)
+                assert_no_secrets_or_household_data(self, report.to_safe_json())
+                with self.assertRaises(PublisherConfigError):
+                    parse_include_dinner_notes(raw)
+
+    async def test_explicit_opt_in_sends_sanitized_note_text_and_nothing_else_private(self):
+        for raw in ("true", "TRUE", " true "):
+            with self.subTest(raw=raw):
+                report, grocy_calls, webhook_calls = await self.publish(TRMNL_INCLUDE_DINNER_NOTES=raw)
+                self.assertEqual(report.outcome, "published")
+                self.assertTrue(report.dinner_notes_included)
+                self.assertTrue(all(r.method == "GET" for r in grocy_calls.requests))
+                body = json.loads(webhook_calls.requests[0].content.decode("utf-8"))["merge_variables"]
+                self.assertEqual(body["tonight"]["meals"], ["Pasta", SHOWN_DINNER_NOTE])
+                self.assertTrue(SHOWN_DINNER_NOTE.startswith("SECRET gate code 4242"))
+                sent = webhook_calls.requests[0].content.decode("utf-8")
+                # Grocery notes, credentials and recipe instructions stay out regardless.
+                for forbidden in (SECRET_GROCERY_NOTE, "9999", FAKE_GROCY_KEY, "Warm the milk", "recipe_id", "mock-grocy"):
+                    self.assertNotIn(forbidden, sent)
+                # The sanitized log line still never carries note text.
+                assert_no_secrets_or_household_data(self, report.to_safe_json())
+                self.assertTrue(json.loads(report.to_safe_json())["dinner_notes_included"])
+
+    async def test_opt_in_notes_keep_text_limits_and_payload_budget(self):
+        grocy = make_mock_grocy()
+        grocy.meals[1]["note"] = "  Dinner\twith\n<script>family</script> " + "very " * 40 + "late\x00"
+        webhook_calls = RecordingTransport(lambda r: httpx.Response(204))
+        report = await run_publisher(env=base_env(TRMNL_INCLUDE_DINNER_NOTES="true"), clock=lambda: FIXED_NOW,
+                                     grocy_transport=httpx.MockTransport(grocy), webhook_transport=webhook_calls.as_httpx_transport())
+        self.assertEqual(report.outcome, "published")
+        body = json.loads(webhook_calls.requests[0].content.decode("utf-8"))["merge_variables"]
+        label = body["tonight"]["meals"][1]
+        self.assertLessEqual(len(label), 32)
+        self.assertTrue(label.startswith("Dinner with <script>family"))
+        self.assertNotIn("\x00", label)
+        self.assertLessEqual(report.payload_bytes, 2048)
+
+    async def test_dry_run_reports_the_setting_without_transmitting(self):
+        for raw, expected in (("true", True), ("false", False)):
+            with self.subTest(raw=raw):
+                grocy_calls = RecordingTransport(make_mock_grocy())
+                webhook_calls = RecordingTransport(lambda r: httpx.Response(204))
+                report = await run_publisher(env=base_env(TRMNL_INCLUDE_DINNER_NOTES=raw), dry_run=True, clock=lambda: FIXED_NOW,
+                                             grocy_transport=grocy_calls.as_httpx_transport(), webhook_transport=webhook_calls.as_httpx_transport())
+                self.assertEqual(report.outcome, "dry_run")
+                self.assertEqual(report.dinner_notes_included, expected)
+                self.assertEqual(webhook_calls.requests, [])
+                synthetic = await run_publisher(env={"HOUSEHOLD_TIMEZONE": "America/Denver", "TRMNL_INCLUDE_DINNER_NOTES": raw},
+                                                dry_run=True, synthetic="normal", clock=lambda: FIXED_NOW,
+                                                webhook_transport=webhook_calls.as_httpx_transport())
+                self.assertEqual((synthetic.outcome, synthetic.dinner_notes_included), ("dry_run", expected))
+                self.assertEqual(webhook_calls.requests, [])
+        bad = await run_publisher(env={"HOUSEHOLD_TIMEZONE": "America/Denver", "TRMNL_INCLUDE_DINNER_NOTES": "maybe"},
+                                  dry_run=True, synthetic="normal", clock=lambda: FIXED_NOW)
+        self.assertEqual((bad.outcome, bad.exit_code), ("config_error", EXIT_CONFIG_OR_DISABLED))
+
+    async def test_disabling_again_stops_future_transmissions_of_note_text(self):
+        first, _, first_calls = await self.publish(TRMNL_INCLUDE_DINNER_NOTES="true")
+        self.assertIn(SHOWN_DINNER_NOTE, first_calls.requests[0].content.decode("utf-8"))
+        second, _, second_calls = await self.publish(TRMNL_INCLUDE_DINNER_NOTES="false")
+        self.assertEqual((first.outcome, second.outcome), ("published", "published"))
+        self.assertNotIn("SECRET gate code", second_calls.requests[0].content.decode("utf-8"))
+        self.assertIn(NOTE_PLACEHOLDER, second_calls.requests[0].content.decode("utf-8"))
+
+    def test_env_examples_document_the_option_disabled(self):
+        from pathlib import Path
+        repo_root = Path(__file__).resolve().parents[2]
+        for name in (".env.example", ".env.docker.example"):
+            text = (repo_root / name).read_text(encoding="utf-8")
+            self.assertIn("TRMNL_INCLUDE_DINNER_NOTES=false", text, name)
+            self.assertNotIn("TRMNL_INCLUDE_DINNER_NOTES=true", text, name)
 
 
 class HttpErrorHandlingTests(unittest.IsolatedAsyncioTestCase):

@@ -34,11 +34,16 @@ class NewIngredient(BaseModel):
 
 
 class NewRecipe(BaseModel):
+    """Only the name is required (Phase 9B). Servings default to one; ingredients are optional.
+
+    Grocy's own recipe form creates the header first and adds positions afterwards, so a
+    recipe with zero recipes_pos rows is an ordinary normal recipe upstream.
+    """
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=200, pattern=r'^[^<>\x00-\x1f]+$')
-    base_servings: Amount
+    base_servings: Amount = 1
     instructions: str = Field(default='', max_length=20000, pattern=r'^[^\x00]*$')
-    ingredients: list[NewIngredient] = Field(min_length=1, max_length=100)
+    ingredients: list[NewIngredient] = Field(default_factory=list, max_length=100)
     _literal_name = field_validator('name')(literal_field)
 
     @field_validator('instructions')
@@ -168,7 +173,7 @@ async def inspect_creation(client, op, *, look_for_receipt=False):
                     records = await client.get('objects/recipes', params=[('query[]', 'type=normal')])
                     result.possible_recipe_ids = [rid for rid, record in indexed_records(records).items()
                                                   if record.get('type') == 'normal' and record.get('name') == op.draft.name]
-                else:
+                elif len(op.position_ids) < len(op.draft.ingredients):
                     records = await client.get('objects/recipes_pos', params=[('query[]', f'recipe_id={op.recipe_id}')])
                     row = op.draft.ingredients[len(op.position_ids)]
                     result.possible_position_ids = [rid for rid, record in indexed_records(records).items()
@@ -187,7 +192,7 @@ async def inspect_creation(client, op, *, look_for_receipt=False):
         return op.status('partial', 'The recipe in Grocy differs from the saved steps. Compare it with your draft before finishing it in Grocy.')
     if len(op.position_ids) == len(op.draft.ingredients):
         op.finished = True
-        return op.status('complete', 'Recipe and all ingredients verified.')
+        return op.status('complete', 'Recipe and all ingredients verified.' if op.draft.ingredients else 'Recipe verified. No ingredients were added.')
     return op.status('partial', 'Saved steps verified. Continue to add only the remaining ingredients.', True)
 
 

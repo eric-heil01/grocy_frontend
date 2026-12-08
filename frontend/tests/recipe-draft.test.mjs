@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { blankRecipe, blankRow, recipeInput, restoreRecipe } from '../src/recipeDraft.ts'
+import { activeRows, blankRecipe, blankRow, isUntouchedRow, recipeInput, restoreRecipe, servingsInput } from '../src/recipeDraft.ts'
 
 const milk = { id: 10, name: 'Milk', unit_id: 5, unit_name: 'bottle' }
 
@@ -38,4 +38,35 @@ test('only selected IDs and stock units are sent, preserving duplicate products 
   }
   draft.rows[1].product = { ...milk, unit_id: null, unit_name: null }
   assert.throws(() => recipeInput(draft), /Ingredient 2: this product needs a stock unit/)
+})
+
+test('a recipe needs only a name; blank servings default to one and untouched placeholders are omitted', () => {
+  const draft = blankRecipe()
+  draft.name = 'Taco Bell'
+  assert.deepEqual(recipeInput(draft), { name: 'Taco Bell', base_servings: 1, instructions: '', ingredients: [] })
+  draft.servings = ''
+  draft.instructions = 'Order by 6.\nPick up at 7.'
+  draft.rows.push(blankRow(), blankRow())
+  assert.deepEqual(recipeInput(draft), { name: 'Taco Bell', base_servings: 1, instructions: 'Order by 6.\nPick up at 7.', ingredients: [] })
+  draft.servings = '24'
+  assert.equal(recipeInput(draft).base_servings, 24)
+  assert.equal(servingsInput('   '), 1)
+  for (const raw of ['0', '-1', 'abc', '1e60', 'NaN']) assert.throws(() => servingsInput(raw), /positive base servings/)
+  assert.throws(() => recipeInput({ ...draft, name: '   ' }), /recipe name/)
+})
+
+test('a partially completed ingredient row blocks saving instead of being dropped', () => {
+  const draft = blankRecipe()
+  draft.name = 'Pudding'
+  const untouched = blankRow()
+  assert.ok(isUntouchedRow(untouched))
+  for (const partial of [{ query: 'Cinnam' }, { amount: '2' }, { note: 'Chopped' }, { product: milk }]) {
+    const row = { ...blankRow(), ...partial }
+    assert.ok(!isUntouchedRow(row), JSON.stringify(partial))
+    draft.rows = [untouched, row]
+    assert.throws(() => recipeInput(draft), /Ingredient 2: (choose a product|enter a positive quantity)/, JSON.stringify(partial))
+  }
+  draft.rows = [untouched, { ...blankRow(), product: milk, query: 'Milk', amount: '1' }]
+  assert.deepEqual(activeRows(draft.rows).map(row => row.amount), ['1'])
+  assert.deepEqual(recipeInput(draft).ingredients, [{ product_id: 10, unit_id: 5, amount: 1, note: '' }])
 })

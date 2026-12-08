@@ -4,7 +4,7 @@ import unittest
 from app.trmnl_projection import MAX_PAYLOAD_BYTES
 from trmnl_fixtures import FIXTURE_DIR, expected_files
 
-SCENARIOS = {'normal', 'empty', 'multiple_dinners', 'unavailable', 'partial', 'long_names'}
+SCENARIOS = {'normal', 'empty', 'multiple_dinners', 'unavailable', 'partial', 'long_names', 'dinner_notes_shown'}
 
 
 class TrmnlFixtureTests(unittest.TestCase):
@@ -28,6 +28,15 @@ class TrmnlFixtureTests(unittest.TestCase):
                 text = path.read_text(encoding='utf-8')
                 for secret in ['gate code', 'Out with friends', 'private note', 'Weekly shop']:
                     self.assertNotIn(secret, text, path.name)
+
+    def test_only_the_opt_in_scenario_shows_note_text(self):
+        shown = json.loads((FIXTURE_DIR / 'dinner_notes_shown.json').read_text(encoding='utf-8'))
+        self.assertEqual(shown['tonight']['meals'], ['Dinner at Amilias', 'Garden salad'])
+        self.assertEqual(shown['upcoming'][0]['meals'], ['<b>Pizza</b> & "movie" <script>'])
+        self.assertNotIn('Dinner note (hidden)', json.dumps(shown))
+        for path in FIXTURE_DIR.glob('*.json'):
+            if path.stem != 'dinner_notes_shown':
+                self.assertNotIn('Amilias', path.read_text(encoding='utf-8'), path.name)
 
 
 if __name__ == '__main__':

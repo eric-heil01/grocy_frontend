@@ -54,15 +54,18 @@ def meals(plan, recipes, products, sections, today, section_id):
         if day not in days or optional_id(entry.get("section_id")) != section_id:
             continue
         recipe_id = optional_id(entry.get("recipe_id")) if entry["type"] == "recipe" else None
+        note = None
         if entry["type"] == "recipe":
             name = recipe_names.get(recipe_id) or "Recipe name unavailable"
         elif entry["type"] == "product":
             name = product_names.get(optional_id(entry.get("product_id"))) or "Product name unavailable"
         elif entry["type"] == "note":
-            name = entry.get("note") or "Untitled meal plan entry"
+            raw = entry.get("note")
+            note = raw.strip() if isinstance(raw, str) and raw.strip() else None
+            name = note or "Untitled meal plan entry"
         else:
             raise ValueError("Unsupported meal type")
-        days[day].append(Meal(id=entry["id"], name=name, recipe_id=recipe_id, type=entry["type"],
+        days[day].append(Meal(id=entry["id"], name=name, recipe_id=recipe_id, type=entry["type"], note=note,
                                     recipe_servings=entry.get("recipe_servings") if entry["type"] == "recipe" else None))
     return [MealDay(date=d, available=True, planned=bool(entries), meals=entries) for d, entries in days.items()]
 

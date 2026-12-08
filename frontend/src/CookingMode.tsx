@@ -53,15 +53,17 @@ export default function CookingMode({ session, update, onQueue, onRecordUse, foc
       <label>Cooking servings <input inputMode="decimal" maxLength={40} value={servings ?? data?.requested_servings ?? recipe?.base_servings ?? ''}
         onChange={e => { const value = e.target.value; update(previous => ({ ...previous, servings: value })) }}/></label>
       <button type="button" onClick={reload}>Refresh recipe and stock</button>
-      <button type="button" data-queue-open onClick={onQueue}>Review missing groceries</button>
+      {!data?.ingredient_free && <button type="button" data-queue-open onClick={onQueue}>Review missing groceries</button>}
     </div>
     {detailError && <p role="alert">{detailError}</p>}
     <div className="cooking-columns">
       <section className="panel"><h2>Ingredients</h2>
+        {data?.ingredient_free ? <p role="status"><strong>No ingredients have been added to this recipe.</strong> Nothing is compared with stock, and nothing can be recorded in inventory from here.</p> : <>
         <p>Check ingredients as you prepare them. Progress is local to this tab. Refresh keeps it when session storage is available.</p>
         <p>Stock figures are read from Grocy each time this page opens. <strong>Record use in inventory</strong> opens a separate review where you choose the batch and amount; checkmarks never change stock.</p>
+        </>}
         {!valid ? <p role="alert">Enter a positive serving count up to 1,000,000,000.</p>
-          : error ? <p role="alert">{error}</p> : !data ? <p role="status">Checking ingredients…</p> : <>
+          : error ? <p role="alert">{error}</p> : !data ? <p role="status">Checking ingredients…</p> : data.ingredient_free ? null : <>
             {!data.complete && <p role="status"><strong>Ingredient check incomplete.</strong> Review the flagged items in Grocy.</p>}
             {data.included_recipes.map((child, i) => <p key={i}><strong>{child.name}</strong> · Included recipe · Manual review</p>)}
             {!data.ingredients.length && <p>No direct ingredients listed.</p>}
@@ -90,7 +92,7 @@ export default function CookingMode({ session, update, onQueue, onRecordUse, foc
               </li>
             })}</ul>
           </>}
-        <button type="button" disabled={!session.checked.length} onClick={() => update(previous => ({ ...previous, checked: [] }))}>Reset preparation progress</button>
+        {!data?.ingredient_free && <button type="button" disabled={!session.checked.length} onClick={() => update(previous => ({ ...previous, checked: [] }))}>Reset preparation progress</button>}
       </section>
       <section className="panel"><h2>Preparation instructions</h2>
         <p className="recipe-instructions">{recipe ? recipe.instructions || 'No instructions provided.' : detailError ? 'Instructions unavailable.' : 'Loading instructions…'}</p>

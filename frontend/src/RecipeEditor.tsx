@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { checkRecipeCreation, getProductDetails, prepareRecipe, writeNewRecipe } from './api'
 import type { CreationStatus, ProductOption } from './api'
 import ProductPicker from './ProductPicker'
-import { blankRecipe, blankRow, recipeDraftKey, recipeInput, restoreRecipe } from './recipeDraft'
+import { blankRecipe, blankRow, isUntouchedRow, recipeDraftKey, recipeInput, restoreRecipe } from './recipeDraft'
 import type { IngredientDraft, RecipeDraft } from './recipeDraft'
 import { clearSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import useUnsavedChanges from './useUnsavedChanges'
@@ -27,7 +27,7 @@ export default function RecipeEditor({ revision, onProductCreated, onSaved }: {
   const [checking, setChecking] = useState(() => draft.rows.some(row => row.product !== null) && !draft.ticket)
   const locked = busy || checking || Boolean(draft.ticket)
   useUnsavedChanges(Boolean(draft.ticket || draft.name || draft.instructions || draft.servings !== '1'
-    || draft.rows.length !== 1 || draft.rows.some(r => r.query || r.product || r.amount || r.note)))
+    || draft.rows.length > 1 || draft.rows.some(row => !isUntouchedRow(row))))
 
   useEffect(() => { if (error) errorBox.current?.focus() }, [error])
   useEffect(() => {
@@ -138,10 +138,11 @@ export default function RecipeEditor({ revision, onProductCreated, onSaved }: {
         <fieldset disabled={locked}>
           <div className="panel recipe-fields">
             <label>Recipe name<input maxLength={200} required value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
-            <label>Base servings<input inputMode="decimal" required value={draft.servings} onChange={e => setDraft({ ...draft, servings: e.target.value })} /></label>
-            <label>Preparation instructions<textarea rows={5} maxLength={20000} value={draft.instructions} onChange={e => setDraft({ ...draft, instructions: e.target.value })} /></label>
+            <p className="recipe-help">A name is all a recipe needs. Instructions and ingredients are optional and can be added later.</p>
+            <label>Preparation instructions (optional)<textarea rows={5} maxLength={20000} value={draft.instructions} onChange={e => setDraft({ ...draft, instructions: e.target.value })} /></label>
           </div>
-          <h2>Ingredients</h2>
+          <h2>Ingredients (optional)</h2>
+          <p className="recipe-help">Add ingredients if you want Pantrybox to check stock and groceries for this recipe. An empty ingredient is left out when you save.</p>
           {draft.rows.map((row, index) => {
             const focusKey = `recipe-amount-${row.key}`
             return <fieldset key={row.key} className="panel recipe-fields">
@@ -164,7 +165,14 @@ export default function RecipeEditor({ revision, onProductCreated, onSaved }: {
           })}
           <div className="recipe-row-actions">
             <button type="button" disabled={draft.rows.length >= 100} onClick={() => setDraft({ ...draft, rows: [...draft.rows, blankRow()] })}>Add ingredient</button>
-            <button type="submit">{busy ? 'Saving…' : 'Save recipe'}</button>
+          </div>
+          <details className="recipe-options" open={draft.servings !== '1' && draft.servings !== ''}>
+            <summary>More options</summary>
+            <label>Base servings<input inputMode="decimal" value={draft.servings} onChange={e => setDraft({ ...draft, servings: e.target.value })} /></label>
+            <p className="recipe-help">How many servings the ingredient amounts describe. Leave it at 1 unless you add quantities for more.</p>
+          </details>
+          <div className="recipe-row-actions recipe-save-actions">
+            <button type="submit" className="primary">{busy ? 'Saving…' : 'Save recipe'}</button>
           </div>
         </fieldset>
       </form>

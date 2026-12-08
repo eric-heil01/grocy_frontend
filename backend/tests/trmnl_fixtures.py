@@ -68,6 +68,8 @@ def unavailable_dashboard():
 
 
 def scenarios():
+    # Every scenario renders with notes hidden (the default) except `dinner_notes_shown`,
+    # which previews the Phase 9C opt-in with fictional note text.
     return {
         "normal": dashboard(
             plans={0: [recipe("Turkey chili"), recipe("Cornbread")], 1: [recipe("Sheet-pan gnocchi")],
@@ -98,11 +100,21 @@ def scenarios():
             done=[False] * 128 + [True] * 117,
             low=["Extra-virgin cold-pressed olive oil from Crete", "Organic unsweetened oat milk barista edition",
                  "Sriracha"] + [f"Product {i}" for i in range(54)]),
+        "dinner_notes_shown": dashboard(
+            plans={0: [note("Dinner at Amilias"), recipe("Garden salad")],
+                   1: [note('<b>Pizza</b> & "movie" <script>')],
+                   2: [note("Leftovers from the weekend, then early night"), note("Takeout")],
+                   3: [recipe("Tacos")]},
+            done=[False, True],
+            low=["Eggs"]),
     }
 
 
-def fixture_text(dashboard_value):
-    payload = json.loads(serialize_trmnl_projection(project_trmnl(dashboard_value, NOW)))
+OPT_IN_SCENARIOS = {"dinner_notes_shown"}
+
+
+def fixture_text(dashboard_value, include_dinner_notes=False):
+    payload = json.loads(serialize_trmnl_projection(project_trmnl(dashboard_value, NOW, include_dinner_notes=include_dinner_notes)))
     return json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
@@ -136,7 +148,7 @@ def trmnlp_config_text(normal_payload):
 
 
 def expected_files():
-    files = {FIXTURE_DIR / f"{name}.json": fixture_text(value) for name, value in scenarios().items()}
+    files = {FIXTURE_DIR / f"{name}.json": fixture_text(value, name in OPT_IN_SCENARIOS) for name, value in scenarios().items()}
     files[TRMNLP_CONFIG] = trmnlp_config_text(files[FIXTURE_DIR / "normal.json"])
     return files
 

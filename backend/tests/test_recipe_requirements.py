@@ -96,6 +96,24 @@ class RequirementsTests(unittest.TestCase):
         self.assertFalse(self.assessment(2)['complete'])
         self.assertTrue(all(method == 'GET' for method, _, _ in self.fixture.requests))
 
+    def test_ingredient_free_recipe_is_never_reported_as_fulfilled(self):
+        result = self.http.get('/api/recipe-library/21/requirements').json()
+        self.assertEqual((result['ingredient_free'], result['complete'], result['ingredients'], result['included_recipes']),
+                         (True, False, [], []))
+        self.assertEqual((result['base_servings'], result['requested_servings']), ('4', '4'))
+        self.assertTrue(all(method == 'GET' for method, _, _ in self.fixture.requests))
+        scaled = self.http.get('/api/recipe-library/21/requirements', params={'servings': '7'}).json()
+        self.assertEqual((scaled['ingredient_free'], scaled['requested_servings']), (True, '7'))
+        # A recipe assembled only from included recipes is not ingredient-free.
+        self.fixture.nestings.append({'id': 41, 'recipe_id': 21, 'includes_recipe_id': 20, 'servings': 1})
+        nested = self.http.get('/api/recipe-library/21/requirements').json()
+        self.assertEqual((nested['ingredient_free'], nested['complete'], nested['included_recipes'][0]['name']), (False, False, 'Pasta'))
+        # Unreadable or unavailable ingredient data stays a per-row manual review, not an empty recipe.
+        self.row.update(product_id=999)
+        broken = self.assessment()
+        self.assertEqual((broken['ingredient_free'], broken['complete'], broken['ingredients'][0]['state']), (False, False, 'manual'))
+        self.assertFalse(self.assessment()['ingredient_free'])
+
     def test_changed_unit_blocks_reviewed_grocery_post(self):
         self.fixture.products[0]['qu_id_stock'] = 6
         response = self.http.post('/api/shopping-lists/2/items', json={'product_id': 10, 'amount': 2, 'expected_unit_id': 5})

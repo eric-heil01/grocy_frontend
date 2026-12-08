@@ -21,3 +21,6 @@ class RecipeIngredient(BaseModel):
 class RecipeDetail(RecipeOption):
     instructions: str | None
     ingredients: list[RecipeIngredient]
+    # True when Grocy links other recipes into this one. Such a recipe is not
+    # ingredient-free even when it has no direct positions of its own (Phase 9B).
+    includes_recipes: bool = False

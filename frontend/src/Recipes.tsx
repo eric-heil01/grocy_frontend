@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getRecipeDetail, getRecipeLibrary, RecipeReadError } from './api'
+import { getRecipeDetail, getRecipeLibrary, isIngredientFree, RecipeReadError } from './api'
 import type { RecipeIngredient, RecipeOption } from './api'
 import './Recipes.css'
 
@@ -114,6 +114,9 @@ export function RecipeDetailView({ id, onPlan, onCook, fromMeals, reviewHref }: 
 }) {
   const load = useCallback((signal: AbortSignal) => getRecipeDetail(id, signal), [id])
   const { data: recipe, error, retry } = useRecipeRead(load)
+  // Stock checks need ingredients; cooking mode is only useful with something to show.
+  const ingredientFree = recipe ? isIngredientFree(recipe) : false
+  const canCook = Boolean(recipe && (!ingredientFree || recipe.instructions))
   return (
     <main tabIndex={-1} className="recipe-page">
       <div className="header-strip">
@@ -127,9 +130,9 @@ export function RecipeDetailView({ id, onPlan, onCook, fromMeals, reviewHref }: 
         </div>
       </div>
       {(recipe || fromMeals) && <div className="meal-actions recipe-plan-actions">
-        {recipe && <button type="button" onClick={onCook}>Start cooking</button>}
+        {canCook && <button type="button" onClick={onCook}>Start cooking</button>}
         {recipe && <button className="primary" type="button" onClick={() => onPlan(recipe)}>Plan for dinner</button>}
-        {recipe && <a className="panel-cta" id={`check-ingredients-${id}`} href={reviewHref}>Check ingredients</a>}
+        {recipe && !ingredientFree && <a className="panel-cta" id={`check-ingredients-${id}`} href={reviewHref}>Check ingredients</a>}
         {fromMeals && <a className="panel-cta" href="#meals">Back to dinners</a>}
       </div>}
       {!recipe ? <ReadFeedback loading="Loading recipe..." error={error} retry={retry} /> : (
@@ -137,7 +140,7 @@ export function RecipeDetailView({ id, onPlan, onCook, fromMeals, reviewHref }: 
           <section className="panel" aria-labelledby="ingredients-heading">
             <div className="panel-bar featured">
               <h2 id="ingredients-heading">Ingredients</h2>
-              <span>{recipe.ingredients.length} listed directly</span>
+              <span>{ingredientFree ? 'None added' : `${recipe.ingredients.length} listed directly`}</span>
             </div>
             <div className="panel-body">
               {recipe.ingredients.length ? (
@@ -152,7 +155,12 @@ export function RecipeDetailView({ id, onPlan, onCook, fromMeals, reviewHref }: 
                     </li>
                   ))}
                 </ul>
-              ) : <p className="muted">No ingredients are listed directly for this recipe.</p>}
+              ) : ingredientFree ? (
+                <>
+                  <p className="muted">No ingredients have been added to this recipe.</p>
+                  <p className="muted">It can still be planned for dinner. Add ingredients with Edit recipe whenever you want stock and grocery checks.</p>
+                </>
+              ) : <p className="muted">No ingredients are listed directly for this recipe. Its included recipes are managed in Grocy.</p>}
             </div>
           </section>
           <section className="panel" aria-labelledby="instructions-heading">

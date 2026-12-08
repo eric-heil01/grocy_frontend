@@ -118,6 +118,40 @@
   gap: 12px;
 }
 
+/* Phase 9A: quick dinner notes beside recipe dinners. */
+.dinner-kind {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-weight: 700;
+}
+
+.dinner-kind-choice {
+  max-width: 30rem;
+}
+
+.dinner-kind-fixed {
+  margin: 0 0 12px;
+}
+
+.dinner-note-help {
+  margin: -6px 0 14px;
+  font-size: 0.86rem;
+}
+
+.dinner-note-issue {
+  margin-bottom: 14px;
+}
+
+.planned-meal-note .planned-meal-copy strong {
+  font-style: italic;
+}
+
+.dinner-note-stamp {
+  font-size: 0.68rem;
+}
+
 .dinner-form label {
   display: flex;
   flex-direction: column;

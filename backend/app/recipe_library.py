@@ -162,12 +162,14 @@ class RecipeLibrary:
         recipe = recipe_summary(record)
         if recipe is None:
             raise ValueError('Invalid recipe')
-        positions = await self.records('recipes_pos', [('query[]', f'recipe_id={recipe_id}')])
+        query = [('query[]', f'recipe_id={recipe_id}')]
+        positions, nestings = await asyncio.gather(self.records('recipes_pos', query), self.records('recipes_nestings', query))
         positions = [row for row in positions if positive_id(row.get('recipe_id')) == recipe_id]
+        includes = any(positive_id(row.get('recipe_id')) == recipe_id for row in nestings)
         ingredients = []
         if positions:
             products, units = await asyncio.gather(self.records('products'), self.records('quantity_units'))
             product_index, unit_index = indexed_records(products), indexed_records(units)
             ingredients = [ingredient(row, product_index, unit_index) for row in positions]
         return RecipeDetail(**recipe.model_dump(), instructions=InstructionText.from_description(record.get('description')),
-                            ingredients=ingredients)
+                            ingredients=ingredients, includes_recipes=includes)

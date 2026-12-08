@@ -137,12 +137,18 @@ test('meal requests use safe relative paths, intended fields and individual IDs'
     await searchRecipes('Pasta & rice')
     await addMeal({ day: '2026-12-31', recipe_id: 20, recipe_servings: 2 })
     await updateMeal(103, { recipe_servings: 3 })
+    await addMeal({ type: 'note', day: '2026-12-31', note: 'Dinner at Amilias' })
+    await updateMeal(104, { note: 'Leftovers' })
+    await updateMeal(104, { day: '2027-01-02' })
     await removeMeal(103)
     assert.deepEqual(requests, [
       ['/api/meals?start=2026-12-31', 'GET', null],
       ['/api/recipes?q=Pasta%20%26%20rice', 'GET', null],
       ['/api/meals', 'POST', { day: '2026-12-31', recipe_id: 20, recipe_servings: 2 }],
       ['/api/meals/103', 'PATCH', { recipe_servings: 3 }],
+      ['/api/meals', 'POST', { type: 'note', day: '2026-12-31', note: 'Dinner at Amilias' }],
+      ['/api/meals/104', 'PATCH', { note: 'Leftovers' }],
+      ['/api/meals/104', 'PATCH', { day: '2027-01-02' }],
       ['/api/meals/103', 'DELETE', null],
     ])
     assert.equal(shiftDate('2026-12-31', 7), '2027-01-07')
@@ -157,6 +163,10 @@ test('meal write failure is sanitized and never retried', async () => {
     globalThis.fetch = async () => { calls++; return new Response('SECRET', { status: 502 }) }
     await assert.rejects(addMeal({ day: '2026-12-31', recipe_id: 20 }), /Refresh dinners/)
     assert.equal(calls, 1)
+    await assert.rejects(addMeal({ type: 'note', day: '2026-12-31', note: 'Leftovers' }), error => /Refresh dinners/.test(error.message) && !error.message.includes('SECRET'))
+    assert.equal(calls, 2)
+    globalThis.fetch = async () => new Response(JSON.stringify({ detail: [{ loc: ['body', 'note'], msg: 'SECRET' }] }), { status: 422 })
+    await assert.rejects(updateMeal(5, { note: '<b>' }), error => /dinner note/.test(error.message) && !error.message.includes('SECRET'))
   } finally { globalThis.fetch = original }
 })
 

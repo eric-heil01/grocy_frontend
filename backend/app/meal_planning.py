@@ -52,15 +52,24 @@ class MealService:
 
     async def add(self, entry):
         section = await self.section()
-        await self.require_recipe(entry.recipe_id)
-        await self.client.post('objects/meal_plan', dict(entry.model_dump(mode='json'), type='recipe', section_id=section))
+        if entry.type == 'recipe':
+            await self.require_recipe(entry.recipe_id)
+        # Grocy's native planner posts exactly day, type, section_id and the type's own
+        # fields (v4.5.0 public/viewjs/mealplan.js). A note never touches recipes or stock.
+        await self.client.post('objects/meal_plan', dict(entry.grocy_fields(), type=entry.type, section_id=section))
 
     async def update(self, entry_id, changes):
         entry = await self.entry(entry_id)
-        if entry['type'] != 'recipe':
-            raise HTTPException(422, 'Only recipe entries can be edited here.')
-        recipe_id = changes.recipe_id if changes.recipe_id is not None else positive_id(entry.get('recipe_id'))
-        await self.require_recipe(recipe_id)
+        if entry['type'] == 'recipe':
+            if changes.note_changes:
+                raise HTTPException(422, 'This dinner uses a recipe. Edit its date, recipe or servings instead of note text.')
+            recipe_id = changes.recipe_id if changes.recipe_id is not None else positive_id(entry.get('recipe_id'))
+            await self.require_recipe(recipe_id)
+        elif entry['type'] == 'note':
+            if changes.recipe_changes:
+                raise HTTPException(422, 'This dinner is a note. Edit its text or date instead of recipe fields.')
+        else:
+            raise HTTPException(422, 'Only recipe and note entries can be edited here.')
         await self.client.put(f'objects/meal_plan/{entry_id}', changes.model_dump(mode='json', exclude_unset=True))
 
     async def remove(self, entry_id):

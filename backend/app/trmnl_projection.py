@@ -11,10 +11,12 @@ actually read. A publisher (planned for Phase 8B) must therefore obtain a fresh
 dashboard read for every snapshot and pass the time that read was captured, not
 re-project an older Dashboard with a newer timestamp.
 
-Privacy: meal-plan entries of type "note" are household free text. Only recipe
-and product names are exported; every other dinner entry is replaced by
-NOTE_PLACEHOLDER, which still marks the dinner as planned. The interactive
-dashboard is unaffected.
+Privacy: meal-plan entries of type "note" are household free text. By default only
+recipe and product names are exported; every other dinner entry is replaced by
+NOTE_PLACEHOLDER, which still marks the dinner as planned. A caller may opt in to
+exporting note text (Phase 9C, `include_dinner_notes=True`); the text then passes
+through the same normalization and length limit as recipe names. Unrecognized
+entry types stay hidden regardless. The interactive dashboard is unaffected.
 """
 import json
 import unicodedata
@@ -89,18 +91,25 @@ def display_text(value):
     return text or UNTITLED
 
 
-def meal_label(meal: Meal) -> str:
-    # Allowlist: notes and any unrecognized type never export their text.
-    return display_text(meal.name) if meal.type in NAMED_MEAL_TYPES else NOTE_PLACEHOLDER
+NOTE_MEAL_TYPE = "note"
 
 
-def dinner_day(day: date, source: MealDay | None, limit: int) -> TrmnlDinnerDay:
+def meal_label(meal: Meal, include_dinner_notes: bool = False) -> str:
+    # Allowlist: notes are exported only on explicit opt-in; unrecognized types never are.
+    if meal.type in NAMED_MEAL_TYPES:
+        return display_text(meal.name)
+    if meal.type == NOTE_MEAL_TYPE and include_dinner_notes is True:
+        return display_text(meal.note if meal.note is not None else meal.name)
+    return NOTE_PLACEHOLDER
+
+
+def dinner_day(day: date, source: MealDay | None, limit: int, include_dinner_notes: bool = False) -> TrmnlDinnerDay:
     # Fail closed: a missing day or inconsistent planned/meals state is unavailable, never "not planned".
     if source is None or not source.available or source.planned is None or source.planned != bool(source.meals):
         return TrmnlDinnerDay(date=day, status="unavailable", meals=[], more=0)
     if not source.meals:
         return TrmnlDinnerDay(date=day, status="not_planned", meals=[], more=0)
-    names = [meal_label(meal) for meal in source.meals[:limit]]
+    names = [meal_label(meal, include_dinner_notes) for meal in source.meals[:limit]]
     return TrmnlDinnerDay(date=day, status="planned", meals=names, more=len(source.meals) - len(names))
 
 
@@ -123,7 +132,7 @@ def low_stock(dashboard: Dashboard) -> TrmnlLowStock:
                          names=[display_text(item.name) for item in items[:LOW_STOCK_NAME_LIMIT]])
 
 
-def project_trmnl(dashboard: Dashboard, now: datetime) -> TrmnlProjection:
+def project_trmnl(dashboard: Dashboard, now: datetime, *, include_dinner_notes: bool = False) -> TrmnlProjection:
     """Project a Dashboard for TRMNL as of `now`, a timezone-aware instant.
 
     `now` must be the capture time of the read that produced `dashboard`; it
@@ -132,7 +141,10 @@ def project_trmnl(dashboard: Dashboard, now: datetime) -> TrmnlProjection:
     The household date comes from `now` in the dashboard's household timezone.
     Dinners are matched by calendar date, so dates outside the dashboard's
     window are reported as unavailable rather than shifted or guessed.
+    `include_dinner_notes` must be exactly True to export note text; any other
+    value keeps the privacy placeholder.
     """
+    include_dinner_notes = include_dinner_notes is True
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("Projection timestamp must be timezone-aware")
     try:
@@ -150,8 +162,8 @@ def project_trmnl(dashboard: Dashboard, now: datetime) -> TrmnlProjection:
         schema_version=SCHEMA_VERSION,
         date=today,
         updated_at=local.isoformat(),
-        tonight=dinner_day(today, days.get(today), TONIGHT_MEAL_LIMIT),
-        upcoming=[dinner_day(day, days.get(day), UPCOMING_MEAL_LIMIT) for day in upcoming],
+        tonight=dinner_day(today, days.get(today), TONIGHT_MEAL_LIMIT, include_dinner_notes),
+        upcoming=[dinner_day(day, days.get(day), UPCOMING_MEAL_LIMIT, include_dinner_notes) for day in upcoming],
         groceries=groceries(dashboard),
         low_stock=low_stock(dashboard),
     )

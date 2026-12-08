@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import ProductPicker from './ProductPicker'
-import { blankRow, ingredientInput } from './recipeDraft'
+import { blankRow, ingredientInput, isUntouchedRow } from './recipeDraft'
 import type { IngredientDraft } from './recipeDraft'
 import { asProduct, clearSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import useUnsavedChanges from './useUnsavedChanges'
@@ -32,7 +32,9 @@ function changes(d: Draft, v: EditView): EditChanges {
     body.base_servings = Number(d.servings)
   }
   if (d.instructions !== (v.instructions ?? '')) body.instructions = d.instructions
+  // Untouched added placeholders are skipped; a row with any input must be completed or removed.
   d.rows.forEach((row, index) => {
+    if (isUntouchedRow(row)) return
     const old = v.ingredients.find(r => r.id === row.position)
     const originalProduct = old?.product_name ? old.product_id : null
     if (old && (row.product?.id ?? null) === originalProduct && row.amount === String(old.amount ?? '')
@@ -167,10 +169,11 @@ function Form({ view, id, revision, onProductCreated, onExit }: Props & { view: 
     <form className="recipe-editor" onSubmit={e => { e.preventDefault(); if (!locked) void action('review') }}>
       <fieldset disabled={locked}><div className="panel recipe-fields">
         <label>Recipe name<input maxLength={200} value={d.name} onChange={e => set({ ...d, name:e.target.value })}/></label>
-        <label>Base servings<input inputMode="decimal" value={d.servings} onChange={e => set({ ...d, servings:e.target.value })}/></label>
-        <label>Preparation instructions<textarea rows={5} maxLength={20000} readOnly={!view.editable_instructions} value={d.instructions} onChange={e => set({ ...d, instructions:e.target.value })}/></label>
+        <label>Preparation instructions (optional)<textarea rows={5} maxLength={20000} readOnly={!view.editable_instructions} value={d.instructions} onChange={e => set({ ...d, instructions:e.target.value })}/></label>
         {!view.editable_instructions && <p>These instructions have formatting. Edit them in Grocy to keep that formatting.</p>}
-      </div><h2>Ingredients</h2><p>Move rows to arrange your draft. Grocy controls the saved display order.</p>
+      </div><h2>Ingredients (optional)</h2>
+      {!d.rows.length && <p className="recipe-help">{view.includes_recipes ? 'This recipe gets its ingredients from included recipes managed in Grocy.' : 'No ingredients have been added to this recipe. Add them whenever you want Pantrybox to check stock and groceries.'}</p>}
+      {d.rows.length > 0 && <p>Move rows to arrange your draft. Grocy controls the saved display order.</p>}
       {d.rows.map((r, i) => {
         const old = view.ingredients.find(row => row.id === r.position)
         const simple = !r.position || old?.editable_quantity
@@ -192,8 +195,13 @@ function Form({ view, id, revision, onProductCreated, onExit }: Props & { view: 
           {r.position && !old?.removable && <small>Remove this ingredient in Grocy to review its extra settings.</small>}
         </fieldset>
       })}
-      <div className="recipe-row-actions"><button type="button" onClick={() => set({ ...d, rows:[...d.rows,{ ...blankRow(), position:null }] })}>Add ingredient</button>
-      <button type="submit">Save changes</button></div></fieldset>
+      <div className="recipe-row-actions"><button type="button" onClick={() => set({ ...d, rows:[...d.rows,{ ...blankRow(), position:null }] })}>Add ingredient</button></div>
+      <details className="recipe-options" open={d.servings !== '1'}>
+        <summary>More options</summary>
+        <label>Base servings<input inputMode="decimal" value={d.servings} onChange={e => set({ ...d, servings:e.target.value })}/></label>
+        <p className="recipe-help">How many servings the ingredient amounts describe.</p>
+      </details>
+      <div className="recipe-row-actions recipe-save-actions"><button type="submit" className="primary">Save changes</button></div></fieldset>
     </form>
     <button disabled={busy} onClick={() => dirty || d.ticket ? setDiscard(true) : leave(false)}>Cancel</button>
     {discard && <div className="message"><p ref={discardMessage} tabIndex={-1}>Discard the draft for this recipe? Any changes already saved in Grocy will remain.</p>

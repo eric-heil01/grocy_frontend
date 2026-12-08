@@ -45,7 +45,12 @@ class Assessment(BaseModel):
     recipe_name: str
     base_servings: str | None
     requested_servings: str | None
+    # True only when every direct ingredient could be compared with stock. Never true for
+    # an ingredient-free recipe: having nothing to check is not the same as having enough.
     complete: bool
+    # Genuinely has no direct ingredient positions and no included recipes (Phase 9B).
+    # Unreadable, unsupported or unavailable ingredient data is reported per row instead.
+    ingredient_free: bool = False
     ingredients: list[Requirement]
     included_recipes: list[IncludedRecipe]
 
@@ -176,6 +181,7 @@ async def assess(client, recipe_id, servings):
         if Fraction(1, 10**9) <= missing <= 10**9 and Fraction(str(float(missing))) == missing:
             result.suggested_amount = float(missing)
 
+    ingredient_free = not data['positions'] and not data['nesting']
     return Assessment(recipe_id=recipe_id, recipe_name=name, base_servings=display(base), requested_servings=display(requested),
-                      complete=bool(base and requested) and not included and all(r.state != 'manual' for r in results),
-                      ingredients=results, included_recipes=included)
+                      complete=bool(base and requested) and not included and not ingredient_free and all(r.state != 'manual' for r in results),
+                      ingredient_free=ingredient_free, ingredients=results, included_recipes=included)

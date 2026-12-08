@@ -64,12 +64,15 @@ function Review({ id, onCook, onQueue, context, servings, onServings, onChoose, 
       <label>Servings to check<input inputMode="decimal" maxLength={40} value={servings ?? data?.requested_servings ?? ''}
         onChange={event => onServings(event.target.value)} /></label>
       <button type="button" onClick={onCook}>Start cooking</button>
-      <button type="button" data-queue-open onClick={onQueue}>Review missing groceries</button>
+      {!data?.ingredient_free && <button type="button" data-queue-open onClick={onQueue}>Review missing groceries</button>}
       <button type="button" onClick={refresh}>Refresh ingredients</button>
     </div>
     {!valid ? <p role="alert">Enter a positive serving count up to 1,000,000,000.</p>
       : error ? <p role="alert">{error}</p>
-      : !data ? <p role="status">Checking current stock and groceries…</p> : <>
+      : !data ? <p role="status">Checking current stock and groceries…</p> : data.ingredient_free ? <>
+        <p className="message" role="status"><strong>No ingredients have been added to this recipe.</strong> There is nothing to compare with stock or groceries, so no shortage or availability is reported.</p>
+        <p>Add ingredients with <a href={`#recipes/${id}/edit`}>Edit recipe</a> when you want Pantrybox to check them.</p>
+      </> : <>
         {!data.complete && <p className="message" role="status">This check is incomplete. Review the ingredients marked below in Grocy.</p>}
         {data.included_recipes.map((child, i) => <section className="panel recipe-fields" key={i}>
           <h2>{child.name}</h2><p>Manual review · Included recipe{child.servings !== null && ` · ${child.servings} servings`}</p>

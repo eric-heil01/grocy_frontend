@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { addMeal, formatDay, getMeals, removeMeal, searchRecipes, shiftDate, updateMeal } from './api'
 import type { MealChanges, MealWeek, PlannedMeal, RecipeOption } from './api'
@@ -7,18 +7,8 @@ import useUnsavedChanges from './useUnsavedChanges'
 import { asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import { restoreDinnerHandoff, reviewToken } from './workflows'
 import type { DinnerHandoff, DinnerReview } from './workflows'
-
-type DinnerDraft = { day: string; query: string; recipe: RecipeOption | null; servings: string }
-function normalizeDinnerDraft(value: unknown, initial: DinnerDraft): DinnerDraft {
-  if (!value || typeof value !== 'object') return initial
-  const item = value as Record<string, unknown>
-  const candidate = item.recipe && typeof item.recipe === 'object' ? item.recipe as Record<string, unknown> : null
-  const recipe = candidate && Number.isSafeInteger(candidate.id) && Number(candidate.id) > 0 && typeof candidate.name === 'string'
-    ? { id: Number(candidate.id), name: candidate.name, base_servings: typeof candidate.base_servings === 'number' ? candidate.base_servings : null }
-    : null
-  const day = asString(item.day, initial.day)
-  return { day: day === '' || /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : initial.day, query: asString(item.query).slice(0, 100), recipe, servings: asString(item.servings, initial.servings) }
-}
+import { NOTE_MAX_LENGTH, blankDinnerDraft, dinnerChanges, dinnerReady, normalizeDinnerDraft, noteProblem } from './dinnerDraft'
+import type { DinnerDraft } from './dinnerDraft'
 
 type DinnerEditor = {
   key: string
@@ -33,20 +23,25 @@ function formKey(day: string, entry: PlannedMeal | null) {
 }
 
 function openEditor(day: string, entry: PlannedMeal | null, origin: DinnerHandoff | null = null): DinnerEditor {
-  const recipe = origin ? { id: origin.recipeId, name: origin.recipeName, base_servings: origin.suggestedServings ?? null }
-    : entry?.recipe_id ? { id: entry.recipe_id, name: entry.name, base_servings: null } : null
-  const initial = { day: origin?.date ?? day, query: '', recipe, servings: String(origin?.suggestedServings ?? entry?.recipe_servings ?? 1) }
-  return { key: reviewToken(), day, entry, origin, draft: origin ? initial : normalizeDinnerDraft(readSessionDraft(formKey(day, entry)), initial) }
+  const initial = origin
+    ? { ...blankDinnerDraft(origin.date ?? day, null), recipe: { id: origin.recipeId, name: origin.recipeName, base_servings: origin.suggestedServings ?? null },
+        servings: String(origin.suggestedServings ?? 1) }
+    : blankDinnerDraft(day, entry)
+  return { key: reviewToken(), day, entry, origin, draft: origin ? initial : normalizeDinnerDraft(readSessionDraft(formKey(day, entry)), initial, entry) }
 }
+
+/** Only the entry types this planner can edit are restored as open editors. */
+const EDITABLE_TYPES = ['recipe', 'note']
 
 function restoreEditors(value: unknown): DinnerEditor[] {
   // Older sessions store one editor pointer plus a separate form record.
   return (Array.isArray(value) ? value : [value]).flatMap(item => {
     if (!item || typeof item.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item.day)) return []
-    if (item.entry != null && (!Number.isSafeInteger(item.entry.id) || item.entry.id <= 0 || item.entry.type !== 'recipe')) return []
-    const editor = openEditor(item.day, item.entry ?? null, restoreDinnerHandoff(item.origin))
+    if (item.entry != null && (!Number.isSafeInteger(item.entry.id) || item.entry.id <= 0 || !EDITABLE_TYPES.includes(item.entry.type))) return []
+    const entry: PlannedMeal | null = item.entry ? { ...item.entry, note: typeof item.entry.note === 'string' ? item.entry.note : null } : null
+    const editor = openEditor(item.day, entry, restoreDinnerHandoff(item.origin))
     return [{ ...editor, key: typeof item.key === 'string' && /^[a-f0-9]{32}$/.test(item.key) ? item.key : editor.key,
-      draft: normalizeDinnerDraft(item.draft, editor.draft) }]
+      draft: normalizeDinnerDraft(item.draft, editor.draft, entry) }]
   })
 }
 
@@ -71,13 +66,16 @@ function DinnerForm({
   save: (changes: MealChanges) => void
   cancel: () => void
 }) {
-  const { day, query, recipe, servings } = draft
+  const { kind, day, query, recipe, servings, note } = draft
   const [results, setResults] = useState<RecipeOption[]>([])
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState('')
+  const [noteTouched, setNoteTouched] = useState(Boolean(note))
+  const ids = useId()
+  const noteIssue = kind === 'note' && noteTouched && note.trim() ? noteProblem(note) : null
 
   useEffect(() => {
-    if (!query.trim() || recipe) return
+    if (kind !== 'recipe' || !query.trim() || recipe) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
       setSearching(true)
@@ -95,16 +93,14 @@ function DinnerForm({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [query, recipe])
+  }, [kind, query, recipe])
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!recipe) return
-    const changes: MealChanges = {}
-    if (!entry || day !== initialDay) changes.day = day
-    if (!entry || recipe.id !== entry.recipe_id) changes.recipe_id = recipe.id
-    if (!entry || Number(servings) !== entry.recipe_servings) changes.recipe_servings = Number(servings)
-    if (Object.keys(changes).length) save(changes)
+    setNoteTouched(true)
+    if (!dinnerReady(draft)) return
+    const changes = dinnerChanges(draft, entry, initialDay)
+    if (changes) save(changes)
     else cancel()
   }
 
@@ -112,12 +108,23 @@ function DinnerForm({
     <form className="dinner-form" onSubmit={submit} aria-label={entry ? 'Edit dinner' : 'Add dinner'}>
       <fieldset disabled={disabled}>
         <legend>{entry ? 'Edit dinner' : 'Add dinner'}</legend>
+        {entry ? (
+          <p className="dinner-kind-fixed mono-meta">{kind === 'note' ? 'Dinner note' : 'Recipe dinner'}</p>
+        ) : (
+          <div className="dinner-kind">
+            <span className="mono-meta" id={`${ids}-kind`}>What kind of dinner?</span>
+            <div className="seg-box dinner-kind-choice" role="group" aria-labelledby={`${ids}-kind`}>
+              <button type="button" aria-pressed={kind === 'recipe'} onClick={() => change({ kind: 'recipe' })}>Choose a recipe</button>
+              <button type="button" aria-pressed={kind === 'note'} onClick={() => change({ kind: 'note' })}>Enter a dinner note</button>
+            </div>
+          </div>
+        )}
         <div className="dinner-form-grid">
           <label>
             <span className="mono-meta">Dinner date</span>
             <input data-dinner-focus autoFocus type="date" value={day} onChange={e => change({ day: e.target.value })} required />
           </label>
-          <label>
+          {kind === 'recipe' && <label>
             <span className="mono-meta">Servings</span>
             <input
               type="number"
@@ -128,9 +135,28 @@ function DinnerForm({
               onChange={e => change({ servings: e.target.value })}
               required
             />
-          </label>
+          </label>}
         </div>
-        <label>
+        {kind === 'note' && <>
+          <label>
+            <span className="mono-meta">Dinner note</span>
+            <input
+              type="text"
+              maxLength={NOTE_MAX_LENGTH}
+              value={note}
+              placeholder="Taco Bell, Leftovers, Dinner with family..."
+              aria-describedby={`${ids}-note-help`}
+              aria-invalid={noteIssue ? true : undefined}
+              onChange={e => { change({ note: e.target.value }); setNoteTouched(true) }}
+              required
+            />
+          </label>
+          <p id={`${ids}-note-help`} className="muted dinner-note-help">
+            A quick note for the plan. It does not create a recipe and never changes groceries or inventory.
+          </p>
+          {noteIssue && <p role="alert" className="message error dinner-note-issue">{noteIssue}</p>}
+        </>}
+        {kind === 'recipe' && <label>
           <span className="mono-meta">Find a recipe</span>
           <input
             type="search"
@@ -143,8 +169,8 @@ function DinnerForm({
               setSearching(Boolean(e.target.value.trim()))
             }}
           />
-        </label>
-        {query.trim() && !recipe && (
+        </label>}
+        {kind === 'recipe' && query.trim() && !recipe && (
           <div aria-live="polite" className="recipe-search-state">
             {searching ? (
               <p role="status">Searching recipes...</p>
@@ -170,18 +196,18 @@ function DinnerForm({
             )}
           </div>
         )}
-        {recipe && (
+        {kind === 'recipe' && recipe && (
           <p className="selected-recipe">
             Selected recipe: <strong>{recipe.name}</strong>
           </p>
         )}
         <div className="meal-actions">
-          <button className="primary btn-sm" disabled={!recipe} type="submit">
+          <button className="primary btn-sm" disabled={kind === 'recipe' ? !recipe : !note.trim()} type="submit">
             Save dinner
           </button>
-          {recipe && <button type="button" className="btn-sm" id={reviewId}
+          {kind === 'recipe' && recipe && <button type="button" className="btn-sm" id={reviewId}
             onClick={() => checkIngredients(recipe.id)}>Check ingredients</button>}
-          {recipe && <button type="button" className="btn-sm" id={reviewId.replace('review-', 'cook-')} onClick={() => checkIngredients(recipe.id, true)}>Start cooking</button>}
+          {kind === 'recipe' && recipe && <button type="button" className="btn-sm" id={reviewId.replace('review-', 'cook-')} onClick={() => checkIngredients(recipe.id, true)}>Start cooking</button>}
           <button type="button" className="btn-sm" onClick={cancel}>
             Cancel
           </button>
@@ -404,7 +430,7 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
           <button ref={conflictButton} data-dinner-focus type="button" onClick={() => { setLastOrigin(incoming); onHandled(); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.dinner-form input')?.focus()) }}>Keep current plan</button>
           {editor && !editor.entry && !disabled && <button type="button" onClick={() => {
             const recipe = { id: incoming.recipeId, name: incoming.recipeName, base_servings: incoming.suggestedServings ?? null }
-            changeDraft({ recipe, query: '' })
+            changeDraft({ kind: 'recipe', recipe, query: '' })
             setLastOrigin(incoming)
             onHandled()
             requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.dinner-form input')?.focus())
@@ -471,7 +497,7 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
                       <>
                         <ul className="meal-entries">
                           {day.meals.map(meal => (
-                            <li className="planned-meal" key={meal.id}>
+                            <li className={`planned-meal${meal.type === 'note' ? ' planned-meal-note' : ''}`} key={meal.id}>
                               <div className="planned-meal-row">
                                 <div className="planned-meal-copy">
                                   <strong>{meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0
@@ -486,7 +512,9 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
                                       ? `${meal.recipe_servings ?? 'Unspecified'} servings`
                                       : meal.type === 'product'
                                         ? 'Product · edit in Grocy'
-                                        : 'Dinner note · edit in Grocy'}
+                                        : meal.type === 'note'
+                                          ? <span className="stamp stamp-accent dinner-note-stamp">Dinner note</span>
+                                          : 'Other entry · edit in Grocy'}
                                   </p>
                                 </div>
                                 <div className="meal-actions">
@@ -496,7 +524,7 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
                                   {meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0 && <button type="button" className="btn-sm"
                                     id={`review-saved-${meal.id}`} onClick={() => onReview({ source: 'saved', target: String(meal.id),
                                       recipeId: meal.recipe_id!, week: week.start, servings: String(meal.recipe_servings ?? '') })}>Check ingredients</button>}
-                                  {meal.type === 'recipe' && (
+                                  {EDITABLE_TYPES.includes(meal.type) && (
                                     <button
                                       type="button"
                                       className="btn-sm"

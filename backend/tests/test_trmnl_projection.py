@@ -242,6 +242,48 @@ class NotePrivacyTests(unittest.IsolatedAsyncioTestCase):
                 self.assert_no_secret(result)
 
 
+class NoteOptInTests(unittest.TestCase):
+    """Phase 9C: note text is exported only on an explicit True, with the same sanitization as names."""
+
+    def plans(self):
+        return {0: [Meal(id=1, name='Soup', recipe_id=8, type='recipe'), Meal(id=2, name=SECRET_NOTE, type='note', note=SECRET_NOTE)],
+                1: [Meal(id=3, name='  Dinner at\tAmilias\x00 ', type='note', note='  Dinner at\tAmilias\x00 ')],
+                2: [Meal(id=4, name='x' * 100, type='note', note='x' * 100), Meal(id=5, name='Untitled meal plan entry', type='note', note=None)],
+                3: [Meal(id=6, name=SECRET_NOTE, type='mystery')]}
+
+    def test_default_and_falsy_values_keep_the_placeholder(self):
+        for hidden in (project_trmnl(dashboard(plans=self.plans()), NOW),
+                       project_trmnl(dashboard(plans=self.plans()), NOW, include_dinner_notes=False),
+                       project_trmnl(dashboard(plans=self.plans()), NOW, include_dinner_notes=None),
+                       project_trmnl(dashboard(plans=self.plans()), NOW, include_dinner_notes='true'),
+                       project_trmnl(dashboard(plans=self.plans()), NOW, include_dinner_notes=1)):
+            self.assertEqual(hidden.tonight.meals, ['Soup', NOTE_PLACEHOLDER])
+            self.assertEqual([d.meals for d in hidden.upcoming], [[NOTE_PLACEHOLDER], [NOTE_PLACEHOLDER] * 2, [NOTE_PLACEHOLDER]])
+            self.assertNotIn(b'SECRET', serialize_trmnl_projection(hidden))
+
+    def test_explicit_opt_in_exports_sanitized_note_text_only_for_notes(self):
+        shown = project_trmnl(dashboard(plans=self.plans()), NOW, include_dinner_notes=True)
+        self.assertEqual(shown.tonight.meals, ['Soup', 'SECRET gate code 4242 <b>&</b>'])
+        self.assertEqual(shown.upcoming[0].meals, ['Dinner at Amilias'])
+        self.assertEqual(shown.upcoming[1].meals, ['x' * (NAME_MAX_CHARS - 1) + '…', 'Untitled meal plan entry'])
+        # Unrecognized types stay hidden even when notes are allowed.
+        self.assertEqual(shown.upcoming[2].meals, [NOTE_PLACEHOLDER])
+        payload = serialize_trmnl_projection(shown)
+        validate_trmnl_projection(shown)
+        self.assertLessEqual(len(payload), MAX_PAYLOAD_BYTES)
+        # Still plain text in the payload: the Liquid view escapes it when rendering.
+        self.assertIn(b'<b>&</b>', payload)
+        self.assertNotIn(b'&lt;', payload)
+        self.assertEqual(set(json.loads(payload)), {'schema_version', 'date', 'updated_at', 'tonight', 'upcoming', 'groceries', 'low_stock'})
+
+    def test_opt_in_payload_stays_within_budget_with_the_longest_notes(self):
+        widest = '\U0001F355' * 600
+        source = dashboard(plans={i: [Meal(id=j, name=widest, type='note', note=widest) for j in range(50)] for i in range(7)},
+                           items=[grocery(i, widest) for i in range(1, 200)], low=[widest] * 300)
+        payload = serialize_trmnl_projection(project_trmnl(source, NOW, include_dinner_notes=True))
+        self.assertLessEqual(len(payload), MAX_PAYLOAD_BYTES)
+
+
 class TextTests(unittest.TestCase):
     def test_long_names_are_truncated_deterministically(self):
         long_name = 'Slow-cooked ' + 'very ' * 40 + 'tasty stew'

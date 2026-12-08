@@ -7,6 +7,8 @@ class Meal(BaseModel):
     recipe_id: int | None = None
     type: str = "recipe"
     recipe_servings: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # Raw text of a free-text dinner note (type "note"); None for every other entry type.
+    note: str | None = None
 
 class MealDay(BaseModel):
     date: date
