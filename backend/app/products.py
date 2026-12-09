@@ -8,6 +8,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 from app.dashboard import rows, optional_id, done_flag
 from app.groceries import object_row
+from app.grocy_client import GrocyUnavailable
 from app.product_models import NamedOption, ProductSetup, ProductDetails, PurchaseReview
 from app.measurements import MeasurementService, identifier
 
@@ -152,34 +153,40 @@ class ProductService:
             return PurchaseReview(product=self.normalize(current, await self.setup()), state=state)
 
         await self.safe_write()
-        if missing:
-            edge = {'product_id': product_id, 'from_qu_id': purchase_id, 'to_qu_id': stock_id}
-            result = object_row(await self.client.post('objects/quantity_unit_conversions', {**edge, 'factor': float(factor)}))
-            row_id = identifier(result['created_object_id'])
-            row = object_row(await self.client.get(f'objects/quantity_unit_conversions/{row_id}'))
-            if (identifier(row['id']) != row_id or any(identifier(row[k]) != v for k, v in edge.items())
-                    or Decimal(str(row['factor'])) != factor):
-                raise ValueError('Unconfirmed conversion creation')
+        try:
+            if missing:
+                edge = {'product_id': product_id, 'from_qu_id': purchase_id, 'to_qu_id': stock_id}
+                result = object_row(await self.client.post('objects/quantity_unit_conversions', {**edge, 'factor': float(factor)}))
+                row_id = identifier(result['created_object_id'])
+                row = object_row(await self.client.get(f'objects/quantity_unit_conversions/{row_id}'))
+                if (identifier(row['id']) != row_id or any(identifier(row[k]) != v for k, v in edge.items())
+                        or Decimal(str(row['factor'])) != factor):
+                    raise ValueError('Unconfirmed conversion creation')
 
-        # The relationship and product update are separate Grocy writes. Bind the
-        # second to the verified product and actual relationship on every attempt.
-        current = object_row(await self.client.get(path))
-        if version(current) != change.expected_version:
-            raise HTTPException(409, {'code': 'stale'})
-        _, still_missing = await service.purchase_factor(current, purchase_id, change.factor)
-        if still_missing:
-            raise ValueError('Conversion unavailable after creation')
-        await self.require_independent_product(current)
-        await self.safe_write()
-        await self.client.put(path, {'qu_id_purchase': purchase_id})
-        saved = object_row(await self.client.get(path))
-        if (identifier(saved['id']) != product_id or identifier(saved['qu_id_stock']) != stock_id
-                or identifier(saved['qu_id_purchase']) != purchase_id):
-            raise ValueError('Unconfirmed purchase measurement')
-        _, still_missing = await service.purchase_factor(saved, purchase_id, change.factor)
-        if still_missing:
-            raise ValueError('Unconfirmed purchase conversion')
-        return PurchaseReview(product=self.normalize(saved, await self.setup()), state='complete')
+            # The relationship and product update are separate Grocy writes. Bind the
+            # second to the verified product and actual relationship on every attempt.
+            current = object_row(await self.client.get(path))
+            if version(current) != change.expected_version:
+                raise HTTPException(409, {'code': 'stale'})
+            _, still_missing = await service.purchase_factor(current, purchase_id, change.factor)
+            if still_missing:
+                raise ValueError('Conversion unavailable after creation')
+            await self.require_independent_product(current)
+            await self.safe_write()
+            await self.client.put(path, {'qu_id_purchase': purchase_id})
+            saved = object_row(await self.client.get(path))
+            if (identifier(saved['id']) != product_id or identifier(saved['qu_id_stock']) != stock_id
+                    or identifier(saved['qu_id_purchase']) != purchase_id):
+                raise ValueError('Unconfirmed purchase measurement')
+            _, still_missing = await service.purchase_factor(saved, purchase_id, change.factor)
+            if still_missing:
+                raise ValueError('Unconfirmed purchase conversion')
+            return PurchaseReview(product=self.normalize(saved, await self.setup()), state='complete')
+        except (GrocyUnavailable, ValueError, TypeError, KeyError):
+            raise HTTPException(502, {
+                'code': 'uncertain',
+                'message': 'The purchase measurement change could not be confirmed. Refresh and check the saved status before trying again.',
+            }) from None
 
     async def update(self, product_id, changes):
         current = object_row(await self.client.get(f'objects/products/{product_id}'))

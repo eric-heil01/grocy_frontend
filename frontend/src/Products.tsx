@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ProductForm from './ProductForm'
+import PurchaseMeasurementSetup from './PurchaseMeasurementSetup'
 import { key } from './productNames'
 import { createProduct, editProduct, getProductCatalog, getProductDetails, getProductSetup, ProductRequestError } from './api'
 import type { NewProduct, ProductDetails, ProductFields, ProductSetup } from './api'
+import { getProductMeasurements } from './measurementConversions'
+import type { MeasurementOption } from './measurementConversions'
 import './Products.css'
 import { clearSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 
@@ -58,12 +61,39 @@ export default function Products({
   const [status, setStatus] = useState('')
   const [conflict, setConflict] = useState<ProductRequestError | null>(null)
   const [confirmed, setConfirmed] = useState<ProductDetails | null>(null)
+  const [settingPurchase, setSettingPurchase] = useState(false)
+  const [purchaseOption, setPurchaseOption] = useState<{ productId: number; option: MeasurementOption } | null>(null)
   const confirmation = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (confirmed) confirmation.current?.focus()
   }, [confirmed])
   const pending = useRef(false)
   const active = useRef(true)
+
+  useEffect(() => {
+    if (
+      embedded ||
+      !detail ||
+      !detail.active ||
+      !detail.unit_id ||
+      !detail.purchase_unit_id ||
+      detail.purchase_unit_id === detail.unit_id
+    ) {
+      setPurchaseOption(null)
+      return
+    }
+    const controller = new AbortController()
+    getProductMeasurements(detail.id, controller.signal)
+      .then(catalogData => {
+        if (controller.signal.aborted || !active.current) return
+        const found = catalogData.options.find(item => item.unit_id === detail.purchase_unit_id)
+        setPurchaseOption(found ? { productId: detail.id, option: found } : null)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && active.current) setPurchaseOption(null)
+      })
+    return () => controller.abort()
+  }, [embedded, detail])
 
   useEffect(() => {
     if (!revision) return
@@ -90,6 +120,7 @@ export default function Products({
         setConflict(null)
         setDetail(null)
         setConfirmed(null)
+        setSettingPurchase(false)
         if (!keepEditor) setEditor(null)
       }
     } catch {
@@ -126,6 +157,7 @@ export default function Products({
           setDetail(current)
           setEditor(null)
           setConflict(null)
+          setSettingPurchase(false)
         }
       }
     } catch {
@@ -164,6 +196,7 @@ export default function Products({
         setCatalog(products)
         setDetail(saved)
         setEditor(null)
+        setSettingPurchase(false)
         setConfirmed(saved)
         setLocked(false)
         onSaved?.(saved)
@@ -294,6 +327,20 @@ export default function Products({
                 <dt>Usually bought in: </dt>
                 <dd>{detail.purchase_unit_name ?? 'Unit unavailable'}</dd>
               </div>
+              {!embedded &&
+                purchaseOption &&
+                purchaseOption.productId === detail.id &&
+                detail.unit_name &&
+                detail.purchase_unit_name && (
+                  <div>
+                    <dt>Purchase conversion: </dt>
+                    <dd className="mono-qty">
+                      {purchaseOption.option.factor_denominator === '1'
+                        ? `1 ${detail.purchase_unit_name} = ${purchaseOption.option.factor_numerator} ${detail.unit_name}`
+                        : `${purchaseOption.option.factor_denominator} ${detail.purchase_unit_name} = ${purchaseOption.option.factor_numerator} ${detail.unit_name}`}
+                    </dd>
+                  </div>
+                )}
               <div>
                 <dt>Low-supply reminder: </dt>
                 <dd>
@@ -308,35 +355,99 @@ export default function Products({
             {!detail.active && (
               <p className="message">This product is inactive. It can be reviewed here but cannot be selected for groceries.</p>
             )}
-            <div className="product-actions">
-              <button
-                type="button"
-                className="primary btn-sm"
-                hidden={embedded}
+            {!embedded && settingPurchase && setup && detail.unit_id ? (
+              <PurchaseMeasurementSetup
+                key={`${detail.id}:${detail.version}`}
+                product={detail}
+                units={setup.units}
                 disabled={disabled}
-                onClick={() => {
-                  setEditor(detail)
-                  setConfirmed(null)
+                onMeasurement={unit =>
+                  setSetup(
+                    previous =>
+                      previous && {
+                        ...previous,
+                        units: [...previous.units.filter(item => item.id !== unit.id), unit],
+                      },
+                  )
+                }
+                onBusy={onBusy}
+                onCancel={() => setSettingPurchase(false)}
+                onSaved={(updated, message) => {
+                  setSettingPurchase(false)
+                  setDetail(updated)
+                  setCatalog(previous => previous.map(item => (item.id === updated.id ? updated : item)))
+                  setStatus(message)
                   setError('')
-                  setConflict(null)
+                  onSaved?.(updated)
                 }}
-              >
-                Edit product
-              </button>
-              {!embedded && detail.active && detail.unit_id && onInventoryAction && (
-                <>
-                  <button type="button" className="btn-sm" disabled={disabled}
-                    onClick={() => onInventoryAction(detail, 'add')}>I bought some</button>
-                  <button type="button" className="btn-sm" disabled={disabled}
-                    onClick={() => onInventoryAction(detail, 'consume')}>I used some</button>
-                </>
-              )}
-              {embedded && detail.active && (
-                <button type="button" className="primary btn-sm" disabled={disabled} onClick={() => onChoose?.(detail)}>
-                  {confirmed ? 'Continue with this product' : 'Use this product'}
+              />
+            ) : (
+              <div className="product-actions">
+                <button
+                  type="button"
+                  className="primary btn-sm"
+                  hidden={embedded}
+                  disabled={disabled}
+                  onClick={() => {
+                    setEditor(detail)
+                    setSettingPurchase(false)
+                    setConfirmed(null)
+                    setError('')
+                    setConflict(null)
+                  }}
+                >
+                  Edit product
                 </button>
-              )}
-            </div>
+                {!embedded &&
+                  detail.active &&
+                  detail.unit_id &&
+                  detail.purchase_unit_id === detail.unit_id &&
+                  setup && (
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      disabled={disabled}
+                      onClick={() => {
+                        setSettingPurchase(true)
+                        setError('')
+                        setStatus('')
+                      }}
+                    >
+                      Set up purchase measurement
+                    </button>
+                  )}
+                {!embedded && detail.active && detail.unit_id && onInventoryAction && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      disabled={disabled}
+                      onClick={() => onInventoryAction(detail, 'add')}
+                    >
+                      I bought some
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      disabled={disabled}
+                      onClick={() => onInventoryAction(detail, 'consume')}
+                    >
+                      I used some
+                    </button>
+                  </>
+                )}
+                {embedded && detail.active && (
+                  <button
+                    type="button"
+                    className="primary btn-sm"
+                    disabled={disabled}
+                    onClick={() => onChoose?.(detail)}
+                  >
+                    {confirmed ? 'Continue with this product' : 'Use this product'}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </section>
       )}

@@ -3,6 +3,9 @@ import type { FormEvent } from 'react'
 import { addStock, consumeStock, formatDay, getInventory, getStockDetails, InventoryRequestError } from './api'
 import type { InventoryOverview, ProductOption, StockAdd, StockConsume, StockDetails, StockEntry } from './api'
 import ProductPicker from './ProductPicker'
+import StockMeasurementInput, { useStockMeasurement } from './StockMeasurementInput'
+import { restoreStockMeasurement } from './stockMeasurementDraft'
+import type { StockMeasurementDraft } from './stockMeasurementDraft'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asProduct, asString, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import type { InventoryHandoff, RecipeUse, WorkflowOrigin } from './workflows'
@@ -10,7 +13,16 @@ import { cookingRecipeId, hasUnfinishedInventoryDraft, restoreInventoryHandoff, 
 import './Inventory.css'
 
 type Review =
-  | { action: 'add'; id: number; name: string; unit: string; location: string; entry: StockAdd; remaining: number }
+  | {
+      action: 'add'
+      id: number
+      name: string
+      unit: string
+      location: string
+      entry: StockAdd
+      remaining: number
+      entered?: { amount: string; unit: string }
+    }
   | {
       action: 'consume'
       id: number
@@ -20,6 +32,7 @@ type Review =
       entry: StockConsume
       remaining: number
       batch: StockEntry
+      entered?: { amount: string; unit: string }
     }
 
 function expiry(entry: StockEntry, today: string, tracked: boolean) {
@@ -57,6 +70,12 @@ export default function Inventory({
   const [product, setProduct] = useSessionDraft<ProductOption | null>('inventory.product', null, asProduct)
   const [details, setDetails] = useState<StockDetails | null>(null)
   const [amount, setAmount] = useSessionDraft('inventory.amount', '1', value => asString(value, '1'))
+  const [measurementDraft, setMeasurementDraft] = useSessionDraft<StockMeasurementDraft | null>(
+    'inventory.measurement',
+    null,
+    restoreStockMeasurement,
+  )
+  const [refreshEpoch, setRefreshEpoch] = useState(0)
   const [location, setLocation] = useSessionDraft('inventory.location', '', value => asString(value))
   const [due, setDue] = useSessionDraft('inventory.due', '', value => asString(value))
   const [never, setNever] = useSessionDraft('inventory.never', false, value => value === true)
@@ -84,9 +103,13 @@ export default function Inventory({
   const amountInput = useRef<HTMLInputElement>(null)
   const lastPrefillId = useRef<number | null>(null)
 
-  const hasDraft = Boolean(product || query || amount !== '1' || due || never || note)
+  const hasDraft = Boolean(product || query || amount !== '1' || due || never || note || measurementDraft)
   useUnsavedChanges(hasDraft)
-  const unfinished = hasUnfinishedInventoryDraft({ productId: product?.id ?? null, query, amount, batch, due, never, note, locked, settledProductId })
+  const unfinished =
+    hasUnfinishedInventoryDraft({ productId: product?.id ?? null, query, amount, batch, due, never, note, locked, settledProductId }) ||
+    Boolean(measurementDraft)
+  const measurementRevision = `${productRevision}:${details?.product.version ?? ''}:${refreshEpoch}:${mode}`
+  const measurement = useStockMeasurement(product, measurementDraft, amount, mode === 'add', measurementRevision)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -135,6 +158,7 @@ export default function Inventory({
     setProduct(next.product)
     setDetails(null)
     setAmount(validAmount(next.amount) ? String(next.amount) : '')
+    setMeasurementDraft(null)
     setLocation('')
     setDue('')
     setNever(false)
@@ -150,7 +174,7 @@ export default function Inventory({
       ? `Ready to record ${next.amount} ${next.product.unit_name ?? 'units'} of ${next.product.name}. Check the storage place and package date, then review.`
       : `Ready to ${next.action === 'add' ? 'record purchased' : 'record used'} ${next.product.name}. Enter the amount and review before saving.`)
     requestAnimationFrame(() => formHeading.current?.focus())
-  }, [setMode, setQuery, setProduct, setAmount, setLocation, setDue, setNever, setNote, setBatch, setPendingPrefill, setReturnOrigin, setRecipeUse, setSettledProductId])
+  }, [setMode, setQuery, setProduct, setAmount, setMeasurementDraft, setLocation, setDue, setNever, setNote, setBatch, setPendingPrefill, setReturnOrigin, setRecipeUse, setSettledProductId])
 
   useEffect(() => {
     if (!prefill || prefill.requestId === lastPrefillId.current) return
@@ -172,6 +196,7 @@ export default function Inventory({
   function choose(nextQuery: string, next: ProductOption | null) {
     setQuery(nextQuery)
     setProduct(next)
+    setMeasurementDraft(null)
     setDetails(null)
     setReview(null)
     setBatch('')
@@ -179,6 +204,7 @@ export default function Inventory({
 
   function open(action: 'browse' | 'add' | 'consume') {
     if (pending.current || productBusy) return
+    if (action !== mode) setMeasurementDraft(null)
     setMode(action)
     setReview(null)
     if (action !== 'browse') requestAnimationFrame(() => formHeading.current?.focus())
@@ -195,6 +221,7 @@ export default function Inventory({
       const current = product ? await getStockDetails(product.id) : null
       setInventory(next)
       setDetails(current)
+      setRefreshEpoch(n => n + 1)
       setLocked(false)
       if (current && !current.product.entries.some(entry => String(entry.id) === batch)) setBatch('')
       setStatus(
@@ -213,11 +240,26 @@ export default function Inventory({
 
   function prepare(event: FormEvent) {
     event.preventDefault()
-    if (busy || locked || pending.current || !details || !product || details.product.manage_reason) return
-    const quantity = Number(amount)
+    if (busy || locked || pending.current || !details || !product || details.product.manage_reason || !measurement.ready) return
+    const canonical = measurementDraft ? measurement.stockAmount : amount
+    const quantity = Number(canonical)
     if (!Number.isFinite(quantity) || quantity <= 0 || !details.product.unit_id) return
-    const base = { amount: quantity, unit_id: details.product.unit_id, expected_version: details.product.version }
-    const common = { id: product.id, name: details.product.name, unit: details.product.unit_name ?? 'units' }
+    const entered =
+      measurement.selected && measurement.evidence
+        ? { amount: measurement.evidence.amount, unit: measurement.selected.name }
+        : undefined
+    const base = {
+      amount: quantity,
+      unit_id: details.product.unit_id,
+      expected_version: details.product.version,
+      ...(measurement.evidence ? { measurement: measurement.evidence } : {}),
+    }
+    const common = {
+      id: product.id,
+      name: details.product.name,
+      unit: details.product.unit_name ?? 'units',
+      ...(entered ? { entered } : {}),
+    }
     if (mode === 'add') {
       const place = details.locations.find(option => String(option.id) === location)
       if (!place) {
@@ -278,6 +320,7 @@ export default function Inventory({
       const current = await getStockDetails(review.id)
       setInventory(next)
       setDetails(current)
+      setRefreshEpoch(n => n + 1)
       setLocked(false)
       setReview(null)
       setLastAttempt(null)
@@ -288,6 +331,7 @@ export default function Inventory({
         `${review.action === 'add' ? 'Added' : 'Used'} ${review.entry.amount} ${review.unit} of ${review.name}. You now have ${current.product.amount} ${current.product.unit_name ?? 'units'}.`
       )
       setAmount('1')
+      setMeasurementDraft(null)
       setNote('')
       setDue('')
       setNever(false)
@@ -563,9 +607,23 @@ export default function Inventory({
                             </fieldset>
                           )}
 
+                          {product && (
+                            <StockMeasurementInput
+                              product={product}
+                              draft={measurementDraft}
+                              label="Measurement"
+                              measurement={measurement}
+                              onSelect={next => {
+                                setMeasurementDraft(next)
+                                setReview(null)
+                                setError('')
+                              }}
+                            />
+                          )}
+
                           <label>
                             <span className="mono-meta">
-                              {mode === 'add' ? 'Quantity bought' : 'Quantity used'} ({details.product.unit_name})
+                              {mode === 'add' ? 'Quantity bought' : 'Quantity used'} ({measurement.selected?.name ?? details.product.unit_name})
                             </span>
                             <input
                               ref={amountInput}
@@ -573,7 +631,7 @@ export default function Inventory({
                               inputMode="decimal"
                               required
                               min="0.000000001"
-                              max={mode === 'consume' ? (selectedBatch?.amount ?? 1000000000) : 1000000000}
+                              max={mode === 'consume' && !measurementDraft ? (selectedBatch?.amount ?? 1000000000) : 1000000000}
                               step="any"
                               value={amount}
                               onChange={event => setAmount(event.target.value)}
@@ -653,7 +711,7 @@ export default function Inventory({
                       ref={reviewButton}
                       className="primary"
                       type="submit"
-                      disabled={!details || Boolean(details.product.manage_reason) || (mode === 'consume' && !selectedBatch)}
+                      disabled={!details || Boolean(details.product.manage_reason) || (mode === 'consume' && !selectedBatch) || !measurement.ready}
                     >
                       Review {mode === 'add' ? 'addition' : 'use'}
                     </button>
@@ -669,6 +727,14 @@ export default function Inventory({
                   {review.action === 'add' ? 'Add' : 'Use'} {review.entry.amount} {review.unit} of {review.name}?
                 </h3>
                 <dl className="review-specs">
+                  {review.entered && (
+                    <div>
+                      <dt>Entered quantity</dt>
+                      <dd className="mono-qty">
+                        {review.entered.amount} {review.entered.unit} (= {review.entry.amount} {review.unit})
+                      </dd>
+                    </div>
+                  )}
                   <div>
                     <dt>Location</dt>
                     <dd>{review.location}</dd>

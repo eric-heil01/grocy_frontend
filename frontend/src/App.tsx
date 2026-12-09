@@ -663,6 +663,7 @@ function AppShell() {
         <div className="screen" hidden={page !== '#products'}>
           <Products
             revision={productRevision}
+            onSaved={() => setProductRevision(n => n + 1)}
             onInventoryAction={(product, action) => handleInventoryAction(product, action, '#products')}
             onAddProduct={() => {
               setNotice('')

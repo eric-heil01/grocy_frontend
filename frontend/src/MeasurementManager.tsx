@@ -6,10 +6,11 @@ import { clearSessionDraft, readSessionDraft, saveSessionDraftNow } from './sess
 
 const recoveryKey = 'measurements.check-list'
 
-export default function MeasurementManager({ onChoose, onCancel, onBusy }: {
+export default function MeasurementManager({ onChoose, onCancel, onBusy, cancelLabel = 'Return to product' }: {
   onChoose?: (unit: MeasurementUnit) => void
   onCancel?: () => void
   onBusy?: (busy: boolean) => void
+  cancelLabel?: string
 }) {
   const [catalog, setCatalog] = useState<MeasurementCatalog | null>(null)
   const [existing, setExisting] = useState('')
@@ -73,6 +74,9 @@ export default function MeasurementManager({ onChoose, onCancel, onBusy }: {
       const uncertain = !(failure instanceof MeasurementError) || failure.uncertain
       if (!uncertain) clearSessionDraft(recoveryKey)
       setLocked(uncertain)
+      if (failure instanceof MeasurementError && failure.unitId && catalog.units.some(item => item.id === failure.unitId && item.active)) {
+        setExisting(String(failure.unitId))
+      }
       setError(failure instanceof MeasurementError ? failure.message : 'Refresh measurements and check the list.')
     } finally {
       pending.current = false
@@ -115,10 +119,10 @@ export default function MeasurementManager({ onChoose, onCancel, onBusy }: {
             </select>
           </label>
           <label><span className="mono-meta">Singular name</span>
-            <input required maxLength={100} value={singular} onChange={event => setSingular(event.target.value)} />
+            <input required maxLength={100} value={singular} onChange={event => { setPreset(''); setSingular(event.target.value) }} />
           </label>
           <label><span className="mono-meta">Plural name</span>
-            <input required maxLength={100} value={plural} onChange={event => setPlural(event.target.value)} />
+            <input required maxLength={100} value={plural} onChange={event => { setPreset(''); setPlural(event.target.value) }} />
           </label>
           <button type="submit">Save measurement</button>
         </fieldset>
@@ -128,7 +132,7 @@ export default function MeasurementManager({ onChoose, onCancel, onBusy }: {
       {status && <p role="status">{status}</p>}
       <div className="product-actions">
         <button type="button" className="btn-sm" disabled={busy} onClick={() => void refresh()}>Refresh measurements</button>
-        {onCancel && <button type="button" className="btn-sm" disabled={busy} onClick={onCancel}>Return to product</button>}
+        {onCancel && <button type="button" className="btn-sm" disabled={busy} onClick={onCancel}>{cancelLabel}</button>}
       </div>
     </section>
   )

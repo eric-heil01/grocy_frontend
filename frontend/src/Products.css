@@ -231,6 +231,23 @@
   flex: 1;
 }
 
+.purchase-setup {
+  margin-top: 16px;
+  padding: 14px;
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+
+.purchase-setup h3,
+.purchase-review h4 {
+  margin: 0 0 8px;
+}
+
+.purchase-setup fieldset {
+  min-width: 0;
+}
+
 @media (min-width: 850px) {
   main.product-page .catalog-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));

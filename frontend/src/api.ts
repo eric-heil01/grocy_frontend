@@ -200,7 +200,7 @@ export function shiftDate(value: string, days: number) {
 
 export interface ProductDetails {
   id: number; name: string; location_id: number | null; location_name: string | null
-  unit_id: number | null; unit_name: string | null; purchase_unit_name: string | null
+  unit_id: number | null; unit_name: string | null; purchase_unit_id?: number | null; purchase_unit_name: string | null
   min_stock_amount: number; default_best_before_days: number; active: boolean; version: string
 }
 export interface ProductSetup { units: { id: number; name: string }[]; locations: { id: number; name: string }[] }

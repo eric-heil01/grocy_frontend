@@ -4,6 +4,9 @@ import { addGroceryItem, getGroceryEntries, getGroceryLists, getProductDetails, 
 import type { GroceryCreate, GroceryEntries, GroceryItem, GroceryLists, ProductOption } from './api'
 import './Groceries.css'
 import ProductPicker from './ProductPicker'
+import StockMeasurementInput, { useStockMeasurement } from './StockMeasurementInput'
+import { restoreStockMeasurement } from './stockMeasurementDraft'
+import type { StockMeasurementDraft } from './stockMeasurementDraft'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asProduct, asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import type { GroceryHandoff, WorkflowOrigin } from './workflows'
@@ -14,7 +17,14 @@ function errorMessage(error: unknown) {
 }
 
 type Mutation = (operation: () => Promise<unknown>, message: string, afterSave?: () => void) => Promise<void>
-type GroceryDraft = { mode: 'product' | 'text'; query: string; product: ProductOption | null; amount: string; note: string }
+type GroceryDraft = {
+  mode: 'product' | 'text'
+  query: string
+  product: ProductOption | null
+  amount: string
+  note: string
+  measurement: StockMeasurementDraft | null
+}
 function normalizeDrafts(value: unknown): Record<number, GroceryDraft> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   const result: Record<number, GroceryDraft> = {}
@@ -25,6 +35,7 @@ function normalizeDrafts(value: unknown): Record<number, GroceryDraft> {
       mode: draft.mode === 'text' ? 'text' : 'product',
       query: asString(draft.query).slice(0, 100), product: asProduct(draft.product),
       amount: asString(draft.amount, '1'), note: asString(draft.note).slice(0, 2000),
+      measurement: restoreStockMeasurement(draft.measurement),
     }
   }
   return result
@@ -33,6 +44,7 @@ function normalizeDrafts(value: unknown): Record<number, GroceryDraft> {
 type AddItemProps = {
   listName: string
   productRevision: number
+  measurementRevision: string
   onProductCreated: () => void
   initialDraft?: GroceryDraft
   onDraftChange: (draft: GroceryDraft) => void
@@ -50,6 +62,7 @@ function AddItem({
   initialDraft,
   onDraftChange,
   productRevision,
+  measurementRevision,
   onProductCreated,
   searchInputRef,
 }: AddItemProps) {
@@ -58,13 +71,23 @@ function AddItem({
   const [product, setProduct] = useState<ProductOption | null>(initialDraft?.product ?? null)
   const [amount, setAmount] = useState(initialDraft?.amount ?? '1')
   const [note, setNote] = useState(initialDraft?.note ?? '')
+  const [measurementDraft, setMeasurementDraft] = useState<StockMeasurementDraft | null>(
+    initialDraft?.measurement ?? null,
+  )
+  const measurement = useStockMeasurement(
+    mode === 'product' ? product : null,
+    mode === 'product' ? measurementDraft : null,
+    amount,
+    true,
+    measurementRevision,
+  )
 
   useEffect(() => {
-    onDraftChange({ mode, query, product, amount, note })
-  }, [mode, query, product, amount, note, onDraftChange])
+    onDraftChange({ mode, query, product, amount, note, measurement: measurementDraft })
+  }, [mode, query, product, amount, note, measurementDraft, onDraftChange])
 
   const addButton = useRef<HTMLButtonElement>(null)
-  useUnsavedChanges(Boolean(query || note || amount !== '1'))
+  useUnsavedChanges(Boolean(query || note || amount !== '1' || measurementDraft))
   const focusAfterSave = useRef(false)
 
   useEffect(() => {
@@ -79,14 +102,22 @@ function AddItem({
     setProduct(null)
     setNote('')
     setAmount('1')
+    setMeasurementDraft(null)
     focusAfterSave.current = true
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (disabled || (mode === 'product' && !product)) return
-    await onAdd({ product_id: mode === 'product' ? product!.id : null, amount: Number(amount), note: note.trim(),
-      ...(mode === 'product' && product?.unit_id && { expected_unit_id: product.unit_id }) }, reset)
+    if (disabled || (mode === 'product' && (!product || !measurement.ready))) return
+    const canonical = mode === 'product' && measurementDraft ? Number(measurement.stockAmount) : Number(amount)
+    if (!Number.isFinite(canonical) || canonical <= 0) return
+    await onAdd({
+      product_id: mode === 'product' ? product!.id : null,
+      amount: canonical,
+      note: note.trim(),
+      ...(mode === 'product' && product?.unit_id ? { expected_unit_id: product.unit_id } : {}),
+      ...(mode === 'product' && measurement.evidence ? { measurement: measurement.evidence } : {}),
+    }, reset)
   }
 
   return (
@@ -103,7 +134,14 @@ function AddItem({
               <button type="button" aria-pressed={mode === 'product'} onClick={() => setMode('product')}>
                 Existing product
               </button>
-              <button type="button" aria-pressed={mode === 'text'} onClick={() => setMode('text')}>
+              <button
+                type="button"
+                aria-pressed={mode === 'text'}
+                onClick={() => {
+                  setMode('text')
+                  setMeasurementDraft(null)
+                }}
+              >
                 Free-text item
               </button>
             </div>
@@ -113,6 +151,7 @@ function AddItem({
                 product={product}
                 onChange={(text, selectedProduct) => {
                   setQuery(text)
+                  if (selectedProduct?.id !== product?.id) setMeasurementDraft(null)
                   setProduct(selectedProduct)
                 }}
                 disabled={disabled}
@@ -123,11 +162,22 @@ function AddItem({
                 onAfterCreate={() => addButton.current?.focus()}
               />
             )}
+            {mode === 'product' && product && (
+              <StockMeasurementInput
+                product={product}
+                draft={measurementDraft}
+                label="Measurement"
+                measurement={measurement}
+                onSelect={next => setMeasurementDraft(next)}
+              />
+            )}
             <div className="add-fields">
               <label>
                 <span>
                   Quantity
-                  {product && mode === 'product' && <small>in {product.unit_name ?? 'stock units'}</small>}
+                  {product && mode === 'product' && (
+                    <small>in {measurement.selected?.name ?? product.unit_name ?? 'stock units'}</small>
+                  )}
                 </span>
                 <input
                   type="number"
@@ -157,7 +207,7 @@ function AddItem({
             <button
               ref={addButton}
               className="primary add-submit"
-              disabled={mode === 'product' ? !product || !product.unit_id : !note.trim()}
+              disabled={mode === 'product' ? !product || !product.unit_id || !measurement.ready : !note.trim()}
               type="submit"
             >
               Add to list
@@ -219,8 +269,19 @@ function ItemRow({
           <div className="grocery-title-line">
             <strong>{item.name}</strong>
             <span className="mono-qty grocery-qty">
-              {item.amount ?? 'Quantity unavailable'}{' '}
-              {item.unit_name ?? (item.product_id ? '(stock unit unavailable)' : '')}
+              {item.display_amount && item.display_unit_name ? (
+                <>
+                  {item.display_amount} {item.display_unit_name}{' '}
+                  <span className="muted">
+                    ({item.amount} {item.unit_name})
+                  </span>
+                </>
+              ) : (
+                <>
+                  {item.amount ?? 'Quantity unavailable'}{' '}
+                  {item.unit_name ?? (item.product_id ? '(stock unit unavailable)' : '')}
+                </>
+              )}
             </span>
           </div>
           {item.note && item.note !== item.name && <small>{item.note}</small>}
@@ -365,7 +426,7 @@ export default function Groceries({
   listRevision?: number
 }) {
   const [drafts, setDrafts] = useSessionDraft<Record<number, GroceryDraft>>('groceries.items', {}, normalizeDrafts)
-  useUnsavedChanges(Object.values(drafts).some(draft => Boolean(draft.query || draft.note || draft.amount !== '1')))
+  useUnsavedChanges(Object.values(drafts).some(draft => Boolean(draft.query || draft.note || draft.amount !== '1' || draft.measurement)))
   const [productBusy, setProductBusy] = useState(false)
   const [catalog, setCatalog] = useState<GroceryLists | null>(null)
   const [selected, setSelected] = useSessionDraft<number | null>('groceries.list', null, value => Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : null)
@@ -441,7 +502,7 @@ export default function Groceries({
   const applyPrefill = useCallback((next: GroceryHandoff) => {
     if (selected === null) return
     const amount = validAmount(next.suggestedAmount) ? String(next.suggestedAmount) : ''
-    setDrafts(previous => ({ ...previous, [selected]: { mode: 'product', query: next.product.name, product: next.product, amount, note: '' } }))
+    setDrafts(previous => ({ ...previous, [selected]: { mode: 'product', query: next.product.name, product: next.product, amount, note: '', measurement: null } }))
     setDraftEpoch(n => n + 1)
     setPendingPrefill(null)
     setActiveHandoff(next)
@@ -465,7 +526,7 @@ export default function Groceries({
         setReload(n => n + 1)
       }
       const existing = drafts[selected]
-      const dirty = Boolean(existing && (existing.mode === 'text' || existing.query || existing.product || existing.note || existing.amount !== '1'))
+      const dirty = Boolean(existing && (existing.mode === 'text' || existing.query || existing.product || existing.note || existing.amount !== '1' || existing.measurement))
       if (dirty || needsRefresh) setPendingPrefill(prefill)
       else applyPrefill(prefill)
       onPrefillHandled?.()
@@ -658,6 +719,7 @@ export default function Groceries({
             onProductBusy={setProductBusy}
             key={`${selected}-${draftEpoch}`}
             productRevision={productRevision}
+            measurementRevision={`${productRevision}:${reload}:${listRevision}`}
             onProductCreated={onProductCreated}
             initialDraft={drafts[selected]}
             onDraftChange={cacheDraft}

@@ -55,7 +55,15 @@ def reset():
 
 @app.get('/_test/state')
 def state():
-    return {'items': app.state.fixture.items, 'meals': app.state.fixture.meals, 'products': app.state.fixture.products, 'stock': app.state.fixture.stock, 'requests': app.state.fixture.requests}
+    return {
+        'items': app.state.fixture.items,
+        'meals': app.state.fixture.meals,
+        'products': app.state.fixture.products,
+        'stock': app.state.fixture.stock,
+        'units': app.state.fixture.units,
+        'conversions': app.state.fixture.conversions,
+        'requests': app.state.fixture.requests,
+    }
 
 
 @app.post('/_test/failure/{mode}')

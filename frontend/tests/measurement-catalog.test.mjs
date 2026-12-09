@@ -26,9 +26,9 @@ test('an inconclusive save asks for an explicit refresh and performs only one wr
 })
 
 test('a duplicate returns to selection and an incomplete creation acknowledgement requires review', async t => {
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ detail: { code: 'duplicate' } }, { status: 409 }))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ detail: { code: 'duplicate', unit_id: 5 } }, { status: 409 }))
   const entry = { name: 'Each', name_plural: 'Each' }
-  await assert.rejects(createMeasurement(entry), error => !error.uncertain && /already exists/.test(error.message))
+  await assert.rejects(createMeasurement(entry), error => !error.uncertain && error.unitId === 5 && /already exists/.test(error.message))
   fetch.mock.mockImplementation(async () => Response.json({ id: 4 }))
   await assert.rejects(createMeasurement(entry), error => error.uncertain && /Refresh/.test(error.message))
 })

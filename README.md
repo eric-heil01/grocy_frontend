@@ -10,6 +10,8 @@ A mobile-friendly household dashboard, grocery manager, dinner planner, recipe l
 
 **TRMNL e-ink dashboard (Phases 8A1–8A3 & opt-in Phase 8B publisher, disabled by default).** `backend/app/trmnl_projection.py` reduces and validates the dashboard into a small, privacy-filtered schema-v1 payload; [`trmnl/`](trmnl/README.md) holds the hardened full-screen Liquid view for the Original TRMNL (800 × 480, initial `refresh_interval: 60`), synthetic fixtures, `trmnlp` lint/render tests, and CI validation; and `backend/app/trmnl_publisher.py` plus [`deploy/systemd/`](deploy/systemd/) provide an opt-in, disabled-by-default one-shot webhook publisher and Ubuntu timer templates. No TRMNL plugin is installed yet and no webhook URL or credential is stored. See [Phase 8B publisher operations](docs/phase-8b-trmnl-publisher.md).
 
+**Household measurements & purchase measurements (Phase 9D & Phase 9E1).** Create shared household measurements from **Settings → Household measurements** or inline during product setup, configure additive purchase measurements with exact ratios on eligible products, and enter verified alternate measurements in **Groceries** and **Inventory** while storing canonical stock quantities. Recipe measurement conversions (Phase 9E2) are not started, and real-Grocy 4.5.0 integration remains **UNVERIFIED**. See [Phase 9 measurements, contracts, and compatibility limits](docs/phase-9-measurements.md).
+
 ## Native local development
 
 Use Python 3.11+ and Node 22.18+. These commands run FastAPI and Vite **on the host**, without Docker. Configure only a local/test Grocy instance.

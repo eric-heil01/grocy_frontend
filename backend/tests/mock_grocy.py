@@ -1,19 +1,27 @@
 """In-memory Grocy HTTP fixture: no network, credentials, or real household data."""
+from fractions import Fraction
 import json
 import httpx
 
 
 class MockGrocy:
     def __init__(self):
+        self.info = {'grocy_version': {'Version': '4.5.0'}}
         self.lists = [{'id': '2', 'name': 'Weekly shop'}, {'id': '3', 'name': 'Supplies'}]
-        self.products = [{'id': '10', 'name': 'Milk', 'qu_id_stock': '5', 'qu_id_purchase': '6', 'active': '1'},
-                         {'id': '11', 'name': 'Tea', 'qu_id_stock': '5', 'active': '1'},
-                         {'id': '12', 'name': 'Inactive product', 'qu_id_stock': '5', 'active': '0'}]
+        self.products = [
+            {'id': '10', 'name': 'Milk', 'qu_id_stock': '5', 'qu_id_purchase': '6', 'active': '1'},
+            {'id': '11', 'name': 'Tea', 'qu_id_stock': '5', 'qu_id_purchase': '5',
+             'qu_id_consume': '5', 'qu_id_price': '5', 'active': '1'},
+            {'id': '12', 'name': 'Inactive product', 'qu_id_stock': '5', 'active': '0'},
+        ]
         self.units = [{'id': '5', 'name': 'bottle'}, {'id': '6', 'name': 'pack'}]
+        self.conversions = []
+        self.resolved_conversions = None
+        self.barcodes = []
         self.locations = [{'id': '1', 'name': 'Fridge'}, {'id': '2', 'name': 'Cupboard'}]
-        self.settings = {'shopping_list_auto_add_below_min_stock_amount': '0'}
+        self.settings = {'shopping_list_auto_add_below_min_stock_amount': '0', 'stock_decimal_places_amounts': '4'}
         for product in self.products:
-            product.update(location_id='1', min_stock_amount='0', default_best_before_days='0', userfields={'keep':'yes'})
+            product.update(location_id='1', min_stock_amount='0', default_best_before_days='0', userfields={'keep': 'yes'})
         self.items = [{'id': 101, 'shopping_list_id': 2, 'product_id': 10, 'amount': 2,
                        'qu_id': 6, 'note': 'Whole milk', 'done': 0, 'userfields': {'keep': 'value'}},
                       {'id': 102, 'shopping_list_id': 3, 'product_id': None, 'amount': 1,
@@ -56,6 +64,8 @@ class MockGrocy:
             return httpx.Response(200, text='not json SECRET')
         if self.failure:
             return httpx.Response(self.failure, json={'error_message': 'SECRET upstream body'})
+        if path == 'system/info':
+            return httpx.Response(200, json=self.info)
         if path == 'system/config':
             return httpx.Response(200, json=self.config)
         if path == 'objects/stock' and request.method == 'GET':
@@ -89,7 +99,12 @@ class MockGrocy:
             return httpx.Response(200, json=self.locations)
         if path == 'objects/products':
             if request.method == 'GET':
-                return httpx.Response(200, json=self.products)
+                records = self.products
+                for query in request.url.params.get_list('query[]'):
+                    if query.startswith('parent_product_id='):
+                        parent = query.removeprefix('parent_product_id=')
+                        records = [r for r in records if str(r.get('parent_product_id') or '') == parent]
+                return httpx.Response(200, json=records)
             if request.method == 'POST':
                 required = {'name', 'location_id', 'qu_id_stock', 'qu_id_purchase', 'qu_id_consume', 'qu_id_price'}
                 assert required <= payload.keys(), 'Missing required fields'
@@ -108,6 +123,53 @@ class MockGrocy:
         if path.startswith('objects/quantity_units/') and request.method == 'GET':
             unit = next((u for u in self.units if str(u['id']) == path.split('/')[-1]), None)
             return httpx.Response(200, json=unit) if unit else httpx.Response(404)
+        if path == 'objects/quantity_unit_conversions':
+            if request.method == 'GET':
+                return httpx.Response(200, json=self.conversions)
+            if request.method == 'POST':
+                fwd = dict(payload, id=self.next_id)
+                self.next_id += 1
+                self.conversions.append(fwd)
+                rev_factor = float(1 / Fraction(str(payload['factor'])))
+                rev = {
+                    'id': self.next_id,
+                    'from_qu_id': payload['to_qu_id'],
+                    'to_qu_id': payload['from_qu_id'],
+                    'factor': rev_factor,
+                    'product_id': payload.get('product_id'),
+                }
+                self.next_id += 1
+                self.conversions.append(rev)
+                return httpx.Response(200, json={'created_object_id': fwd['id']})
+        if path.startswith('objects/quantity_unit_conversions/') and request.method == 'GET':
+            row = next((c for c in self.conversions if str(c['id']) == path.split('/')[-1]), None)
+            return httpx.Response(200, json=row) if row else httpx.Response(404)
+        if path == 'objects/quantity_unit_conversions_resolved' and request.method == 'GET':
+            product_query = next((q.removeprefix('product_id=') for q in request.url.params.get_list('query[]') if q.startswith('product_id=')), None)
+            if self.resolved_conversions is not None:
+                rows = [r for r in self.resolved_conversions if not product_query or str(r.get('product_id')) == product_query]
+                return httpx.Response(200, json=rows)
+            pid = int(product_query) if product_query else None
+            effective = {}
+            for scoped in (False, True):
+                for conv in self.conversions:
+                    conv_pid = conv.get('product_id')
+                    if scoped and (pid is None or conv_pid is None or int(conv_pid) != pid):
+                        continue
+                    if not scoped and conv_pid is not None:
+                        continue
+                    pair = (int(conv['from_qu_id']), int(conv['to_qu_id']))
+                    effective[pair] = {
+                        'product_id': pid,
+                        'from_qu_id': pair[0],
+                        'to_qu_id': pair[1],
+                        'factor': conv['factor'],
+                        'path': f'/{pair[0]}/{pair[1]}/',
+                    }
+            return httpx.Response(200, json=list(effective.values()))
+        if path == 'objects/product_barcodes' and request.method == 'GET':
+            product_query = next((q.removeprefix('product_id=') for q in request.url.params.get_list('query[]') if q.startswith('product_id=')), None)
+            return httpx.Response(200, json=[r for r in self.barcodes if not product_query or str(r.get('product_id')) == product_query])
         if path.startswith('objects/products/'):
             product = next((p for p in self.products if int(p['id']) == int(path.split('/')[-1])), None)
             if not product:
@@ -119,8 +181,13 @@ class MockGrocy:
                 return httpx.Response(204)
         if path == 'objects/shopping_list':
             if request.method == 'GET':
-                selected = request.url.params.get('query[]', '').removeprefix('shopping_list_id=')
-                return httpx.Response(200, json=[r for r in self.items if not selected or r['shopping_list_id'] == int(selected)])
+                records = self.items
+                for query in request.url.params.get_list('query[]'):
+                    if query.startswith('shopping_list_id='):
+                        records = [r for r in records if r['shopping_list_id'] == int(query.removeprefix('shopping_list_id='))]
+                    elif query.startswith('product_id='):
+                        records = [r for r in records if str(r.get('product_id') or '') == query.removeprefix('product_id=')]
+                return httpx.Response(200, json=records)
             if request.method == 'POST':
                 record = dict(payload, id=self.next_id)
                 self.next_id += 1
@@ -169,8 +236,13 @@ class MockGrocy:
                 return httpx.Response(204)
             return httpx.Response(200, json=record) if record else httpx.Response(404)
         if path == 'objects/recipes_pos' and request.method == 'GET':
-            selected = request.url.params.get('query[]', '').removeprefix('recipe_id=')
-            return httpx.Response(200, json=[r for r in self.recipe_positions if not selected or str(r.get('recipe_id')) == selected])
+            records = self.recipe_positions
+            for query in request.url.params.get_list('query[]'):
+                if query.startswith('recipe_id='):
+                    records = [r for r in records if str(r.get('recipe_id')) == query.removeprefix('recipe_id=')]
+                elif query.startswith('product_id='):
+                    records = [r for r in records if str(r.get('product_id')) == query.removeprefix('product_id=')]
+            return httpx.Response(200, json=records)
         if path.startswith('objects/recipes_pos/') and request.method in ('GET', 'PUT', 'DELETE'):
             identifier = path.split('/')[-1]
             record = next((r for r in self.recipe_positions if str(r.get('id')) == identifier), None)

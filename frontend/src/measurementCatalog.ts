@@ -25,10 +25,12 @@ export interface NewMeasurement {
 
 export class MeasurementError extends Error {
   uncertain: boolean
+  unitId?: number
 
-  constructor(message: string, uncertain = false) {
+  constructor(message: string, uncertain = false, unitId?: number) {
     super(message)
     this.uncertain = uncertain
+    this.unitId = unitId
   }
 }
 
@@ -47,8 +49,11 @@ export async function createMeasurement(entry: NewMeasurement): Promise<Measurem
       body: JSON.stringify(entry),
     })
     if (response.status === 409) {
-      const data = await response.json()
-      if (data?.detail?.code === 'duplicate') throw new MeasurementError('That measurement already exists. Select it from the list.')
+      const data = await response.json().catch(() => null)
+      if (data?.detail?.code === 'duplicate') {
+        const unitId = Number.isSafeInteger(data.detail.unit_id) && data.detail.unit_id > 0 ? data.detail.unit_id : undefined
+        throw new MeasurementError('That measurement already exists. Select it from the list.', false, unitId)
+      }
     }
     if (response.status === 422) throw new MeasurementError('Check the singular and plural names.')
     if (!response.ok) throw new MeasurementError(uncertain, true)

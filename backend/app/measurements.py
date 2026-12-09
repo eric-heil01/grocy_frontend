@@ -179,6 +179,17 @@ class ProductMeasurements(BaseModel):
         return option
 
 
+class MeasurementPreview(BaseModel):
+    stock_amount: str
+    stock_unit_id: int
+    unit_id: int
+    fingerprint: str
+
+
+class StandardFactor(BaseModel):
+    factor: str | None
+
+
 def matches_real(stored, rational):
     # Grocy's SQLite-generated reciprocal may be serialized with 15 significant digits.
     # Compare transport forms of the exact reciprocal, never round a transaction to fit.
@@ -260,7 +271,7 @@ class MeasurementService:
 
     async def raw_product(self, product_id):
         product = await self.client.get(f"objects/products/{product_id}")
-        if identifier(product["id"]) != product_id:
+        if not isinstance(product, dict) or identifier(product["id"]) != product_id:
             raise ValueError("Unexpected product")
         return product
 
