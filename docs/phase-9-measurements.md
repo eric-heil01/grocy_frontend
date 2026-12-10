@@ -62,3 +62,11 @@ Real-Grocy integration for Phase 9D and Phase 9E1 is **UNVERIFIED** against a li
 - **Independent product requirement for purchase setup:** Additive purchase measurement setup refuses products with tare weight handling, `no_own_stock`, parent/child product relationships, barcodes, differing consume/price units, or existing recipe/shopping rows using non-stock units.
 - **No unit editing/deletion or purchase unit reassignment:** Changing an existing product's stock unit or reassigning an already-different purchase unit must be done in Grocy.
 - **Phase 9E2 deferred:** Recipe ingredient measurement conversions, recipe creation/editing alternate units, and shopping-queue alternate units are out of scope for Milestone 2 and not started.
+
+## Phase 9 stabilization
+
+- All four Playwright failure snapshots showed the setup form and the expected pack or Pound option. The exact label-text lookup included nested option text. The browser tests now select the setup, grocery and inventory comboboxes by their exact accessible names.
+- Inventory now keeps the selected unit with the entered quantity when switching activities. The browser scenario leaves and reopens an addition of two packs, checks its 12-bottle preview and confirms the resulting stock after purchase and use.
+- Returning to product details now preserves an uncertain purchase setup until a status check. Only a completed save response counts as success. Regression cases cover an unapplied write, a saved conversion with a failed read-back, and incomplete save responses. The browser test checks for exactly one conversion creation and one product update.
+- On Original TRMNL, upcoming titles fit one line. The rendering spec checks literal HTML-like text, absence of injected elements, and the ellipsis on a separate long note. Dinner notes remain private by default.
+- Source review traced canonical amounts through grocery and inventory writes, including server-side fingerprint, direction and exact-quantity checks. Unsupported Grocy versions retain the stock-unit path. GitHub Actions validation is pending for both browser sizes and TRMNL displays. Real-Grocy compatibility remains **UNVERIFIED**.

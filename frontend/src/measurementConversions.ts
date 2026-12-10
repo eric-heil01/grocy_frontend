@@ -222,17 +222,16 @@ function parsePurchaseReview(data: unknown, productId: number, write: boolean): 
     )
   }
   const review = data as Record<string, unknown>
-  if (
-    (review.state !== 'needs_conversion' && review.state !== 'conversion_exists' && review.state !== 'complete') ||
-    !isProductDetails(review.product, productId)
-  ) {
+  const state = review.state
+  const validState = state === 'complete' || (!write && (state === 'needs_conversion' || state === 'conversion_exists'))
+  if (!validState || !isProductDetails(review.product, productId)) {
     throw new ConversionError(
       write ? uncertainMessage : 'Could not verify the purchase measurement right now. Refresh products and try again.',
       write ? 'uncertain' : 'unavailable',
       write,
     )
   }
-  return { state: review.state, product: review.product }
+  return { state, product: review.product }
 }
 
 async function handlePurchaseFailure(response: Response, write: boolean): Promise<never> {

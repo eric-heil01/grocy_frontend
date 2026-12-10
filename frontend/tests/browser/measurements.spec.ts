@@ -67,7 +67,7 @@ test('Phase 9E1: configures purchase measurement and uses canonical stock amount
   await details(page).getByRole('button', { name: 'Set up purchase measurement', exact: true }).click()
 
   const setup = page.getByRole('region', { name: 'Purchase measurement setup', exact: true })
-  await setup.getByLabel('Purchase measurement', { exact: true }).selectOption('6')
+  await setup.getByRole('combobox', { name: 'Purchase measurement', exact: true }).selectOption('6')
   await setup.getByLabel('How many bottle in 1 pack?').fill('6')
   await setup.getByRole('button', { name: 'Review purchase measurement', exact: true }).click()
 
@@ -93,7 +93,7 @@ test('Phase 9E1: configures purchase measurement and uses canonical stock amount
   const add = page.getByRole('region', { name: 'Add an item' })
   await add.getByLabel('Find a product').fill('Tea')
   await add.getByRole('button', { name: 'Tea bottle', exact: true }).click()
-  await add.getByLabel('Measurement', { exact: true }).selectOption('6')
+  await add.getByRole('combobox', { name: 'Measurement', exact: true }).selectOption('6')
   await add.getByLabel(/^Quantity/).fill('2')
   await expect(add.getByText('Inventory quantity: 12 bottle')).toBeVisible()
   await add.getByRole('button', { name: 'Add to list', exact: true }).click()
@@ -111,8 +111,13 @@ test('Phase 9E1: configures purchase measurement and uses canonical stock amount
   await page.getByRole('button', { name: 'I bought some', exact: true }).click()
   await page.getByLabel('Find a product', { exact: true }).fill('Tea')
   await page.getByRole('list', { name: 'Product results' }).getByRole('button', { name: 'Tea', exact: false }).click()
-  await page.getByLabel('Measurement', { exact: true }).selectOption('6')
+  const inventoryUnit = page.getByRole('combobox', { name: 'Measurement', exact: true })
+  await inventoryUnit.selectOption('6')
   await page.getByLabel(/^Quantity bought/).fill('2')
+  await expect(page.getByText('Inventory quantity: 12 bottle')).toBeVisible()
+  await page.getByRole('button', { name: 'Back to inventory', exact: true }).click()
+  await page.getByRole('button', { name: 'I bought some', exact: true }).click()
+  await expect(inventoryUnit).toHaveValue('6')
   await expect(page.getByText('Inventory quantity: 12 bottle')).toBeVisible()
   await page.getByLabel('Where will you keep it?').selectOption('2')
   await page.getByLabel('This has no expiry date', { exact: true }).check()
@@ -126,7 +131,7 @@ test('Phase 9E1: configures purchase measurement and uses canonical stock amount
   await page.getByRole('button', { name: 'I used some', exact: true }).click()
   await page.getByLabel('Which product did you use?').selectOption('11')
   await page.getByRole('radio', { name: /Cupboard/i }).check()
-  await page.getByLabel('Measurement', { exact: true }).selectOption('6')
+  await inventoryUnit.selectOption('6')
   await page.getByLabel(/^Quantity used/).fill('1')
   await expect(page.getByText('Inventory quantity: 6 bottle')).toBeVisible()
   await page.getByRole('button', { name: 'Review use', exact: true }).click()
@@ -146,22 +151,27 @@ test('Phase 9E1: auto-fills standard preset ratios and recovers safely after an 
   const pound = await (
     await request.post('/api/measurements', { data: { name: 'Pound', name_plural: 'Pounds', preset: 'pound' } })
   ).json()
-  await request.post('/api/product-catalog', { data: { name: 'Flour', unit_id: ounce.id, location_id: 2 } })
+  const flour = await (
+    await request.post('/api/product-catalog', { data: { name: 'Flour', unit_id: ounce.id, location_id: 2 } })
+  ).json()
 
   await page.goto('/#products')
   await browse(page).getByRole('button', { name: 'Flour', exact: false }).click()
   await details(page).getByRole('button', { name: 'Set up purchase measurement', exact: true }).click()
 
   const setup = page.getByRole('region', { name: 'Purchase measurement setup', exact: true })
-  await setup.getByLabel('Purchase measurement', { exact: true }).selectOption(String(pound.id))
+  await setup.getByRole('combobox', { name: 'Purchase measurement', exact: true }).selectOption(String(pound.id))
   await expect(setup.getByLabel('How many Ounce in 1 Pound?')).toHaveValue('16')
   await expect(setup).toContainText('Standard measurement ratio: 1 Pound = 16 Ounce.')
 
   await setup.getByRole('button', { name: 'Review purchase measurement', exact: true }).click()
-  // Trigger an upstream write failure on the conversion POST to verify uncertain-write recovery.
+  const writes = async () => (await state(page)).requests.filter(([method]: string[]) => method !== 'GET')
+  const initialWrites = await writes()
+  // The first attempt fails before MockGrocy applies the conversion.
   expect((await request.post('/_test/failure/write')).ok()).toBeTruthy()
   await setup.getByRole('button', { name: 'Confirm purchase measurement', exact: true }).click()
   await expect(setup.getByRole('button', { name: 'Check saved status', exact: true })).toBeVisible()
+  await setup.getByRole('button', { name: 'Return to product', exact: true }).click()
 
   // Recovery lock persists across reload and lets the user verify state without retrying blindly.
   await page.reload()
@@ -170,7 +180,21 @@ test('Phase 9E1: auto-fills standard preset ratios and recovers safely after an 
   await expect(setup.getByRole('button', { name: 'Check saved status', exact: true })).toBeVisible()
   await setup.getByRole('button', { name: 'Check saved status', exact: true }).click()
   await expect(setup.getByRole('button', { name: 'Confirm purchase measurement', exact: true })).toBeVisible()
+  expect(await writes()).toEqual(initialWrites)
+  // This time the conversion is saved, but its read-back fails before the product update.
+  expect((await request.post('/_test/failure/reload')).ok()).toBeTruthy()
+  await setup.getByRole('button', { name: 'Confirm purchase measurement', exact: true }).click()
+  await setup.getByRole('button', { name: 'Check saved status', exact: true }).click()
+  await expect(setup).toContainText('A matching conversion already exists')
+  const conversionWrite = ['POST', 'objects/quantity_unit_conversions', {
+    product_id: flour.id, from_qu_id: pound.id, to_qu_id: ounce.id, factor: 16,
+  }]
+  expect((await writes()).slice(initialWrites.length)).toEqual([conversionWrite])
   await setup.getByRole('button', { name: 'Confirm purchase measurement', exact: true }).click()
   await expect(details(page)).toContainText('Usually bought in: Pound')
   await expect(details(page)).toContainText('1 Pound = 16 Ounce')
+  expect((await writes()).slice(initialWrites.length)).toEqual([
+    conversionWrite,
+    ['PUT', `objects/products/${flour.id}`, { qu_id_purchase: pound.id }],
+  ])
 })

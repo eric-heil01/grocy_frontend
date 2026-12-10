@@ -117,8 +117,8 @@ trmnl/trmnlp@sha256:11d5b54740daf399155d7c2dbbecc4085a021c818de5b677fcac5df2e60c
 - **Schema-v1 fail-closed validation:** both `backend/app/trmnl_projection.py` (`validate_trmnl_projection` / `serialize_trmnl_projection`) and `trmnl/src/full.liquid` validate section invariants before rendering or publishing.
 - **No fabricated timestamps:** `updated_at` must be a valid timezone-aware ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ` or `YYYY-MM-DDTHH:MM:SS±HH:MM`) with valid date/time ranges; otherwise the footer omits the “Updated …” timestamp completely.
 - **No invented zeros:** missing, `null`, negative, non-integer, or contradictory grocery/low-stock counts when `status` claims `available` (or `empty`) render as **Unavailable**, preserving the distinction between truly empty (`0`) and unavailable.
-- **Escaping and clamping:** every projected string is printed with Liquid's `escape`; long text is truncated to 32 characters by the projector and clamped with `data-clamp` in the view; list loops are bounded (`limit: 3`, `limit: 2`).
-- **Privacy:** free-text dinner notes are withheld by the projector and arrive only as `Dinner note (hidden)`.
+- Liquid escapes each projected label. The projector limits names to 32 characters. Upcoming dinner titles also use `data-clamp="1"`, so a label that fits the payload can still end in an ellipsis on screen. The view limits tonight to three dinners and each upcoming day to two.
+- Free-text dinner notes appear as `Dinner note (hidden)` by default. With `TRMNL_INCLUDE_DINNER_NOTES=true`, the view displays them as escaped text under the same layout limits.
 - **Pixel alignment:** the upcoming row uses `gap--none` + `pr--16` so all three columns start on whole pixels on 1-bit screens.
 
 ## Refresh configuration (three distinct mechanisms)

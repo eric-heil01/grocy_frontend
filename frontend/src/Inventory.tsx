@@ -204,7 +204,6 @@ export default function Inventory({
 
   function open(action: 'browse' | 'add' | 'consume') {
     if (pending.current || productBusy) return
-    if (action !== mode) setMeasurementDraft(null)
     setMode(action)
     setReview(null)
     if (action !== 'browse') requestAnimationFrame(() => formHeading.current?.focus())

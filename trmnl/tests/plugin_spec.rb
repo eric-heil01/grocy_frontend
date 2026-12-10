@@ -71,9 +71,10 @@ RSpec.describe 'Pantrybox' do
     expect(screen).to have_no_leaked_text
     expect(screen).to have_css('.title', exact_text: 'Dinner at Amilias')
     expect(screen).to have_css('.title', exact_text: 'Garden salad')
-    expect(screen).to have_text('<b>Pizza</b> & "movie" <script>')
+    expect(screen).to have_text('<b>Pizza</b> & "movie"')
     expect(screen).to have_no_css('.layout b')
     expect(screen).to have_no_css('.layout script')
+    expect(screen).to have_css('.title', exact_text: 'Leftovers from the wee...')
     expect(screen).to have_css('.title', exact_text: 'Takeout')
     expect(screen).to have_no_text('Dinner note (hidden)')
   end

@@ -314,11 +314,7 @@ export default function PurchaseMeasurementSetup({
               type="button"
               className="btn-sm"
               disabled={busy}
-              onClick={() => {
-                clearSessionDraft(key)
-                setPendingRecovery(null)
-                onCancel()
-              }}
+              onClick={onCancel}
             >
               Return to product
             </button>

@@ -129,6 +129,11 @@ test('reviewPurchaseMeasurement and savePurchaseMeasurement enforce contract and
   assert.equal(calls[1][0], '/api/product-catalog/11/purchase-measurement')
   assert.deepEqual(JSON.parse(calls[1][1].body), change)
 
+  for (const state of ['needs_conversion', 'conversion_exists']) {
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ state, product }))
+    await assert.rejects(savePurchaseMeasurement(11, change), error => error instanceof ConversionError && error.uncertain)
+  }
+
   const failFetch = t.mock.method(globalThis, 'fetch', async () => new Response('SECRET', { status: 502 }))
   await assert.rejects(
     savePurchaseMeasurement(11, change),
