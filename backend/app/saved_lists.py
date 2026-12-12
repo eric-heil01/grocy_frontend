@@ -1,0 +1,616 @@
+"""Transactional SQLite persistence and read-only Grocy hydration for saved lists."""
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+import sqlite3
+from typing import NoReturn
+import uuid
+
+from fastapi import HTTPException
+import httpx
+
+from app.dashboard import done_flag, optional_id, rows
+from app.database import (
+    DatabaseError,
+    configured_db_path,
+    ensure_ready,
+    open_connection,
+    read_transaction,
+    utc_now,
+    write_transaction,
+)
+from app.dependencies import grocy_config
+from app.grocy_client import GrocyClient, GrocyUnavailable
+from app.saved_list_models import (
+    SavedListDeleteResult,
+    SavedListDetail,
+    SavedListProduct,
+    SavedListSummary,
+    normalize_list_name,
+)
+
+
+def fail(code: str, message: str, status: int) -> NoReturn:
+    raise HTTPException(status, {"code": code, "message": message})
+
+
+def _validate_stored_list_row(row: sqlite3.Row) -> tuple[str, str, int, str, str]:
+    try:
+        list_id = str(uuid.UUID(str(row["id"])))
+        name = row["name"]
+        revision = row["revision"]
+        created_at = row["created_at"]
+        updated_at = row["updated_at"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise DatabaseError("Corrupt saved_lists row.") from exc
+    if (
+        not isinstance(name, str)
+        or isinstance(revision, bool)
+        or not isinstance(revision, int)
+        or revision < 1
+        or not isinstance(created_at, str)
+        or not isinstance(updated_at, str)
+    ):
+        raise DatabaseError("Corrupt saved_lists row.")
+    return list_id, name, revision, created_at, updated_at
+
+
+def _load_summary(conn: sqlite3.Connection, list_id: str) -> SavedListSummary:
+    row = conn.execute(
+        "SELECT id, name, revision, created_at, updated_at FROM saved_lists WHERE id = ?",
+        (list_id,),
+    ).fetchone()
+    if row is None:
+        fail("not_found", "Saved list not found.", 404)
+    uid, name, revision, created_at, updated_at = _validate_stored_list_row(row)
+    members = conn.execute(
+        """
+        SELECT grocy_product_id
+        FROM saved_list_products
+        WHERE list_id = ?
+        ORDER BY display_position ASC, grocy_product_id ASC
+        """,
+        (list_id,),
+    ).fetchall()
+    product_ids = [int(item["grocy_product_id"]) for item in members]
+    return SavedListSummary(
+        id=uid,
+        name=name,
+        revision=revision,
+        product_ids=product_ids,
+        item_count=len(product_ids),
+        created_at=created_at,
+        updated_at=updated_at,
+    )
+
+
+class SavedListStore:
+    """Synchronous SQLite operations intended to run off the event loop via asyncio.to_thread."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def list_all(self) -> list[SavedListSummary]:
+        try:
+            with open_connection(self.path) as conn:
+                ensure_ready(conn)
+                with read_transaction(conn):
+                    list_rows = conn.execute(
+                        """
+                        SELECT id, name, revision, created_at, updated_at
+                        FROM saved_lists
+                        ORDER BY name_key ASC, id ASC
+                        """
+                    ).fetchall()
+                    member_rows = conn.execute(
+                        """
+                        SELECT list_id, grocy_product_id
+                        FROM saved_list_products
+                        ORDER BY list_id ASC, display_position ASC, grocy_product_id ASC
+                        """
+                    ).fetchall()
+        except (DatabaseError, HTTPException):
+            raise
+        except sqlite3.Error as exc:
+            raise DatabaseError("Could not read saved lists.") from exc
+
+        by_list: dict[str, list[int]] = {}
+        for member in member_rows:
+            by_list.setdefault(str(member["list_id"]), []).append(int(member["grocy_product_id"]))
+
+        result: list[SavedListSummary] = []
+        for row in list_rows:
+            uid, name, revision, created_at, updated_at = _validate_stored_list_row(row)
+            product_ids = by_list.get(uid, [])
+            result.append(
+                SavedListSummary(
+                    id=uid,
+                    name=name,
+                    revision=revision,
+                    product_ids=product_ids,
+                    item_count=len(product_ids),
+                    created_at=created_at,
+                    updated_at=updated_at,
+                )
+            )
+        return result
+
+    def get_raw(self, list_id: str) -> tuple[SavedListSummary, list[tuple[int, int, str]]]:
+        try:
+            with open_connection(self.path) as conn:
+                ensure_ready(conn)
+                with read_transaction(conn):
+                    row = conn.execute(
+                        "SELECT id, name, revision, created_at, updated_at FROM saved_lists WHERE id = ?",
+                        (list_id,),
+                    ).fetchone()
+                    if row is None:
+                        fail("not_found", "Saved list not found.", 404)
+                    uid, name, revision, created_at, updated_at = _validate_stored_list_row(row)
+                    member_rows = conn.execute(
+                        """
+                        SELECT grocy_product_id, display_position, added_at
+                        FROM saved_list_products
+                        WHERE list_id = ?
+                        ORDER BY display_position ASC, grocy_product_id ASC
+                        """,
+                        (list_id,),
+                    ).fetchall()
+        except (DatabaseError, HTTPException):
+            raise
+        except sqlite3.Error as exc:
+            raise DatabaseError("Could not read saved list details.") from exc
+
+        memberships = [
+            (int(item["grocy_product_id"]), int(item["display_position"]), str(item["added_at"]))
+            for item in member_rows
+        ]
+        product_ids = [pid for pid, _, _ in memberships]
+        summary = SavedListSummary(
+            id=uid,
+            name=name,
+            revision=revision,
+            product_ids=product_ids,
+            item_count=len(product_ids),
+            created_at=created_at,
+            updated_at=updated_at,
+        )
+        return summary, memberships
+
+    def create(self, name: str) -> SavedListSummary:
+        list_id = str(uuid.uuid4())
+        key = normalize_list_name(name)
+        now = utc_now()
+        try:
+            with open_connection(self.path) as conn:
+                ensure_ready(conn)
+                with write_transaction(conn):
+                    existing = conn.execute(
+                        "SELECT id FROM saved_lists WHERE name_key = ?",
+                        (key,),
+                    ).fetchone()
+                    if existing is not None:
+                        fail("duplicate", "A saved list with this name already exists.", 409)
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO saved_lists (id, name, name_key, revision, created_at, updated_at)
+                            VALUES (?, ?, ?, 1, ?, ?)
+                            """,
+                            (list_id, name, key, now, now),
+                        )
+                    except sqlite3.IntegrityError:
+                        fail("duplicate", "A saved list with this name already exists.", 409)
+                    return _load_summary(conn, list_id)
+        except (DatabaseError, HTTPException):
+            raise
+        except sqlite3.Error as exc:
+            raise DatabaseError("Could not create saved list.") from exc
+
+    def rename(self, list_id: str, name: str, expected_revision: int) -> SavedListSummary:
+        key = normalize_list_name(name)
+        now = utc_now()
+        try:
+            with open_connection(self.path) as conn:
+                ensure_ready(conn)
+                with write_transaction(conn):
+                    row = conn.execute(
+                        "SELECT id, name, revision FROM saved_lists WHERE id = ?",
+                        (list_id,),
+                    ).fetchone()
+                    if row is None:
+                        fail("not_found", "Saved list not found.", 404)
+                    if row["revision"] != expected_revision:
+                        fail("stale", "This saved list changed. Refresh and review it before renaming.", 409)
+                    if row["name"] == name:
+                        return _load_summary(conn, list_id)
+                    duplicate = conn.execute(
+                        "SELECT id FROM saved_lists WHERE name_key = ? AND id != ?",
+                        (key, list_id),
+                    ).fetchone()
+                    if duplicate is not None:
+                        fail("duplicate", "A saved list with this name already exists.", 409)
+                    try:
+                        cursor = conn.execute(
+                            """
+                            UPDATE saved_lists
+                            SET name = ?, name_key = ?, revision = revision + 1, updated_at = ?
+                            WHERE id = ? AND revision = ?
+                            """,
+                            (name, key, now, list_id, expected_revision),
+                        )
+                    except sqlite3.IntegrityError:
+                        fail("duplicate", "A saved list with this name already exists.", 409)
+                    if cursor.rowcount != 1:
+                        fail("stale", "This saved list changed. Refresh and review it before renaming.", 409)
+                    return _load_summary(conn, list_id)
+        except (DatabaseError, HTTPException):
+            raise
+        except sqlite3.Error as exc:
+            raise DatabaseError("Could not rename saved list.") from exc
+
+    def delete(self, list_id: str, expected_revision: int) -> SavedListDeleteResult:
+        try:
+            with open_connection(self.path) as conn:
+                ensure_ready(conn)
+                with write_transaction(conn):
+                    row = conn.execute(
+                        "SELECT revision FROM saved_lists WHERE id = ?",
+                        (list_id,),
+                    ).fetchone()
+                    if row is None:
+                        fail("not_found", "Saved list not found.", 404)
+                    if row["revision"] != expected_revision:
+                        fail("stale", "This saved list changed. Refresh and review it before deleting.", 409)
+                    cursor = conn.execute(
+                        "DELETE FROM saved_lists WHERE id = ? AND revision = ?",
+                        (list_id, expected_revision),
+                    )
+                    if cursor.rowcount != 1:
+                        fail("stale", "This saved list changed. Refresh and review it before deleting.", 409)
+                    return SavedListDeleteResult(ok=True, id=list_id)
+        except (DatabaseError, HTTPException):
+            raise
+        except sqlite3.Error as exc:
+            raise DatabaseError("Could not delete saved list.") from exc
+
+    def check_can_add_product(self, list_id: str, product_id: int) -> None:
+        try:
+            with open_connection(self.path) as conn:
+                ensure_ready(conn)
+                with read_transaction(conn):
+                    exists = conn.execute(
+                        "SELECT 1 FROM saved_lists WHERE id = ?",
+                        (list_id,),
+                    ).fetchone()
+                    if exists is None:
+                        fail("not_found", "Saved list not found.", 404)
+                    duplicate = conn.execute(
+                        """
+                        SELECT 1 FROM saved_list_products
+                        WHERE list_id = ? AND grocy_product_id = ?
+                        """,
+                        (list_id, product_id),
+                    ).fetchone()
+                    if duplicate is not None:
+                        fail("duplicate", "This product is already in the saved list.", 409)
+        except (DatabaseError, HTTPException):
+            raise
+        except sqlite3.Error as exc:
+            raise DatabaseError("Could not inspect saved list membership.") from exc
+
+    def add_product(self, list_id: str, product_id: int) -> SavedListSummary:
+        now = utc_now()
+        try:
+            with open_connection(self.path) as conn:
+                ensure_ready(conn)
+                with write_transaction(conn):
+                    exists = conn.execute(
+                        "SELECT 1 FROM saved_lists WHERE id = ?",
+                        (list_id,),
+                    ).fetchone()
+                    if exists is None:
+                        fail("not_found", "Saved list not found.", 404)
+                    pos_row = conn.execute(
+                        "SELECT COALESCE(MAX(display_position) + 1, 0) AS next_pos FROM saved_list_products WHERE list_id = ?",
+                        (list_id,),
+                    ).fetchone()
+                    next_pos = int(pos_row["next_pos"])
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO saved_list_products (list_id, grocy_product_id, display_position, added_at)
+                            VALUES (?, ?, ?, ?)
+                            """,
+                            (list_id, product_id, next_pos, now),
+                        )
+                    except sqlite3.IntegrityError:
+                        fail("duplicate", "This product is already in the saved list.", 409)
+                    conn.execute(
+                        "UPDATE saved_lists SET revision = revision + 1, updated_at = ? WHERE id = ?",
+                        (now, list_id),
+                    )
+                    return _load_summary(conn, list_id)
+        except (DatabaseError, HTTPException):
+            raise
+        except sqlite3.Error as exc:
+            raise DatabaseError("Could not add product to saved list.") from exc
+
+    def remove_product(self, list_id: str, product_id: int) -> SavedListSummary:
+        now = utc_now()
+        try:
+            with open_connection(self.path) as conn:
+                ensure_ready(conn)
+                with write_transaction(conn):
+                    exists = conn.execute(
+                        "SELECT 1 FROM saved_lists WHERE id = ?",
+                        (list_id,),
+                    ).fetchone()
+                    if exists is None:
+                        fail("not_found", "Saved list not found.", 404)
+                    cursor = conn.execute(
+                        "DELETE FROM saved_list_products WHERE list_id = ? AND grocy_product_id = ?",
+                        (list_id, product_id),
+                    )
+                    if cursor.rowcount == 0:
+                        fail("membership_not_found", "That product is not in this saved list.", 404)
+                    conn.execute(
+                        "UPDATE saved_lists SET revision = revision + 1, updated_at = ? WHERE id = ?",
+                        (now, list_id),
+                    )
+                    return _load_summary(conn, list_id)
+        except (DatabaseError, HTTPException):
+            raise
+        except sqlite3.Error as exc:
+            raise DatabaseError("Could not remove product from saved list.") from exc
+
+    def reorder(self, list_id: str, product_ids: list[int], expected_revision: int) -> SavedListSummary:
+        now = utc_now()
+        try:
+            with open_connection(self.path) as conn:
+                ensure_ready(conn)
+                with write_transaction(conn):
+                    row = conn.execute(
+                        "SELECT revision FROM saved_lists WHERE id = ?",
+                        (list_id,),
+                    ).fetchone()
+                    if row is None:
+                        fail("not_found", "Saved list not found.", 404)
+                    if row["revision"] != expected_revision:
+                        fail("stale", "This saved list changed. Refresh and review it before reordering.", 409)
+                    current_rows = conn.execute(
+                        """
+                        SELECT grocy_product_id
+                        FROM saved_list_products
+                        WHERE list_id = ?
+                        ORDER BY display_position ASC, grocy_product_id ASC
+                        """,
+                        (list_id,),
+                    ).fetchall()
+                    current_ids = [int(item["grocy_product_id"]) for item in current_rows]
+                    if len(product_ids) != len(current_ids) or set(product_ids) != set(current_ids):
+                        fail("validation", "Reorder must include every current list item exactly once.", 422)
+                    if product_ids == current_ids:
+                        return _load_summary(conn, list_id)
+                    conn.executemany(
+                        """
+                        UPDATE saved_list_products
+                        SET display_position = ?
+                        WHERE list_id = ? AND grocy_product_id = ?
+                        """,
+                        [(position, list_id, pid) for position, pid in enumerate(product_ids)],
+                    )
+                    cursor = conn.execute(
+                        """
+                        UPDATE saved_lists
+                        SET revision = revision + 1, updated_at = ?
+                        WHERE id = ? AND revision = ?
+                        """,
+                        (now, list_id, expected_revision),
+                    )
+                    if cursor.rowcount != 1:
+                        fail("stale", "This saved list changed. Refresh and review it before reordering.", 409)
+                    return _load_summary(conn, list_id)
+        except (DatabaseError, HTTPException):
+            raise
+        except sqlite3.Error as exc:
+            raise DatabaseError("Could not reorder saved list.") from exc
+
+
+class SavedListService:
+    """Async facade coordinating SQLite metadata persistence and read-only Grocy lookups."""
+
+    def __init__(self, write_lock: asyncio.Lock, db_override=None, grocy_transport=None):
+        self.write_lock = write_lock
+        self.db_override = db_override
+        self.grocy_transport = grocy_transport
+
+    def _store(self) -> SavedListStore:
+        try:
+            return SavedListStore(configured_db_path(self.db_override))
+        except DatabaseError:
+            fail(
+                "storage_unavailable",
+                "Saved-list storage is currently unavailable. Other Grocy features remain available.",
+                503,
+            )
+
+    async def _run_read(self, fn, *args):
+        try:
+            return await asyncio.to_thread(fn, *args)
+        except DatabaseError:
+            fail(
+                "storage_unavailable",
+                "Saved-list storage is currently unavailable. Other Grocy features remain available.",
+                503,
+            )
+
+    async def _run_write(self, fn, *args):
+        async with self.write_lock:
+            try:
+                return await asyncio.to_thread(fn, *args)
+            except DatabaseError:
+                fail(
+                    "storage_unavailable",
+                    "Saved-list storage is currently unavailable. Other Grocy features remain available.",
+                    503,
+                )
+
+    @asynccontextmanager
+    async def _grocy_client(self):
+        url, key = grocy_config()
+        options = {"transport": self.grocy_transport} if self.grocy_transport is not None else {}
+        async with httpx.AsyncClient(
+            base_url=f"{url}/api/",
+            headers={"GROCY-API-KEY": key},
+            timeout=10.0,
+            **options,
+        ) as http:
+            yield GrocyClient(http)
+
+    async def _verify_active_grocy_product(self, product_id: int) -> None:
+        try:
+            async with self._grocy_client() as client:
+                record = await client.get(f"objects/products/{product_id}")
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                fail("grocy_unavailable", "Grocy connection is not configured.", 503)
+            raise
+        except GrocyUnavailable as exc:
+            if exc.status_code == 404:
+                fail("product_not_found", "That Grocy product does not exist.", 404)
+            fail(
+                "grocy_unavailable",
+                "Could not verify the product in Grocy. Try again when Grocy is available.",
+                502,
+            )
+
+        if not isinstance(record, dict):
+            fail("grocy_unavailable", "Grocy returned unsupported product data.", 502)
+        try:
+            raw_id = record["id"]
+            if isinstance(raw_id, bool) or int(raw_id) != product_id:
+                raise ValueError("Unexpected product identifier")
+            active = done_flag(record.get("active", 1))
+        except (KeyError, TypeError, ValueError):
+            fail("grocy_unavailable", "Grocy returned unsupported product data.", 502)
+        if not active:
+            fail("inactive_product", "Inactive Grocy products cannot be added to a saved list.", 422)
+
+    async def list_all(self) -> list[SavedListSummary]:
+        store = self._store()
+        return await self._run_read(store.list_all)
+
+    async def create(self, name: str) -> SavedListSummary:
+        store = self._store()
+        return await self._run_write(store.create, name)
+
+    async def detail(self, list_id: str) -> SavedListDetail:
+        store = self._store()
+        summary, memberships = await self._run_read(store.get_raw, list_id)
+        if not memberships:
+            return SavedListDetail(**summary.model_dump(), grocy_available=True, items=[])
+
+        try:
+            async with self._grocy_client() as client:
+                raw_products, raw_units, raw_locations = await asyncio.gather(
+                    client.get("objects/products"),
+                    client.get("objects/quantity_units"),
+                    client.get("objects/locations"),
+                )
+            units = {
+                int(unit["id"]): unit["name"]
+                for unit in rows(raw_units)
+                if isinstance(unit.get("name"), str)
+            }
+            locations = {
+                int(loc["id"]): loc["name"]
+                for loc in rows(raw_locations)
+                if isinstance(loc.get("name"), str)
+            }
+            products_by_id: dict[int, dict] = {}
+            for product in rows(raw_products):
+                pid = int(product["id"])
+                if not isinstance(product.get("name"), str):
+                    raise ValueError("Invalid product name")
+                products_by_id[pid] = product
+        except (HTTPException, GrocyUnavailable, ValueError, TypeError, KeyError):
+            return SavedListDetail(
+                **summary.model_dump(),
+                grocy_available=False,
+                items=[
+                    SavedListProduct(
+                        grocy_product_id=pid,
+                        display_position=pos,
+                        added_at=added_at,
+                        status="unavailable",
+                    )
+                    for pid, pos, added_at in memberships
+                ],
+            )
+
+        items: list[SavedListProduct] = []
+        for pid, pos, added_at in memberships:
+            product = products_by_id.get(pid)
+            if product is None:
+                items.append(
+                    SavedListProduct(
+                        grocy_product_id=pid,
+                        display_position=pos,
+                        added_at=added_at,
+                        status="missing",
+                    )
+                )
+                continue
+            try:
+                active = done_flag(product.get("active", 1))
+            except ValueError:
+                items.append(
+                    SavedListProduct(
+                        grocy_product_id=pid,
+                        display_position=pos,
+                        added_at=added_at,
+                        status="unavailable",
+                    )
+                )
+                continue
+            unit_id = optional_id(product.get("qu_id_stock"))
+            location_id = optional_id(product.get("location_id"))
+            items.append(
+                SavedListProduct(
+                    grocy_product_id=pid,
+                    display_position=pos,
+                    added_at=added_at,
+                    status="active" if active else "inactive",
+                    name=product["name"],
+                    unit_id=unit_id,
+                    unit_name=units.get(unit_id),
+                    location_id=location_id,
+                    location_name=locations.get(location_id),
+                    active=active,
+                )
+            )
+        return SavedListDetail(**summary.model_dump(), grocy_available=True, items=items)
+
+    async def rename(self, list_id: str, name: str, expected_revision: int) -> SavedListSummary:
+        store = self._store()
+        return await self._run_write(store.rename, list_id, name, expected_revision)
+
+    async def delete(self, list_id: str, expected_revision: int) -> SavedListDeleteResult:
+        store = self._store()
+        return await self._run_write(store.delete, list_id, expected_revision)
+
+    async def add_product(self, list_id: str, product_id: int) -> SavedListSummary:
+        store = self._store()
+        # Keep SQLite write transactions closed while awaiting Grocy HTTP I/O.
+        await self._run_read(store.check_can_add_product, list_id, product_id)
+        await self._verify_active_grocy_product(product_id)
+        return await self._run_write(store.add_product, list_id, product_id)
+
+    async def remove_product(self, list_id: str, product_id: int) -> SavedListSummary:
+        store = self._store()
+        return await self._run_write(store.remove_product, list_id, product_id)
+
+    async def reorder(self, list_id: str, product_ids: list[int], expected_revision: int) -> SavedListSummary:
+        store = self._store()
+        return await self._run_write(store.reorder, list_id, product_ids, expected_revision)

@@ -1,6 +1,6 @@
 # Grocy Frontend
 
-A mobile-friendly household dashboard, grocery manager, dinner planner, recipe library, product catalog, and inventory manager for Grocy. Grocy remains the source of truth; no separate database is used. Inventory supports explicit purchased-stock additions and selected-batch consumption, each with review and confirmation. Grocery entries remain separate from inventory purchases, and dinners use existing recipes.
+A mobile-friendly household dashboard, grocery manager, dinner planner, recipe library, product catalog, and inventory manager for Grocy. Grocy remains the authoritative source of truth for household data; a minimal Pantrybox-owned SQLite metadata database stores only saved-list metadata and product ID references. Inventory supports explicit purchased-stock additions and selected-batch consumption, each with review and confirmation. Grocery entries remain separate from inventory purchases, and dinners use existing recipes.
 
 **Recipe library (Phase 6A).** Open **Meals → Browse recipes** to search the full household collection and read servings, ingredients and preparation instructions. You can return to the dinner you were planning with your entries intact. The library uses read-only Grocy requests. Real-Grocy compatibility is **UNVERIFIED**. [API contracts, source mappings and Phase 6B handoff design](docs/phase-6a-recipe-library.md)
 
@@ -11,6 +11,8 @@ A mobile-friendly household dashboard, grocery manager, dinner planner, recipe l
 **TRMNL e-ink dashboard (Phases 8A1–8A3 & opt-in Phase 8B publisher, disabled by default).** `backend/app/trmnl_projection.py` reduces and validates the dashboard into a small, privacy-filtered schema-v1 payload; [`trmnl/`](trmnl/README.md) holds the hardened full-screen Liquid view for the Original TRMNL (800 × 480, initial `refresh_interval: 60`), synthetic fixtures, `trmnlp` lint/render tests, and CI validation; and `backend/app/trmnl_publisher.py` plus [`deploy/systemd/`](deploy/systemd/) provide an opt-in, disabled-by-default one-shot webhook publisher and Ubuntu timer templates. No TRMNL plugin is installed yet and no webhook URL or credential is stored. See [Phase 8B publisher operations](docs/phase-8b-trmnl-publisher.md).
 
 **Household, purchase and recipe measurements (Phases 9D–9E2).** Create shared units in Settings or during product setup. Recipes default to stock units and offer verified direct alternatives with an exact inventory preview. Ingredient checks, reviewed shopping shortages and confirmed batch deductions use stock quantities. Real-Grocy 4.5.0 integration remains **UNVERIFIED**. [Measurement contracts, limits and disposable verification checklist](docs/phase-9-measurements.md).
+
+**Saved-list metadata backend (Phase 9F2A).** Shared household saved lists (reusable product collections) are stored in a minimal Pantrybox-owned SQLite metadata database (`pantrybox.db`, persisted via the `pantrybox_data` Docker volume mounted at `/data`) exposed under `/api/saved-lists`. Grocy remains authoritative for all product, stock, grocery, recipe, and meal data, and existing Grocy backups do **not** include `pantrybox.db`. Frontend saved-list UI and dashboard sections are not yet implemented. See [Phase 9F2A backend & backup operations](docs/phase-9f2a-saved-list-backend.md).
 
 ## Native local development
 
@@ -126,6 +128,15 @@ Set values in `.env.local` for native development or `.env` for Compose. No API 
 | `TRMNL_PUBLISH_ENABLED` | Optional Phase 8B TRMNL publisher opt-in switch (`false` by default; only `true` allows live webhook posts) |
 | `TRMNL_WEBHOOK_URL` | Optional secret HTTPS TRMNL Private Plugin webhook URL (blank by default; never committed) |
 | `TRMNL_TIMEOUT_SECONDS` | Optional TRMNL publisher HTTP timeout in seconds (`1`–`60`, default `10`) |
+| `PANTRYBOX_DB_PATH` | Optional SQLite metadata path for saved lists (default: `/data/pantrybox.db` in Docker on `pantrybox_data`, `backend/data/pantrybox.db` natively) |
+
+### Persistent metadata storage and backups
+
+Docker Compose mounts a persistent named volume (`pantrybox_data:/data`) on the `api` service for Pantrybox's minimal SQLite metadata database (`pantrybox.db`, WAL mode). Existing installations initialize the database automatically on first saved-list access without manual setup.
+
+- **Grocy backups do not include `pantrybox.db`:** Include `pantrybox_data` (or `PANTRYBOX_DB_PATH`) in your backup routine alongside Grocy.
+- **Use SQLite-safe backups:** Never copy an actively written WAL SQLite file with plain `cp`. Stop the `api` container before copying or use SQLite's online backup API (`sqlite3.Connection.backup`), as documented in [Phase 9F2A backup and restore](docs/phase-9f2a-saved-list-backend.md#backup-restore-and-operational-notes).
+- **Single-host local storage:** SQLite WAL assumes a local filesystem on a single host, not NFS/SMB.
 
 Missing/ambiguous dinner configuration displays unavailable rather than an empty dinner. Grocery list IDs and dinner section IDs must match the selected test installation.
 

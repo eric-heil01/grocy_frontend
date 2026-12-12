@@ -1,0 +1,394 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import uuid
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+import httpx
+
+from app.database import (
+    LATEST_SCHEMA_VERSION,
+    UnsupportedSchemaError,
+    initialize_database,
+)
+from app.main import create_app
+from app.saved_lists import SavedListStore
+from mock_grocy import MockGrocy
+
+
+class SavedListTests(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.db_path = Path(self.tmpdir.name) / "pantrybox.db"
+        self.fixture = MockGrocy()
+        self.app = create_app()
+        self.app.state.grocy_transport = httpx.MockTransport(self.fixture)
+        self.client = TestClient(self.app)
+        self.env = patch.dict(
+            os.environ,
+            {
+                "GROCY_URL": "http://mock",
+                "GROCY_API_KEY": "test",
+                "PANTRYBOX_DB_PATH": str(self.db_path),
+            },
+            clear=True,
+        )
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def create_list(self, name="Household essentials"):
+        response = self.client.post("/api/saved-lists", json={"name": name})
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def assert_no_grocy_writes(self):
+        writes = [req for req in self.fixture.requests if req[0] != "GET"]
+        self.assertEqual(writes, [])
+
+    def test_first_start_repeated_init_and_reopen_persistence(self):
+        self.assertFalse(self.db_path.exists())
+        first = initialize_database(self.db_path)
+        self.assertEqual(first, self.db_path)
+        self.assertTrue(self.db_path.exists())
+
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            journal = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            self.assertEqual(journal.lower(), "wal")
+            versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()]
+            self.assertEqual(versions, [LATEST_SCHEMA_VERSION])
+
+        created = self.create_list("Baking supplies")
+        self.assertEqual(
+            self.client.post(f"/api/saved-lists/{created['id']}/products", json={"grocy_product_id": 10}).status_code,
+            201,
+        )
+
+        # Repeated initialization preserves all data and schema records.
+        initialize_database(self.db_path)
+
+        # A fresh app instance reopening the same file sees persisted lists and memberships.
+        reopened_app = create_app()
+        reopened_app.state.grocy_transport = httpx.MockTransport(self.fixture)
+        reopened_client = TestClient(reopened_app)
+        listed = reopened_client.get("/api/saved-lists")
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(listed.headers.get("cache-control"), "no-store")
+        self.assertEqual(len(listed.json()), 1)
+        self.assertEqual(listed.json()[0]["id"], created["id"])
+        self.assertEqual(listed.json()[0]["product_ids"], [10])
+        self.assertEqual(listed.json()[0]["revision"], 2)
+        self.assert_no_grocy_writes()
+
+    def test_uuid_lifecycle_duplicate_names_validation_and_revisions(self):
+        created = self.create_list("Breakfast supplies")
+        parsed_uuid = uuid.UUID(created["id"])
+        self.assertEqual(parsed_uuid.version, 4)
+        self.assertEqual(created["revision"], 1)
+        self.assertEqual(created["product_ids"], [])
+        self.assertEqual(created["item_count"], 0)
+
+        # Normalized duplicates (case, extra spaces, NFKC full-width) are rejected.
+        for dup_name in ("  breakfast   SUPPLIES ", "ＢＲＥＡＫＦＡＳＴ supplies"):
+            dup = self.client.post("/api/saved-lists", json={"name": dup_name})
+            self.assertEqual(dup.status_code, 409, dup_name)
+            self.assertEqual(dup.json()["detail"]["code"], "duplicate")
+
+        # Invalid names, unknown fields, and invalid UUIDs are rejected with 422.
+        for bad in (
+            {"name": "   "},
+            {"name": "Bad\nName"},
+            {"name": "Bad\x00Name"},
+            {"name": "x" * 101},
+            {"name": "Ok", "extra": 1},
+        ):
+            self.assertEqual(self.client.post("/api/saved-lists", json=bad).status_code, 422, bad)
+        self.assertEqual(self.client.get("/api/saved-lists/not-a-uuid").status_code, 422)
+
+        # No-op rename with exact same display name does not increment revision.
+        noop = self.client.patch(
+            f"/api/saved-lists/{created['id']}",
+            json={"name": "Breakfast supplies", "expected_revision": 1},
+        )
+        self.assertEqual(noop.status_code, 200)
+        self.assertEqual(noop.json()["revision"], 1)
+        self.assertEqual(noop.json()["updated_at"], created["updated_at"])
+
+        # Meaningful rename increments revision.
+        renamed = self.client.patch(
+            f"/api/saved-lists/{created['id']}",
+            json={"name": "Morning staples", "expected_revision": 1},
+        )
+        self.assertEqual(renamed.status_code, 200)
+        self.assertEqual(renamed.json()["name"], "Morning staples")
+        self.assertEqual(renamed.json()["revision"], 2)
+
+        # Stale revision rejected on rename and delete.
+        stale_rename = self.client.patch(
+            f"/api/saved-lists/{created['id']}",
+            json={"name": "Other", "expected_revision": 1},
+        )
+        self.assertEqual(stale_rename.status_code, 409)
+        self.assertEqual(stale_rename.json()["detail"]["code"], "stale")
+
+        stale_delete = self.client.delete(f"/api/saved-lists/{created['id']}", params={"expected_revision": 1})
+        self.assertEqual(stale_delete.status_code, 409)
+        self.assertEqual(stale_delete.json()["detail"]["code"], "stale")
+
+        # Missing expected_revision on delete rejected with 422.
+        self.assertEqual(self.client.delete(f"/api/saved-lists/{created['id']}").status_code, 422)
+
+        # Valid delete removes list.
+        deleted = self.client.delete(f"/api/saved-lists/{created['id']}", params={"expected_revision": 2})
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.json(), {"ok": True, "id": created["id"]})
+        self.assertEqual(self.client.get(f"/api/saved-lists/{created['id']}").status_code, 404)
+        self.assert_no_grocy_writes()
+
+    def test_many_to_many_memberships_cascade_and_grocy_independent_deletion(self):
+        list_a = self.create_list("Essentials")
+        list_b = self.create_list("Morning")
+
+        # Same product (Milk=10) can belong to multiple lists; Tea=11 added to list A too.
+        r1 = self.client.post(f"/api/saved-lists/{list_a['id']}/products", json={"grocy_product_id": 10})
+        self.assertEqual(r1.status_code, 201)
+        self.assertEqual(r1.json()["revision"], 2)
+        self.assertEqual(r1.json()["product_ids"], [10])
+
+        r2 = self.client.post(f"/api/saved-lists/{list_a['id']}/products", json={"grocy_product_id": 11})
+        self.assertEqual(r2.status_code, 201)
+        self.assertEqual(r2.json()["revision"], 3)
+        self.assertEqual(r2.json()["product_ids"], [10, 11])
+
+        r3 = self.client.post(f"/api/saved-lists/{list_b['id']}/products", json={"grocy_product_id": 10})
+        self.assertEqual(r3.status_code, 201)
+        self.assertEqual(r3.json()["revision"], 2)
+
+        # Duplicate membership is rejected cleanly without changing revision.
+        dup = self.client.post(f"/api/saved-lists/{list_a['id']}/products", json={"grocy_product_id": 10})
+        self.assertEqual(dup.status_code, 409)
+        self.assertEqual(dup.json()["detail"]["code"], "duplicate")
+
+        # Individual removal works even when Grocy is completely unavailable.
+        self.fixture.failure = 500
+        removed = self.client.delete(f"/api/saved-lists/{list_a['id']}/products/11")
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(removed.json()["product_ids"], [10])
+        self.assertEqual(removed.json()["revision"], 4)
+
+        # Removing a non-member returns 404.
+        self.assertEqual(self.client.delete(f"/api/saved-lists/{list_a['id']}/products/11").status_code, 404)
+
+        # Deleting list A works while Grocy is down, cascades A's rows only, and keeps list B intact.
+        deleted = self.client.delete(f"/api/saved-lists/{list_a['id']}", params={"expected_revision": 4})
+        self.assertEqual(deleted.status_code, 200)
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            rows = conn.execute("SELECT list_id, grocy_product_id FROM saved_list_products").fetchall()
+        self.assertEqual(rows, [(list_b["id"], 10)])
+        self.assertEqual(len(self.fixture.products), 3)
+        self.assert_no_grocy_writes()
+
+    def test_deterministic_ordering_reorder_validation_and_noop(self):
+        created = self.create_list("Cleaning")
+        self.client.post(f"/api/saved-lists/{created['id']}/products", json={"grocy_product_id": 11})
+        added = self.client.post(f"/api/saved-lists/{created['id']}/products", json={"grocy_product_id": 10}).json()
+        self.assertEqual(added["product_ids"], [11, 10])
+        self.assertEqual(added["revision"], 3)
+
+        # Invalid reorders: missing ID, unexpected ID, duplicate ID, stale revision.
+        for bad_ids in ([11], [11, 10, 99], [11, 11], []):
+            res = self.client.put(
+                f"/api/saved-lists/{created['id']}/order",
+                json={"product_ids": bad_ids, "expected_revision": 3},
+            )
+            self.assertEqual(res.status_code, 422, bad_ids)
+
+        stale = self.client.put(
+            f"/api/saved-lists/{created['id']}/order",
+            json={"product_ids": [10, 11], "expected_revision": 2},
+        )
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()["detail"]["code"], "stale")
+
+        # No-op reorder preserves revision.
+        noop = self.client.put(
+            f"/api/saved-lists/{created['id']}/order",
+            json={"product_ids": [11, 10], "expected_revision": 3},
+        )
+        self.assertEqual(noop.status_code, 200)
+        self.assertEqual(noop.json()["revision"], 3)
+
+        # Actual reorder updates positions deterministically and increments revision.
+        reordered = self.client.put(
+            f"/api/saved-lists/{created['id']}/order",
+            json={"product_ids": [10, 11], "expected_revision": 3},
+        )
+        self.assertEqual(reordered.status_code, 200)
+        self.assertEqual(reordered.json()["product_ids"], [10, 11])
+        self.assertEqual(reordered.json()["revision"], 4)
+
+        detail = self.client.get(f"/api/saved-lists/{created['id']}").json()
+        self.assertEqual([item["grocy_product_id"] for item in detail["items"]], [10, 11])
+        self.assertEqual([item["display_position"] for item in detail["items"]], [0, 1])
+        self.assert_no_grocy_writes()
+
+    def test_product_verification_and_hydration_states(self):
+        created = self.create_list("Pantry check")
+        list_id = created["id"]
+
+        # Reject missing Grocy product (404) and inactive Grocy product (422).
+        missing_add = self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 999})
+        self.assertEqual(missing_add.status_code, 404)
+        self.assertEqual(missing_add.json()["detail"]["code"], "product_not_found")
+
+        inactive_add = self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 12})
+        self.assertEqual(inactive_add.status_code, 422)
+        self.assertEqual(inactive_add.json()["detail"]["code"], "inactive_product")
+
+        # Reject unverified addition when Grocy is unreachable.
+        self.fixture.failure = "timeout"
+        down_add = self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 10})
+        self.assertEqual(down_add.status_code, 502)
+        self.assertNotIn("SECRET", down_add.text)
+        self.fixture.failure = None
+
+        # Add Milk (10) and Tea (11) while active.
+        self.assertEqual(
+            self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 10}).status_code, 201
+        )
+        self.assertEqual(
+            self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 11}).status_code, 201
+        )
+        # Simulate Tea becoming inactive and an existing reference (999) whose product was deleted in Grocy.
+        self.fixture.products[1]["active"] = "0"
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.execute(
+                "INSERT INTO saved_list_products (list_id, grocy_product_id, display_position, added_at) VALUES (?, ?, ?, ?)",
+                (list_id, 999, 2, "2026-01-01T00:00:00Z"),
+            )
+            conn.commit()
+
+        before_reads = len(self.fixture.requests)
+        detail = self.client.get(f"/api/saved-lists/{list_id}")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        body = detail.json()
+        self.assertTrue(body["grocy_available"])
+        self.assertEqual(
+            [(item["grocy_product_id"], item["status"], item["name"]) for item in body["items"]],
+            [
+                (10, "active", "Milk"),
+                (11, "inactive", "Tea"),
+                (999, "missing", None),
+            ],
+        )
+        # Catalog hydration uses bulk reads rather than per-product calls.
+        new_paths = [p for _, p, _ in self.fixture.requests[before_reads:]]
+        self.assertEqual(set(new_paths), {"objects/products", "objects/quantity_units", "objects/locations"})
+        self.assertEqual(len(new_paths), 3)
+
+        # When Grocy is unavailable, list metadata & memberships are preserved with status="unavailable".
+        self.fixture.failure = 500
+        degraded = self.client.get(f"/api/saved-lists/{list_id}")
+        self.assertEqual(degraded.status_code, 200)
+        degraded_body = degraded.json()
+        self.assertFalse(degraded_body["grocy_available"])
+        self.assertEqual(degraded_body["product_ids"], [10, 11, 999])
+        self.assertEqual([item["status"] for item in degraded_body["items"]], ["unavailable", "unavailable", "unavailable"])
+        self.assert_no_grocy_writes()
+
+    def test_concurrent_updates_preserve_sqlite_integrity(self):
+        created = self.create_list("Shared list")
+        list_id = created["id"]
+        store = SavedListStore(self.db_path)
+
+        # Two concurrent renames with the same expected_revision: exactly one succeeds, one gets 409 stale.
+        barrier = threading.Barrier(2)
+
+        def run_rename(new_name):
+            barrier.wait()
+            try:
+                return ("ok", store.rename(list_id, new_name, 1))
+            except HTTPException as exc:
+                return ("err", exc.status_code, exc.detail["code"])
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(run_rename, "Alpha")
+            f2 = pool.submit(run_rename, "Beta")
+            outcomes = [f1.result(), f2.result()]
+        self.assertEqual(sum(1 for o in outcomes if o[0] == "ok"), 1)
+        self.assertEqual(sum(1 for o in outcomes if o == ("err", 409, "stale")), 1)
+
+        # Two concurrent duplicate adds of the same product: one succeeds, one gets 409 duplicate.
+        barrier2 = threading.Barrier(2)
+
+        def run_add(pid):
+            barrier2.wait()
+            try:
+                return ("ok", store.add_product(list_id, pid))
+            except HTTPException as exc:
+                return ("err", exc.status_code, exc.detail["code"])
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a1 = pool.submit(run_add, 10)
+            a2 = pool.submit(run_add, 10)
+            add_outcomes = [a1.result(), a2.result()]
+        self.assertEqual(sum(1 for o in add_outcomes if o[0] == "ok"), 1)
+        self.assertEqual(sum(1 for o in add_outcomes if o == ("err", 409, "duplicate")), 1)
+
+        # Two concurrent adds of distinct products: both succeed without overwriting each other.
+        barrier3 = threading.Barrier(2)
+
+        def run_distinct(pid):
+            barrier3.wait()
+            return store.add_product(list_id, pid)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            d1 = pool.submit(run_distinct, 11)
+            d2 = pool.submit(run_distinct, 12)
+            d1.result()
+            d2.result()
+
+        final = store.list_all()[0]
+        self.assertEqual(set(final.product_ids), {10, 11, 12})
+        self.assertEqual(final.item_count, 3)
+
+    def test_database_unavailability_and_unsupported_schema_isolate_failures(self):
+        # 1. Invalid path (points to a directory) -> sanitized 503; unrelated routes still succeed.
+        with patch.dict(os.environ, {"PANTRYBOX_DB_PATH": self.tmpdir.name}):
+            failed = self.client.get("/api/saved-lists")
+            self.assertEqual(failed.status_code, 503)
+            self.assertEqual(failed.json()["detail"]["code"], "storage_unavailable")
+            self.assertNotIn(self.tmpdir.name, failed.text)
+            self.assertEqual(self.client.get("/health").status_code, 200)
+            self.assertEqual(self.client.get("/api/shopping-lists").status_code, 200)
+
+        # 2. :memory: path is rejected (never silently falls back to ephemeral in-memory DB).
+        with patch.dict(os.environ, {"PANTRYBOX_DB_PATH": ":memory:"}):
+            self.assertEqual(self.client.get("/api/saved-lists").status_code, 503)
+
+        # 3. Unsupported newer schema version returns 503 and leaves the database untouched on disk.
+        newer_db = Path(self.tmpdir.name) / "future.db"
+        with closing(sqlite3.connect(newer_db)) as conn:
+            conn.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL)")
+            conn.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (99, '2030-01-01T00:00:00Z')")
+            conn.commit()
+        before_bytes = newer_db.read_bytes()
+
+        with self.assertRaises(UnsupportedSchemaError):
+            initialize_database(newer_db)
+
+        with patch.dict(os.environ, {"PANTRYBOX_DB_PATH": str(newer_db)}):
+            res = self.client.get("/api/saved-lists")
+            self.assertEqual(res.status_code, 503)
+            self.assertEqual(res.json()["detail"]["code"], "storage_unavailable")
+            self.assertEqual(self.client.get("/api/product-catalog").status_code, 200)
+
+        self.assertEqual(newer_db.read_bytes(), before_bytes)
+        self.assert_no_grocy_writes()

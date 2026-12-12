@@ -4,6 +4,10 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      PANTRYBOX_DB_PATH: ${PANTRYBOX_DB_PATH:-/data/pantrybox.db}
+    volumes:
+      - pantrybox_data:/data
     # Reach a Grocy port published on the Docker host (including Linux Engine).
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -15,3 +19,6 @@ services:
       - api
     ports:
       - "127.0.0.1:8088:80"
+
+volumes:
+  pantrybox_data:

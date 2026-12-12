@@ -229,3 +229,10 @@ dist/
 !.env.docker.example
 frontend/playwright-report/
 frontend/test-results/
+
+# Local Pantrybox SQLite metadata database and WAL runtime files
+backend/data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
