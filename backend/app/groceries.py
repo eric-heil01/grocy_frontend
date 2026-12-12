@@ -109,6 +109,9 @@ class GroceryService:
             if entry.expected_unit_id is not None and entry.expected_unit_id != unit_id:
                 raise HTTPException(409, "The product's stock unit changed.")
             payload["qu_id"] = unit_id
+            if entry.recipe_review:
+                await entry.recipe_review.verify(self.client, entry.product_id, unit_id, entry.amount,
+                                                 shortage=entry.recipe_review.shortage)
             if entry.measurement:
                 await entry.measurement.verify(self.client, product, unit_id, entry.amount, purchase=True)
                 payload["qu_id"] = entry.measurement.unit_id

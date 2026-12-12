@@ -18,6 +18,7 @@ export interface QueueItem {
   unitName: string | null
   /** Exact shortage text and its numeric suggestion in stock units. */
   shortage: string
+  measurementVersion?: string
   suggested: number
   amount: string
   note: string
@@ -152,6 +153,7 @@ export function buildItems(queue: ShoppingQueue, eligible: Candidate[], selected
   const added = eligible.filter(c => selected.includes(c.productId) && !completed.some(i => i.productId === c.productId))
     .map(c => queue.items.find(i => i.productId === c.productId) ?? {
       productId: c.productId, name: c.name, unitId: c.unitId, unitName: c.unitName, shortage: c.shortage,
+      ...(c.row.measurement_version && { measurementVersion: c.row.measurement_version }),
       suggested: c.suggested, amount: String(c.suggested), note: '', status: 'pending' as const, message: '', result: null,
     })
   return { ...queue, selected, step: 'review', items: [...completed, ...added] }
@@ -174,7 +176,7 @@ export function reconcileChanged(queue: ShoppingQueue, eligible: Candidate[]): S
       return { ...item, message }
     }
     changed = true
-    return { ...item, name: now.name, unitId: now.unitId, unitName: now.unitName, shortage: now.shortage, suggested: now.suggested,
+    return { ...item, measurementVersion: now.row.measurement_version ?? undefined, name: now.name, unitId: now.unitId, unitName: now.unitName, shortage: now.shortage, suggested: now.suggested,
       amount: String(now.suggested), status: 'pending' as const, message: 'Refreshed after a product change. Review the quantity before adding.' }
   })
   return changed ? { ...queue, items } : queue
@@ -190,6 +192,7 @@ function restoreItem(value: unknown): QueueItem | null {
   if (!value || typeof value !== 'object') return null
   const v = value as Record<string, unknown>
   const statuses: QueueStatus[] = ['pending', 'changed', 'failed', 'completed']
+  if (v.measurementVersion !== undefined && (typeof v.measurementVersion !== 'string' || !/^[0-9a-f]{64}$/.test(v.measurementVersion))) return null
   if (!isId(v.productId) || !isText(v.name, 300) || !isId(v.unitId) || (v.unitName !== null && !isText(v.unitName, 300)) ||
       !isText(v.shortage, 200) || !validAmount(v.suggested) || !isText(v.amount, 40) || !isText(v.note, 2000) ||
       !statuses.includes(v.status as QueueStatus) || !isText(v.message, 500)) return null
@@ -201,6 +204,7 @@ function restoreItem(value: unknown): QueueItem | null {
   }
   if ((v.status === 'completed') !== (result !== null)) return null
   return { productId: v.productId, name: v.name, unitId: v.unitId, unitName: v.unitName as string | null, shortage: v.shortage,
+    ...(typeof v.measurementVersion === 'string' && { measurementVersion: v.measurementVersion }),
     suggested: v.suggested, amount: v.amount, note: v.note, status: v.status as QueueStatus, message: v.message, result }
 }
 

@@ -1,8 +1,6 @@
-# Phase 9 Milestone 2 — Household Measurements (9D) & Purchase Measurements (9E1)
+# Phase 9 Milestone 2 — Household, purchase and recipe measurements
 
-Phase 9 Milestone 2 introduces household measurement creation (**Phase 9D**) and additive, verified purchase measurement setup and usage across product management, inventory, and groceries (**Phase 9E1**). Grocy remains the sole source of truth, stock quantities remain stored in each product's canonical stock unit, and **Phase 9E2 (recipe measurement conversions)** is intentionally not started.
-
-Real-Grocy integration for Phase 9D and Phase 9E1 is **UNVERIFIED** against a live Grocy 4.5.0 instance; all automated tests run exclusively against the in-memory `MockGrocy` fixture.
+Pantrybox uses Grocy's household quantity units and verified direct relationships for purchases, inventory and normal recipe ingredients. Grocy remains the sole source of truth. Phase 9E2 is implemented in the working tree. GitHub Actions validation is pending and real-Grocy 4.5.0 integration remains **UNVERIFIED**.
 
 ## Phase 9D — Household measurement management
 
@@ -61,7 +59,28 @@ Real-Grocy integration for Phase 9D and Phase 9E1 is **UNVERIFIED** against a li
 - **Direct conversions only:** Indirect/chained conversion paths (`path != "/from/to/"`), unclassified global conversions, non-standard 1:1 conversions, and inconsistent forward/reverse factors are intentionally excluded.
 - **Independent product requirement for purchase setup:** Additive purchase measurement setup refuses products with tare weight handling, `no_own_stock`, parent/child product relationships, barcodes, differing consume/price units, or existing recipe/shopping rows using non-stock units.
 - **No unit editing/deletion or purchase unit reassignment:** Changing an existing product's stock unit or reassigning an already-different purchase unit must be done in Grocy.
-- **Phase 9E2 deferred:** Recipe ingredient measurement conversions, recipe creation/editing alternate units, and shopping-queue alternate units are out of scope for Milestone 2 and not started.
+
+## Phase 9E2 — Recipe measurements
+
+**Native quantity semantics.** In Grocy 4.5.0 the normal recipe form uses the stock unit as its destination. The amount picker converts the entered display amount into the hidden `amount` field. The form removes `display_amount` before its object POST or PUT and saves the selected unit in `qu_id`. The edit form reopens with that same stored amount and preferred ID. Single-unit stock checking instead allows arbitrary units with factor one and requires manual review. [Recipe position form](https://github.com/grocy/grocy/blob/v4.5.0/public/viewjs/recipeposform.js) · [Amount picker](https://github.com/grocy/grocy/blob/v4.5.0/public/viewjs/components/productamountpicker.js) · [Edit form](https://github.com/grocy/grocy/blob/v4.5.0/views/recipeposform.blade.php) · [Generic object API](https://github.com/grocy/grocy/blob/v4.5.0/grocy.openapi.json).
+
+**Creation and editing.** The ingredient contract keeps `unit_id` and `amount` canonical. Optional `measurement` carries the preferred ID, original decimal text and fingerprint. For one pound at 16 ounces per pound, the normal position stores `amount=16` and the pound ID in `qu_id`. The evidence belongs to the preparation or edit ticket. Each affected write resolves current evidence, checks exact arithmetic and reads back the position. Interrupted writes retain their existing receipts and snapshot protections. A changed conversion stops further writes. An untouched optional row is omitted and a name alone still creates a recipe.
+
+**Ingredient entry.** The editor offers verified direct units, including units other than the purchase unit. Changing a selected product or measurement clears its quantity. Draft restoration keeps the decimal text and selected relationship and requests a fresh preview. The product measurement catalog and preview accept `?recipe=true` to exclude parent products and enforce a reversible preferred quantity. On an eligible product, the existing purchase setup can establish a relationship through explicit review. A general editor for additional recipe-only relationships is deferred. Recipe saving never creates a relationship.
+
+**Assessment, shopping and cooking.** Normal positions already contain stock quantities. Pantrybox sums repeated products, scales by requested/base servings and compares against stock. One pound plus four ounces for two servings becomes 40 ounces for four. With 30 ounces available, the queue suggests ten ounces. Verified open grocery entries contribute their stored stock amounts to shopping context. Completed entries are excluded. The queue rechecks the reviewed converted requirement and shortage before the individual addition. Cooking shows exactly representable preferred amounts and the canonical requirement. Inventory reviews the actual amount and selected batch, then rechecks the converted assessment, precision and stock version before consumption.
+
+**Limits.** Nested recipes, variable amounts, linked stock, special stock-check or rounding modes, unavailable stock and unresolved relationships stay in manual review. Exact canonical stock amounts can still be displayed when division into a preferred display unit recurs. Unsupported versions retain stock-unit-only workflows. External Grocy edits can occur between the final preflight and a native write. Object receipts and read-back remain necessary.
+
+**CI coverage.** The Phase 9E1 locator now scopes inventory searches, quantities and previews to the active add/use region. The grocery screen remains mounted and hidden to preserve its draft. Added backend, frontend and desktop/mobile browser scenarios cover native persistence, mixed-unit scaling, precision, stale or interrupted writes, restored drafts, reviewed shopping and batch use. Tests were created or updated but were not executed, as requested. GitHub Actions validation is pending.
+
+### Disposable Grocy 4.5.0 verification before release
+
+1. Use a disposable instance. Record its stock precision and configure a direct 16-ounce/pound relationship. Inspect both raw directions and the resolved paths after setup.
+2. Create a two-serving recipe with one pound and four ounces of the same product. Inspect both position IDs, amounts (16 and 4) and preferred unit IDs. Reopen and edit in both interfaces. Repeat with a recipe-only direct unit and an ingredient-free recipe.
+3. Stock 30 ounces, plan four servings and verify 40 required and ten missing. Confirm one ten-ounce grocery addition to the selected list. Compare existing open and completed entries and stock before and after.
+4. In Cooking Mode select one batch and review a half-pound use. Confirm an eight-ounce deduction, the matching transaction and the remaining batch balance.
+5. Change or remove a disposable relationship between review and confirmation. Check that recipe saves, queue additions and deductions pause. Interrupt a multi-position save and compare IDs before continuing. Check single-unit, nested and precision-limited examples for manual review.
 
 ## Phase 9 stabilization
 

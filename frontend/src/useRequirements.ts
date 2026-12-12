@@ -6,7 +6,7 @@ export interface Requirement {
   product_name: string
   unit_id: number | null
   unit_name: string | null
-  positions: (RecipeIngredient & { stored_amount: string | null; ingredient_group: string | null })[]
+  positions: (RecipeIngredient & { scaled_stock_amount?: string | null; scaled_display_amount?: string | null; stored_amount: string | null; ingredient_group: string | null })[]
   state: 'enough' | 'missing' | 'manual'
   reason: string | null
   required: string | null
@@ -14,6 +14,7 @@ export interface Requirement {
   shortage: string | null
   suggested_amount: number | null
   shopping_amount: string | null
+  measurement_version?: string | null
   shopping_entries: number
 }
 

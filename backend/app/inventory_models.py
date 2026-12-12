@@ -4,7 +4,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 from app.grocery_models import Identifier
 from app.product_models import NamedOption
-from app.reviewed_measurement import ReviewedMeasurement
+from app.reviewed_measurement import RecipeAssessmentReview, ReviewedMeasurement
 
 Amount = Annotated[float, Field(gt=0, le=1_000_000_000, allow_inf_nan=False)]
 Version = Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
@@ -82,4 +82,5 @@ class StockAdd(StockChange):
         return self
 
 class StockConsume(StockChange):
+    recipe_review: RecipeAssessmentReview | None = None
     entry_id: Identifier

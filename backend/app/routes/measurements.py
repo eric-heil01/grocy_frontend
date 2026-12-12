@@ -1,5 +1,6 @@
 from typing import Annotated
 from fastapi import APIRouter, Query, Request
+from app.dashboard import rows
 from app.routes.groceries import Client, PositivePath
 from app.measurements import (
     MeasurementCatalog,
@@ -34,18 +35,24 @@ async def standard(from_unit_id: PositiveQuery, to_unit_id: PositiveQuery, clien
 
 
 @router.get("/products/{product_id}", response_model=ProductMeasurements)
-async def product_measurements(product_id: PositivePath, client: Client):
+async def product_measurements(product_id: PositivePath, client: Client, recipe: bool = False):
     service = MeasurementService(client)
-    return await service.for_product(await service.raw_product(product_id))
+    catalog = await service.for_product(await service.raw_product(product_id))
+    if recipe and len(catalog.options) > 1 and rows(await client.get(
+            "objects/products", params={"query[]": f"parent_product_id={product_id}"})):
+        catalog.options = [o for o in catalog.options if o.unit_id == catalog.stock_unit_id]
+    return catalog
 
 
 @router.post("/products/{product_id}/preview", response_model=MeasurementPreview)
-async def preview(product_id: PositivePath, entry: ReviewedMeasurement, client: Client):
-    service = MeasurementService(client)
-    available = await service.for_product(await service.raw_product(product_id))
+async def preview(product_id: PositivePath, entry: ReviewedMeasurement, client: Client, recipe: bool = False):
+    available = await product_measurements(product_id, client, recipe)
     option = available.resolve(entry.unit_id, entry.fingerprint)
+    canonical = option.to_stock(entry.amount)
+    if recipe:
+        option.from_stock(canonical)
     return MeasurementPreview(
-        stock_amount=format(option.to_stock(entry.amount), "f"),
+        stock_amount=format(canonical, "f"),
         stock_unit_id=available.stock_unit_id,
         unit_id=option.unit_id,
         fingerprint=option.fingerprint,

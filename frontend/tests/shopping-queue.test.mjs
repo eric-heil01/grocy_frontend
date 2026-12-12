@@ -98,3 +98,15 @@ test('amounts, focus order and routes are validated', () => {
   const product = { id: 11, name: 'Tea', unit_id: 5, unit_name: 'bottle' }
   assert.equal(restoreRecipeSuggestion({ requestId: 1, destination: 'groceries', origin: queueRoute(20, token), product })?.origin, queueRoute(20, token))
 })
+
+test('converted shortages keep their canonical amount and assessment version through restoration', () => {
+  const version = 'a'.repeat(64)
+  const { eligible } = classify({ ...assessment, ingredients: [row(10, { measurement_version: version })] })
+  const queue = buildItems(openQueue(undefined, token, 20, origin, '4'), eligible, [10])
+  assert.equal(queue.items[0].amount, '3')
+  const restored = restoreQueues(JSON.parse(JSON.stringify({ [token]: queue })))[token]
+  assert.equal(restored.items[0].measurementVersion, version)
+  const updated = classify({ ...assessment, ingredients: [row(10, { measurement_version: 'b'.repeat(64), shortage: '1', suggested_amount: 1 })] })
+  const refreshed = reconcileChanged(markItem(restored, 10, { status: 'changed' }), updated.eligible)
+  assert.deepEqual([refreshed.items[0].amount, refreshed.items[0].measurementVersion], ['1', 'b'.repeat(64)])
+})

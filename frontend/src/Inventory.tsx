@@ -288,12 +288,19 @@ export default function Inventory({
         amountInput.current?.focus()
         return
       }
+      const recipeId = recipeUse?.recipeId
+      const version = recipeUse?.productId === product.id && recipeUse.measurementVersion
+      if (version && (!recipeId || !recipeUse?.servings || !canonical)) {
+        setError('Return to cooking and refresh the recipe before reviewing this deduction.')
+        return
+      }
       setReview({
         ...common,
         action: 'consume',
         location: entry.location_name ?? 'Location unavailable',
         batch: entry,
-        entry: { ...base, entry_id: entry.id },
+        entry: { ...base, entry_id: entry.id, ...(version && recipeId && recipeUse?.servings && canonical
+          ? { recipe_review: { recipe_id: recipeId, servings: recipeUse.servings, version, stock_amount: canonical } } : {}) },
         remaining: details.product.amount - quantity,
       })
     }
@@ -338,7 +345,7 @@ export default function Inventory({
     } catch (failure) {
       const known =
         failure instanceof InventoryRequestError &&
-        ['validation', 'insufficient', 'unsupported', 'configuration'].includes(failure.code)
+        ['validation', 'insufficient', 'unsupported', 'configuration', 'recipe_changed'].includes(failure.code)
       setReview(null)
       setLocked(!known || saved)
       if (known && !saved) setLastAttempt(null)

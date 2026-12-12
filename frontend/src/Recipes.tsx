@@ -105,6 +105,7 @@ export function RecipeLibrary({ revision }: { revision: number }) {
 
 function ingredientQuantity(row: RecipeIngredient) {
   if (row.variable_amount) return row.variable_amount
+  if (row.display_amount && row.preferred_unit_name) return `${row.display_amount} ${row.preferred_unit_name}`
   if (row.amount === null) return 'Amount unavailable'
   return row.unit_name ? `${row.amount} ${row.unit_name}` : `${row.amount} · Unit unavailable`
 }

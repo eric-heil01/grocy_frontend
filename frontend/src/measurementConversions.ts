@@ -90,8 +90,9 @@ function isProductDetails(value: unknown, productId: number): value is ProductDe
 export async function getProductMeasurements(
   productId: number,
   signal?: AbortSignal,
+  recipe = false,
 ): Promise<ProductMeasurements> {
-  const response = await fetch(`/api/measurements/products/${productId}`, {
+  const response = await fetch(`/api/measurements/products/${productId}${recipe ? '?recipe=true' : ''}`, {
     headers: { Accept: 'application/json' },
     signal,
   })
@@ -126,8 +127,9 @@ export async function previewMeasurement(
   amount: string,
   fingerprint: string,
   signal?: AbortSignal,
+  recipe = false,
 ): Promise<MeasurementPreview> {
-  const response = await fetch(`/api/measurements/products/${productId}/preview`, {
+  const response = await fetch(`/api/measurements/products/${productId}/preview${recipe ? '?recipe=true' : ''}`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({ unit_id: unitId, amount, fingerprint }),

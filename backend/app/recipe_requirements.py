@@ -8,12 +8,16 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from app.recipe_editing import catalog, flags, index, snapshot
+from app.recipe_editing import catalog, fingerprint, flags, index, snapshot
 from app.recipe_library import ingredient, nonblank, positive_id
+from app.measurements import wire_decimal
+from app.recipe_measurements import RecipeMeasurements
 from app.recipe_models import RecipeIngredient
 
 
 class SourcePosition(RecipeIngredient):
+    scaled_stock_amount: str | None = None
+    scaled_display_amount: str | None = None
     stored_amount: str | None
     ingredient_group: str | None
 
@@ -31,6 +35,8 @@ class Requirement(BaseModel):
     shortage: str | None = None
     suggested_amount: float | None = None
     shopping_amount: str | None = None
+    measurement_version: str | None = None
+    decimal_places: int | None = None
     shopping_entries: int = 0
 
 
@@ -98,7 +104,7 @@ def total(rows):
     return None if None in amounts else sum(amounts, Fraction(0))
 
 
-def manual_reason(rows, product, products, units, parent_ids):
+def manual_reason(rows, product, products, units, parent_ids, options):
     if not product or not nonblank(product.get('name')):
         return 'The product is unavailable.'
     if (positive_id(product.get('id')) in parent_ids or product.get('parent_product_id') not in (None, '', 0, '0')
@@ -107,10 +113,12 @@ def manual_reason(rows, product, products, units, parent_ids):
     for row in rows:
         if row.get('variable_amount'):
             return 'This ingredient has a variable amount.'
-        if not positive_id(row.get('qu_id')) or positive_id(row['qu_id']) != positive_id(product.get('qu_id_stock')):
+        preferred = positive_id(row.get('qu_id'))
+        verified = row['id'] in options
+        if not preferred or (preferred != positive_id(product.get('qu_id_stock')) and not verified):
             return 'Its recipe measurement differs from the stock unit or is missing.'
         if (any(row.get(key) not in (0, '0') for key in ('only_check_single_unit_in_stock', 'round_up', 'not_check_stock_fulfillment'))
-                or not flags(row, products, units)[0]):
+                or not flags(row, products, units, verified)[0]):
             return 'This ingredient uses special quantity or stock settings.'
         if quantity(row.get('amount')) is None:
             return 'The stored ingredient amount could not be read.'
@@ -149,21 +157,40 @@ async def assess(client, recipe_id, servings):
             included.append(IncludedRecipe(recipe_id=child, name=nonblank(recipes.get(child, {}).get('name')) or 'Unavailable recipe',
                                            servings=str(link['servings']) if link.get('servings') is not None else None))
 
+    measurements = RecipeMeasurements(client, products)
     results = []
     for (pid, _), rows in groups.items():
         product = products.get(pid, {})
         unit = positive_id(product.get('qu_id_stock'))
-        sources = [SourcePosition(**ingredient(row, products, units).model_dump(),
-                                  stored_amount=str(row['amount']) if row.get('amount') is not None else None,
-                                  ingredient_group=nonblank(row.get('ingredient_group'))) for row in rows]
+        sources, options = [], {}
+        for row in rows:
+            source = SourcePosition(**ingredient(row, products, units).model_dump(),
+                                    stored_amount=str(row['amount']) if row.get('amount') is not None else None,
+                                    ingredient_group=nonblank(row.get('ingredient_group')))
+            option = await measurements.position(row, source)
+            if option:
+                options[row['id']] = option
+                if requested and base:
+                    scaled = quantity(row['amount']) * requested / base
+                    try:
+                        source.scaled_display_amount = format(wire_decimal(scaled / option.ratio), 'f')
+                    except HTTPException:
+                        pass  # Display the exact stock quantity when the preferred decimal recurs.
+            sources.append(source)
         result = Requirement(product_id=pid, product_name=nonblank(product.get('name')) or f'Unavailable product ({pid or "unknown"})',
                              unit_id=unit, unit_name=nonblank(units.get(unit, {}).get('name')), positions=sources)
         results.append(result)
         entries = pending[pid]
         result.shopping_entries = len(entries)
-        if all(row.get('done') in (0, '0') and positive_id(row.get('qu_id')) == unit for row in entries):
+        for entry in entries:
+            preferred = positive_id(entry.get('qu_id'))
+            if (entry.get('done') not in (0, '0') or not preferred or
+                    (preferred != unit and not await measurements.option(pid, preferred))):
+                break
+        else:
+            # Grocy shopping_list.amount is also already normalized.
             result.shopping_amount = display(total(entries))
-        result.reason = manual_reason(rows, product, products, units, parent_ids)
+        result.reason = manual_reason(rows, product, products, units, parent_ids, options)
         available = total(stock[pid])
         if not result.reason:
             if not base or not requested:
@@ -177,9 +204,27 @@ async def assess(client, recipe_id, servings):
         required = total(rows) * requested / base
         missing = max(Fraction(0), required - available)
         result.required, result.stock, result.shortage = map(display, (required, available, missing))
+        if options:
+            result.decimal_places = min(option.decimal_places for option in options.values())
+            try:
+                wire_decimal(required, result.decimal_places)
+            except HTTPException:
+                result.reason = 'The scaled requirement exceeds the supported inventory precision.'
+                result.required = result.shortage = None
+                continue
+            for row, source in zip(rows, sources):
+                source.scaled_stock_amount = display(quantity(row['amount']) * requested / base)
+            result.measurement_version = fingerprint([recipe_id, pid, unit, result.required,
+                sorted((source.id, source.stored_amount, source.preferred_unit_id, source.conversion_fingerprint)
+                       for source in sources)])
         result.state = 'missing' if missing else 'enough'
         if Fraction(1, 10**9) <= missing <= 10**9 and Fraction(str(float(missing))) == missing:
-            result.suggested_amount = float(missing)
+            try:
+                if options:
+                    wire_decimal(missing, result.decimal_places)
+                result.suggested_amount = float(missing)
+            except HTTPException:
+                pass  # Preserve the exact shortage for individual review.
 
     ingredient_free = not data['positions'] and not data['nesting']
     return Assessment(recipe_id=recipe_id, recipe_name=name, base_servings=display(base), requested_servings=display(requested),

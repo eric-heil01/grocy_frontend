@@ -3,6 +3,7 @@ import asyncio
 import secrets
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from html import unescape
 from typing import Annotated, Literal
 
@@ -12,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.dashboard import done_flag
 from app.grocy_client import GrocyUnavailable
 from app.recipe_library import InstructionText, indexed_records, nonblank, positive_id
+from app.recipe_measurements import RecipeMeasurements, normal_quantity_settings
+from app.reviewed_measurement import ReviewedMeasurement
 from app.recipe_models import MAX_RECIPE_ID
 
 Identifier = Annotated[int, Field(strict=True, gt=0, le=MAX_RECIPE_ID)]
@@ -30,6 +33,12 @@ class NewIngredient(BaseModel):
     unit_id: Identifier
     amount: Amount
     note: str = Field(default='', max_length=2000, pattern=r'^[^<>\x00]*$')
+    measurement: ReviewedMeasurement | None = None
+
+    @property
+    def preferred_unit(self):
+        return self.measurement.unit_id if self.measurement else self.unit_id
+
     _literal_note = field_validator('note')(literal_field)
 
 
@@ -54,7 +63,7 @@ class NewRecipe(BaseModel):
 
 class CreationStatus(BaseModel):
     ticket: str
-    state: Literal['ready', 'partial', 'uncertain', 'complete']
+    state: Literal['ready', 'partial', 'uncertain', 'complete', 'stale']
     recipe_id: int | None
     position_ids: list[int]
     total: int
@@ -74,6 +83,7 @@ class Creation:
     unacknowledged: bool = False
     started: bool = False
     finished: bool = False
+    stale: bool = False
     touched: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -121,6 +131,7 @@ async def check_products(client, draft):
         return indexed_records(records)
     products = catalog(await client.get('objects/products'))
     units = catalog(await client.get('objects/quantity_units'))
+    measurements = RecipeMeasurements(client, products)
     for index, row in enumerate(draft.ingredients, 1):
         product = products.get(row.product_id)
         if product is None or not done_flag(product['active']):
@@ -130,15 +141,17 @@ async def check_products(client, draft):
             raise HTTPException(422, f'Ingredient {index}: select the product again to confirm its stock unit.')
         if done_flag(product['no_own_stock']) or done_flag(product['enable_tare_weight_handling']):
             raise HTTPException(422, f'Ingredient {index}: this product requires special quantity handling in Grocy.')
+        await measurements.verify(row)
 
 
 def position_matches(record, row, recipe_id):
     return (positive_id(record.get('recipe_id')) == recipe_id
             and positive_id(record.get('product_id')) == row.product_id
-            and positive_id(record.get('qu_id')) == row.unit_id
-            and float(record['amount']) == row.amount
+            and positive_id(record.get('qu_id')) == row.preferred_unit
+            and Decimal(str(record['amount'])) == Decimal(str(row.amount))
             and record.get('only_check_single_unit_in_stock') in (0, '0')
             and not record.get('variable_amount')
+            and (not row.measurement or normal_quantity_settings(record))
             and (record.get('note') or '') == row.note)
 
 
@@ -159,10 +172,19 @@ async def verify(client, op):
                     for key, row in zip(op.position_ids, op.draft.ingredients)))
 
 
-READ_ERRORS = (GrocyUnavailable, ValueError, TypeError, KeyError, AttributeError, OverflowError)
+READ_ERRORS = (GrocyUnavailable, InvalidOperation, ValueError, TypeError, KeyError, AttributeError, OverflowError)
+
+
+def stale_measurement(op):
+    op.stale = True
+    message = ('The measurement changed before saving. Review the ingredient again.' if op.recipe_id is None else
+               'The measurement changed after part of the recipe was saved. Compare the saved positions and finish in the recipe editor.')
+    return op.status('stale', message)
 
 
 async def inspect_creation(client, op, *, look_for_receipt=False):
+    if op.stale:
+        return stale_measurement(op)
     if op.unacknowledged:
         result = op.status('uncertain', 'Grocy may have saved the last item without returning its ID. Check saved steps and compare the records in Grocy. Sending the item again could create a duplicate.')
         if look_for_receipt:
@@ -193,6 +215,13 @@ async def inspect_creation(client, op, *, look_for_receipt=False):
     if len(op.position_ids) == len(op.draft.ingredients):
         op.finished = True
         return op.status('complete', 'Recipe and all ingredients verified.' if op.draft.ingredients else 'Recipe verified. No ingredients were added.')
+    if look_for_receipt and any(row.measurement for row in op.draft.ingredients):
+        try:
+            await check_products(client, op.draft)
+        except HTTPException:
+            return stale_measurement(op)
+        except READ_ERRORS:
+            return op.status('partial', 'The saved IDs are verified. Check the measurements again before continuing.')
     return op.status('partial', 'Saved steps verified. Continue to add only the remaining ingredients.', True)
 
 
@@ -211,7 +240,12 @@ async def save_creation(client, op, resume):
         current = await inspect_creation(client, op)
         if not current.can_continue or op.finished or (op.started and not resume):
             return current
-        await check_products(client, op.draft)
+        try:
+            await check_products(client, op.draft)
+        except HTTPException:
+            if not any(row.measurement for row in op.draft.ingredients):
+                raise
+            return stale_measurement(op)
         op.started = True
         try:
             if op.recipe_id is None:
@@ -225,14 +259,18 @@ async def save_creation(client, op, resume):
             # Read each new row by ID, then compare the complete collection at the end.
             while len(op.position_ids) < len(op.draft.ingredients):
                 row = op.draft.ingredients[len(op.position_ids)]
+                if row.measurement:
+                    await check_products(client, op.draft.model_copy(update={'ingredients': [row]}))
                 identifier = await create_object(client, op, 'recipes_pos', {
                     'recipe_id': op.recipe_id, 'product_id': row.product_id, 'amount': row.amount,
-                    'qu_id': row.unit_id, 'note': row.note, 'only_check_single_unit_in_stock': 0,
+                    'qu_id': row.preferred_unit, 'note': row.note, 'only_check_single_unit_in_stock': 0,
                 })
                 op.position_ids.append(identifier)
                 record = await client.get(f'objects/recipes_pos/{identifier}')
                 if positive_id(record.get('id')) != identifier or not position_matches(record, row, op.recipe_id):
                     return op.status('partial', 'The saved ingredient could not be verified. Check its current contents.')
+        except HTTPException:
+            return stale_measurement(op)
         except READ_ERRORS:
             if op.unacknowledged:
                 return await inspect_creation(client, op)

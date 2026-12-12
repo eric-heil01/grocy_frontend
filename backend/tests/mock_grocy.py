@@ -215,6 +215,8 @@ class MockGrocy:
                 record['description'] = record['description'].replace('&amp;', '&').replace('&gt;', '>').replace('&lt;', '<')
                 self.recipes.append(record)
             else:
+                # The object API persists the supplied amount verbatim. The native form has
+                # already converted normal positions to stock units before this POST.
                 record.update(round_up=0, not_check_stock_fulfillment=0)
                 self.recipe_positions.append(record)
             return httpx.Response(200, json={'created_object_id': record['id']})

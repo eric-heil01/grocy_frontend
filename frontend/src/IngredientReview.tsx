@@ -88,6 +88,9 @@ function Review({ id, onCook, onQueue, context, servings, onServings, onChoose, 
               pos.preferred_unit_name !== pos.unit_name && pos.preferred_unit_name && `Recipe display unit: ${pos.preferred_unit_name}`,
               pos.ingredient_group, pos.note].filter(Boolean).join(' · ') || 'Amount unavailable'}
           </li>)}</ul></> : <>
+            {row.positions.map(pos => pos.scaled_display_amount
+              ? <p key={pos.id}>{pos.scaled_display_amount} {pos.preferred_unit_name}</p>
+              : row.positions.length > 1 && pos.scaled_stock_amount && <p key={pos.id}>{pos.scaled_stock_amount} {row.unit_name}</p>)}
             <p>Required: {row.required} {row.unit_name} · In stock: {row.stock} {row.unit_name} · Missing: {row.shortage} {row.unit_name}</p>
             {row.shopping_entries > 0 && <p>Already on shopping lists: {row.shopping_amount === null
               ? `${row.shopping_entries} entries; check their quantities.` : `${row.shopping_amount} ${row.unit_name}.`}</p>}

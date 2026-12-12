@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { checkRecipeCreation, getProductDetails, prepareRecipe, writeNewRecipe } from './api'
 import type { CreationStatus, ProductOption } from './api'
+import RecipeQuantity from './RecipeQuantity'
 import ProductPicker from './ProductPicker'
-import { blankRecipe, blankRow, isUntouchedRow, recipeDraftKey, recipeInput, restoreRecipe } from './recipeDraft'
-import type { IngredientDraft, RecipeDraft } from './recipeDraft'
+import { blankRecipe, blankRow, isUntouchedRow, recipeDraftKey, recipeInput, restoreRecipe, updateIngredient } from './recipeDraft'
+import type { IngredientDraft, RecipeDraft, RecipeQuotes } from './recipeDraft'
 import { clearSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import useUnsavedChanges from './useUnsavedChanges'
 import type { EntityReturnContext, EntitySelection } from './workflows'
@@ -21,9 +22,11 @@ export default function RecipeEditor({ revision, onProductCreated, onSaved }: {
   const [error, setError] = useState('')
   const [review, setReview] = useState<string[]>([])
   const [status, setStatus] = useState<CreationStatus | null>(null)
+  const [quotes] = useState<RecipeQuotes>(() => new Map())
   const pending = useRef(false)
   const errorBox = useRef<HTMLParagraphElement>(null)
   const restored = useRef(draft)
+  const [measurementRevision, setMeasurementRevision] = useState(0)
   const [checking, setChecking] = useState(() => draft.rows.some(row => row.product !== null) && !draft.ticket)
   const locked = busy || checking || Boolean(draft.ticket)
   useUnsavedChanges(Boolean(draft.ticket || draft.name || draft.instructions || draft.servings !== '1'
@@ -59,7 +62,7 @@ export default function RecipeEditor({ revision, onProductCreated, onSaved }: {
 
   function change(rowKey: string, fields: Partial<IngredientDraft>) {
     if ('product' in fields) setReview(keys => keys.filter(key => key !== rowKey))
-    setDraft(previous => ({ ...previous, rows: previous.rows.map(row => row.key === rowKey ? { ...row, ...fields } : row) }))
+    setDraft(previous => ({ ...previous, rows: previous.rows.map(row => row.key === rowKey ? updateIngredient(row, fields) : row) }))
   }
   function move(index: number, by: number) {
     setDraft(previous => {
@@ -89,7 +92,7 @@ export default function RecipeEditor({ revision, onProductCreated, onSaved }: {
         if (draft.ticket) return
         const needsReview = draft.rows.findIndex(row => review.includes(row.key))
         if (needsReview >= 0) throw new Error(`Ingredient ${needsReview + 1}: select the product again and review its stock unit.`)
-        const prepared = await prepareRecipe(recipeInput(draft))
+        const prepared = await prepareRecipe(recipeInput(draft, quotes))
         snapshot = { ...draft, ticket: prepared.ticket }
         checkpoint(snapshot)
         result = await writeNewRecipe(prepared.ticket, false)
@@ -101,11 +104,16 @@ export default function RecipeEditor({ revision, onProductCreated, onSaved }: {
       if (result.state === 'complete' && result.recipe_id) {
         clearSessionDraft(recipeDraftKey)
         onSaved(result.recipe_id)
+      } else if (result.state === 'stale' && result.recipe_id === null) {
+        checkpoint({ ...snapshot, ticket: null })
+        setMeasurementRevision(n => n + 1)
+        setError(result.message)
       } else {
         checkpoint({ ...snapshot, recipeId: result.recipe_id })
       }
     } catch (reason) {
       setStatus(null)
+      setMeasurementRevision(n => n + 1)
       setError(reason instanceof Error ? reason.message : 'Could not confirm the request. Check the saved steps.')
     } finally {
       pending.current = false
@@ -132,6 +140,10 @@ export default function RecipeEditor({ revision, onProductCreated, onSaved }: {
         {status?.possible_recipe_ids.map(id => <a href={`#recipes/${id}`} key={id}>Compare possible recipe #{id}</a>)}
         {Boolean(status?.possible_position_ids.length) && <p>Matching ingredient IDs in Grocy: {status!.possible_position_ids.join(', ')}</p>}
         <button type="button" disabled={busy} onClick={() => void act('check')}>Check saved steps</button>
+        {status?.state === 'stale' && draft.recipeId && <button type="button" onClick={() => {
+          clearSessionDraft(recipeDraftKey)
+          onSaved(draft.recipeId!)
+        }}>Clear this draft and open the saved recipe</button>}
         {status?.can_continue && <button type="button" disabled={busy} onClick={() => void act('continue')}>Continue saving</button>}
       </section>}
       <form className="recipe-editor" onSubmit={submit} noValidate aria-label="New recipe">
@@ -152,9 +164,7 @@ export default function RecipeEditor({ revision, onProductCreated, onSaved }: {
                 onChange={(query, product) => change(row.key, { query, product })} onCreated={onProductCreated}
                 returnContext={{ origin: '#recipes/new', draftKey: draft.id, fieldKey: row.key, focusKey }}
                 onReturn={returned} onAfterCreate={() => document.getElementById(focusKey)?.focus()} />
-              <label>Quantity{row.product && ` (${row.product.unit_name ?? 'stock unit unavailable'})`}
-                <input id={focusKey} inputMode="decimal" required value={row.amount} onChange={e => change(row.key, { amount: e.target.value })} />
-              </label>
+              <RecipeQuantity row={row} inputId={focusKey} revision={revision + measurementRevision} quotes={quotes} change={fields => change(row.key, fields)}/>
               <label>Ingredient note<input maxLength={2000} value={row.note} onChange={e => change(row.key, { note: e.target.value })} /></label>
               <div className="recipe-row-actions">
                 <button type="button" disabled={index === 0} onClick={() => move(index, -1)}>Move up</button>

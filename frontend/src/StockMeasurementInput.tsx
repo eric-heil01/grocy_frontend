@@ -5,20 +5,20 @@ import { matchStockMeasurement } from './stockMeasurementDraft'
 import type { StockMeasurementDraft } from './stockMeasurementDraft'
 
 export function useStockMeasurement(
-  product: ProductOption | null, draft: StockMeasurementDraft | null, amount: string, purchase: boolean, revision: string,
+  product: ProductOption | null, draft: StockMeasurementDraft | null, amount: string, purchase: boolean, revision: string, recipe = false,
 ) {
   const [catalog, setCatalog] = useState<{ key: string; data: Awaited<ReturnType<typeof getProductMeasurements>> } | null>(null)
   const [quote, setQuote] = useState<{ key: string; stock?: string; error?: string } | null>(null)
   const id = product?.id
-  const catalogKey = JSON.stringify([id, revision])
+  const catalogKey = JSON.stringify([id, revision, recipe])
   useEffect(() => {
     if (!id) return
     const controller = new AbortController()
-    getProductMeasurements(id, controller.signal).then(data => {
+    getProductMeasurements(id, controller.signal, recipe).then(data => {
       if (!controller.signal.aborted && data.product_id === id) setCatalog({ key: catalogKey, data })
     }).catch(() => { if (!controller.signal.aborted) setCatalog(null) })
     return () => controller.abort()
-  }, [id, catalogKey])
+  }, [id, catalogKey, recipe])
   const current = catalog?.key === catalogKey && catalog.data.stock_unit_id === product?.unit_id ? catalog.data : null
   const options = current?.options.filter(unit => unit.unit_id !== current.stock_unit_id && (!purchase || unit.unit_id === current.purchase_unit_id)) ?? []
   const selected = matchStockMeasurement(draft, id, options)
@@ -29,14 +29,14 @@ export function useStockMeasurement(
     if (!id || !unitId || !fingerprint || !amount) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      previewMeasurement(id, unitId, amount, fingerprint, controller.signal).then(result => {
+      previewMeasurement(id, unitId, amount, fingerprint, controller.signal, recipe).then(result => {
         if (!controller.signal.aborted) setQuote({ key: quoteKey, stock: result.stock_amount })
       }).catch((failure: unknown) => {
         if (!controller.signal.aborted) setQuote({ key: quoteKey, error: failure instanceof Error ? failure.message : 'Review the quantity and measurement.' })
       })
     }, 180)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [id, unitId, amount, fingerprint, quoteKey])
+  }, [id, unitId, amount, fingerprint, quoteKey, recipe])
 
   const reviewed = quote?.key === quoteKey ? quote : null
   const stockAmount = draft ? reviewed?.stock : amount

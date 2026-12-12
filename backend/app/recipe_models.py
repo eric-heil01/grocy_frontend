@@ -14,6 +14,8 @@ class RecipeIngredient(BaseModel):
     unit_name: str | None
     preferred_unit_id: int | None
     preferred_unit_name: str | None
+    display_amount: str | None = None
+    conversion_fingerprint: str | None = None
     variable_amount: str | None
     note: str | None
 

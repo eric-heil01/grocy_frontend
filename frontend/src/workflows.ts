@@ -70,11 +70,13 @@ export function restoreRecipeSuggestion(value: unknown): GroceryHandoff | null {
 
 /**
  * The recipe's calculated requirement, shown for reference while recording use.
- * It is display text only: it never prefills or approves an inventory quantity.
+ * Alternate-unit references bind the inventory review to this assessed recipe and conversion.
  */
 export interface RecipeUse {
   productId: number
   recipeName: string
+  recipeId?: number
+  measurementVersion?: string
   required: string
   unitName: string | null
   servings: string | null
@@ -105,7 +107,11 @@ export function restoreRecipeUse(value: unknown): RecipeUse | null {
   if (!Number.isSafeInteger(use.productId) || Number(use.productId) <= 0 || !text(use.recipeName, 300) || !use.recipeName.trim() ||
       !text(use.required, 200) || !use.required || (use.unitName !== null && !text(use.unitName, 300)) ||
       (use.servings !== null && !text(use.servings, 80))) return null
-  return { productId: use.productId!, recipeName: use.recipeName, required: use.required, unitName: use.unitName ?? null, servings: use.servings ?? null }
+  if (use.measurementVersion !== undefined && (typeof use.measurementVersion !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(use.measurementVersion) || !Number.isSafeInteger(use.recipeId) || Number(use.recipeId) <= 0 || !use.servings)) return null
+  return { productId: use.productId!, recipeName: use.recipeName, required: use.required,
+    unitName: use.unitName ?? null, servings: use.servings ?? null,
+    ...(use.measurementVersion && { measurementVersion: use.measurementVersion, recipeId: use.recipeId }) }
 }
 
 /** A cooking handoff must record use of the same product its recipe reference describes. */
@@ -119,6 +125,7 @@ export function restoreInventoryHandoff(value: unknown): InventoryHandoff | null
   if (!product || !origin || saved.destination !== 'inventory' || (saved.action !== 'add' && saved.action !== 'consume') ||
       typeof saved.requestId !== 'number' || !Number.isSafeInteger(saved.requestId) || recipeUse === null ||
       (cooking && (saved.action !== 'consume' || saved.amount !== undefined || recipeUse?.productId !== product.id)) ||
+      (recipeUse?.recipeId !== undefined && recipeUse.recipeId !== cookingRecipeId(origin)) ||
       (!cooking && recipeUse)) return null
   return { requestId: saved.requestId, destination: 'inventory', origin, action: saved.action, product,
     ...(validAmount(saved.amount) && { amount: saved.amount }), ...(recipeUse && { recipeUse }) }

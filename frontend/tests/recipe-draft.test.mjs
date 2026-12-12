@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { activeRows, blankRecipe, blankRow, isUntouchedRow, recipeInput, restoreRecipe, servingsInput } from '../src/recipeDraft.ts'
+import { activeRows, blankRecipe, blankRow, isUntouchedRow, recipeInput, restoreRecipe, servingsInput, updateIngredient } from '../src/recipeDraft.ts'
 
 const milk = { id: 10, name: 'Milk', unit_id: 5, unit_name: 'bottle' }
 
@@ -69,4 +69,30 @@ test('a partially completed ingredient row blocks saving instead of being droppe
   draft.rows = [untouched, { ...blankRow(), product: milk, query: 'Milk', amount: '1' }]
   assert.deepEqual(activeRows(draft.rows).map(row => row.amount), ['1'])
   assert.deepEqual(recipeInput(draft).ingredients, [{ product_id: 10, unit_id: 5, amount: 1, note: '' }])
+})
+
+test('restoring an alternative preserves entered text but requires fresh matching review evidence', () => {
+  const fingerprint = 'a'.repeat(64)
+  const measurement = { productId: milk.id, unitId: 6, fingerprint }
+  const draft = { ...blankRecipe(), name: 'Soup', rows: [
+    { ...blankRow(), product: milk, query: milk.name, amount: '.5', measurement }, blankRow(),
+  ] }
+  const restored = restoreRecipe(JSON.parse(JSON.stringify(draft)))
+  assert.deepEqual(restored, draft)
+  assert.throws(() => recipeInput(restored), /review the measurement/)
+  const [row] = restored.rows
+  const evidence = { unit_id: 6, fingerprint, amount: '.5' }
+  const quotes = new Map([[row.key, { evidence, productId: milk.id, stockAmount: '8' }]])
+  assert.deepEqual(recipeInput(restored, quotes).ingredients, [
+    { product_id: milk.id, unit_id: 5, amount: 8, note: '', measurement: evidence },
+  ])
+  for (const fields of [{ amount: '1' }, { measurement: { ...measurement, fingerprint: 'b'.repeat(64) } }]) {
+    assert.throws(() => recipeInput({ ...draft, rows: [{ ...row, ...fields }] }, quotes), /review the measurement/)
+  }
+  const changed = updateIngredient(row, { product: { ...milk, id: 11 } })
+  assert.equal(changed.amount, '')
+  assert.equal(changed.measurement, null)
+  assert.throws(() => recipeInput({ ...draft, rows: [changed] }, quotes), /enter a positive quantity/)
+  const damaged = restoreRecipe({ ...draft, rows: [{ ...row, measurement: {} }] })
+  assert.throws(() => recipeInput(damaged, quotes), /review the measurement/)
 })

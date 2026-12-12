@@ -124,7 +124,9 @@ export default function ShoppingQueueView({ queue, update, checkpoint, storage, 
       setStatus(`Adding ${item.name} to ${list.name}…`)
       let saved = false
       try {
-        await addGroceryItem(list.id, { product_id: item.productId, amount, note, expected_unit_id: item.unitId })
+        await addGroceryItem(list.id, { product_id: item.productId, amount, note, expected_unit_id: item.unitId,
+          ...(item.measurementVersion && { recipe_review: { recipe_id: queue.recipeId, servings: queue.servings,
+            stock_amount: item.amount, version: item.measurementVersion, shortage: item.shortage } }) })
         saved = true
         const refreshed = await getGroceryEntries(list.id)
         setEntryState({ key: entriesKey, data: refreshed })
@@ -138,7 +140,8 @@ export default function ShoppingQueueView({ queue, update, checkpoint, storage, 
       } catch (reason) {
         if (!saved && reason instanceof GroceryRequestError && reason.definite) {
           update(q => ({ ...markItem(q, item.productId, { status: reason.status === 409 ? 'changed' : 'failed',
-            message: (reason.status === 409 ? 'Its stock unit changed. Refresh shortages and review the quantity before adding. '
+            message: (reason.status === 409 && item.measurementVersion ? 'The recipe measurement or shortage changed. Refresh shortages and review this item. '
+              : reason.status === 409 ? 'Its stock unit changed. Refresh shortages and review the quantity before adding. '
               : reason.message + ' ') + 'Nothing was added.' }), pending: null }))
           setStatus(`${item.name} was not added.`)
         } else {

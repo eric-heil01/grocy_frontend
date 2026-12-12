@@ -40,7 +40,11 @@ export interface GroceryEntries {
   id: number; name: string; remaining_items: number; total_items: number; items: GroceryItem[]
 }
 export interface ReviewedMeasurement { unit_id: number; amount: string; fingerprint: string }
-export interface GroceryCreate { product_id: number | null; amount: number; note: string; expected_unit_id?: number; measurement?: ReviewedMeasurement }
+interface RecipeAssessmentReview { recipe_id: number; servings: string | null; version: string; stock_amount: string }
+export interface GroceryCreate {
+  product_id: number | null; amount: number; note: string; expected_unit_id?: number; measurement?: ReviewedMeasurement
+  recipe_review?: RecipeAssessmentReview & { shortage: string }
+}
 export interface GroceryUpdate { amount?: number; note?: string; done?: boolean }
 
 /**
@@ -88,6 +92,8 @@ export interface RecipeIngredient {
   unit_id: number | null
   unit_name: string | null
   /** Grocy's preferred unit for the row can differ from the amount's unit. */
+  display_amount?: string | null
+  conversion_fingerprint?: string | null
   preferred_unit_id: number | null
   preferred_unit_name: string | null
   variable_amount: string | null
@@ -123,12 +129,12 @@ export interface NewRecipe {
   name: string
   base_servings: number
   instructions: string
-  ingredients: { product_id: number; unit_id: number; amount: number; note: string }[]
+  ingredients: { product_id: number; unit_id: number; amount: number; note: string; measurement?: ReviewedMeasurement }[]
 }
 
 export interface CreationStatus {
   ticket: string
-  state: 'ready' | 'partial' | 'uncertain' | 'complete'
+  state: 'ready' | 'partial' | 'uncertain' | 'complete' | 'stale'
   recipe_id: number | null
   position_ids: number[]
   possible_recipe_ids: number[]
@@ -144,6 +150,7 @@ async function recipeCreationRequest(path: string, method: string, draft?: NewRe
     body: draft && JSON.stringify(draft),
   })
   if (!response.ok) {
+    if (response.status === 409) throw new Error('The measurement changed. Review the ingredient quantity and measurement again.')
     if (response.status === 410) throw new Error('Save history expired or the server restarted. Compare the saved recipe in Grocy with this draft before finishing it there.')
     if (response.status === 422) {
       const detail = (await response.json().catch(() => null))?.detail
@@ -250,7 +257,10 @@ export interface InventoryOverview { today: string; products: StockProduct[]; tr
 export interface StockDetails { product: StockProduct; locations: { id: number; name: string }[]; track_dates: boolean; track_locations: boolean }
 export interface StockChange { amount: number; unit_id: number; expected_version: string; measurement?: ReviewedMeasurement }
 export interface StockAdd extends StockChange { location_id: number; best_before_date?: string; never_expires?: boolean; note: string }
-export interface StockConsume extends StockChange { entry_id: number }
+export interface StockConsume extends StockChange {
+  entry_id: number
+  recipe_review?: RecipeAssessmentReview
+}
 export class InventoryRequestError extends Error {
   code: string
   constructor(message: string, code = 'uncertain') { super(message); this.code = code }
@@ -264,6 +274,7 @@ async function inventoryRequest<T>(path: string, options: RequestInit = {}): Pro
       stale: 'This product or its stock changed. Refresh inventory and review your change again.',
       unsupported: 'This product or batch needs special handling. Use Grocy to change it.',
       configuration: 'Inventory is disabled, or automatic shopping additions are enabled for the connected Grocy user. Check Grocy settings before changing stock.',
+      recipe_changed: 'This recipe measurement changed. Return to cooking, refresh the recipe and stock, and review the deduction again.',
       insufficient: 'There is not enough in the selected batch. Choose a smaller quantity.',
       validation: 'Check the quantity, measurement unit, location, and package date.',
       uncertain: 'This change may have been saved. Refresh inventory and check the quantities before recording another change.',

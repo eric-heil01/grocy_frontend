@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from app.grocy_client import GrocyUnavailable
 from app.meal_models import RecipeOption
+from app.recipe_measurements import RecipeMeasurements
 from app.recipe_models import MAX_RECIPE_ID, RecipeDetail, RecipeIngredient
 
 
@@ -170,6 +171,10 @@ class RecipeLibrary:
         if positions:
             products, units = await asyncio.gather(self.records('products'), self.records('quantity_units'))
             product_index, unit_index = indexed_records(products), indexed_records(units)
-            ingredients = [ingredient(row, product_index, unit_index) for row in positions]
+            measurements = RecipeMeasurements(self.client, product_index)
+            for row in positions:
+                item = ingredient(row, product_index, unit_index)
+                await measurements.position(row, item)
+                ingredients.append(item)
         return RecipeDetail(**recipe.model_dump(), instructions=InstructionText.from_description(record.get('description')),
                             ingredients=ingredients, includes_recipes=includes)

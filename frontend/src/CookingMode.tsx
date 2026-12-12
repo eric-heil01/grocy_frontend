@@ -69,7 +69,7 @@ export default function CookingMode({ session, update, onQueue, onRecordUse, foc
             {!data.ingredients.length && <p>No direct ingredients listed.</p>}
             <ul>{data.ingredients.map(row => {
               const key = JSON.stringify([data.requested_servings, row.product_id, row.unit_id, row.required,
-                row.positions.map(p => [p.id, p.stored_amount, p.variable_amount, p.note]).sort()])
+                row.positions.map(p => [p.id, p.stored_amount, p.variable_amount, p.note, ...(p.conversion_fingerprint ? [p.conversion_fingerprint] : [])]).sort()])
               return <li key={key}>
                 <label><input type="checkbox" checked={session.checked.includes(key)} onChange={e => {
                   const prepared = e.target.checked
@@ -83,9 +83,12 @@ export default function CookingMode({ session, update, onQueue, onRecordUse, foc
                       aria-label={`Record use of ${row.product_name} in inventory`}
                       onClick={() => onRecordUse({ id: row.product_id!, name: row.product_name, unit_id: row.unit_id, unit_name: row.unit_name },
                         { productId: row.product_id!, recipeName: data.recipe_name, required: row.required!, unitName: row.unit_name,
-                          servings: data.requested_servings })}>Record use in inventory</button>}
+                          servings: data.requested_servings, ...(row.measurement_version && { recipeId, measurementVersion: row.measurement_version }) })}>Record use in inventory</button>}
                 </>}
                 {row.positions.map((p, i) => <div key={p.id ?? i}>
+                  {row.state !== 'manual' && (p.scaled_display_amount
+                    ? <p>{p.scaled_display_amount} {p.preferred_unit_name}</p>
+                    : row.positions.length > 1 && p.scaled_stock_amount && <p>{p.scaled_stock_amount} {row.unit_name}</p>)}
                   {row.state === 'manual' && <p>Recipe entry: {p.variable_amount || [p.stored_amount, p.unit_name].filter(Boolean).join(' ') || 'Amount unavailable'}</p>}
                   {(p.ingredient_group || p.note) && <p>{[p.ingredient_group, p.note].filter(Boolean).join(' · ')}</p>}
                 </div>)}

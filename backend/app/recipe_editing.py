@@ -2,6 +2,7 @@
 import asyncio
 from copy import deepcopy
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import re
@@ -14,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.recipe_creation import Amount, Identifier, NewIngredient, READ_ERRORS, description, literal_field
 from app.recipe_library import InstructionText, ingredient, positive_id, recipe_summary
+from app.recipe_measurements import RecipeMeasurements, normal_quantity_settings
 from app.recipe_models import RecipeDetail, RecipeIngredient
 
 
@@ -124,12 +126,10 @@ def supported(product, units, unit):
             and unit == positive_id(product.get('qu_id_stock')) and bool(units.get(unit, {}).get('name')))
 
 
-def flags(row, products, units):
+def flags(row, products, units, preferred_verified=False):
     product = products.get(positive_id(row.get('product_id')), {})
-    basic = (supported(product, units, positive_id(row.get('qu_id')))
-             and row.get('only_check_single_unit_in_stock') in (0, '0')
-             and all(row.get(k, 0) in (0, '0') for k in ('round_up', 'not_check_stock_fulfillment'))
-             and not row.get('variable_amount') and row.get('price_factor', 1) in (1, '1', '1.0'))
+    unit = positive_id(product.get('qu_id_stock') if preferred_verified else row.get('qu_id'))
+    basic = supported(product, units, unit) and normal_quantity_settings(row, require_flags=preferred_verified)
     known = {'id', 'product_id', 'recipe_id', 'amount', 'qu_id', 'note', 'only_check_single_unit_in_stock',
              'round_up', 'not_check_stock_fulfillment', 'variable_amount', 'price_factor', 'row_created_timestamp',
              'ingredient_group', 'userfields'}
@@ -138,21 +138,33 @@ def flags(row, products, units):
     return basic, removable
 
 
+async def editable_rows(client, data, products, units):
+    measurements = RecipeMeasurements(client, products)
+    rows = {}
+    for key, row in data['positions'].items():
+        item = ingredient(row, products, units)
+        await measurements.position(row, item)
+        basic, removable = flags(row, products, units, item.display_amount is not None)
+        rows[key] = EditableIngredient(**item.model_dump(), editable_quantity=basic, removable=removable)
+    return rows
+
+
+def edit_version(data, rows):
+    evidence = {key: row.conversion_fingerprint for key, row in rows.items() if row.conversion_fingerprint}
+    return fingerprint([data, evidence]) if evidence else fingerprint(data)
+
+
 async def view(client, rid):
     data = await snapshot(client, rid)
     products, units = await catalog(client)
+    rows = await editable_rows(client, data, products, units)
     header = data['header']
-    rows = []
-    for row in data['positions'].values():
-        basic, removable = flags(row, products, units)
-        rows.append(EditableIngredient(**ingredient(row, products, units).model_dump(),
-                                       editable_quantity=basic, removable=removable))
     summary = recipe_summary(header)
     if summary is None:
         raise ValueError('Unsupported recipe header')
     return EditView(**summary.model_dump(), instructions=InstructionText.from_description(header.get('description')),
-                    ingredients=rows, editable_instructions=plain(header.get('description')),
-                    includes_recipes=bool(data['nesting']), version=fingerprint(data))
+                    ingredients=list(rows.values()), editable_instructions=plain(header.get('description')),
+                    includes_recipes=bool(data['nesting']), version=edit_version(data, rows))
 
 
 @dataclass
@@ -162,6 +174,7 @@ class Step:
     id: int | None
     fields: dict
     label: str
+    selection: RowChange | None = None
 
 
 @dataclass
@@ -169,6 +182,8 @@ class Edit:
     rid: int
     before: dict
     steps: list[Step]
+    selections: list[RowChange]
+    original_units: list[EditableIngredient]
     ticket: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     count: int = 0
     pending: bool = False
@@ -182,9 +197,10 @@ class Edit:
 
 async def review(client, rid, entry, registry):
     data = await snapshot(client, rid)
-    if entry.version != fingerprint(data):
-        reject('This recipe changed. Review its current contents before editing again.', 409)
     products, units = await catalog(client)
+    rows = await editable_rows(client, data, products, units)
+    if entry.version != edit_version(data, rows):
+        reject('This recipe changed. Review its current contents before editing again.', 409)
     header, positions = data['header'], data['positions']
     summary = recipe_summary(header)
     if summary is None:
@@ -206,12 +222,14 @@ async def review(client, rid, entry, registry):
     targeted = entry.removed + list(entry.notes) + [r.id for r in entry.rows if r.id is not None]
     if len(set(targeted)) != len(targeted) or any(key not in positions for key in targeted):
         reject('An ingredient is missing, repeated or belongs to another recipe.')
+    measurements = RecipeMeasurements(client, products)
     for item in entry.rows:
         old = positions.get(item.id, {})
         product = products.get(item.product_id, {})
-        if not supported(product, units, item.unit_id) or (old and not flags(old, products, units)[0]):
+        if not supported(product, units, item.unit_id) or (old and not rows[item.id].editable_quantity):
             reject('This ingredient requires a current, supported stock unit. Review it in Grocy.')
-        values = dict(product_id=item.product_id, qu_id=item.unit_id, amount=item.amount)
+        await measurements.verify(item)
+        values = dict(product_id=item.product_id, qu_id=item.preferred_unit, amount=item.amount)
         if not old or 'note' in item.model_fields_set:
             values['note'] = item.note
         if old:
@@ -223,20 +241,25 @@ async def review(client, rid, entry, registry):
             if old:
                 previous = products[positive_id(old['product_id'])]['name']
                 action = f'Change {previous} (ingredient #{item.id}) to'
-            label = f'{action} {product["name"]}: {item.amount:g} {units[item.unit_id]["name"]}'
+            amount_text = format(Decimal(str(item.amount)).normalize(), 'f')
+            label = f'{action} {product["name"]}: {amount_text} {units[item.unit_id]["name"]}'
+            if item.measurement:
+                label += f' (entered {item.measurement.amount} {units[item.preferred_unit]["name"]})'
             steps.append(Step('PUT' if old else 'POST', 'recipes_pos', item.id, values,
-                              label + (f' · Note: {item.note or "(clear)"}' if 'note' in values else '')))
+                              label + (f' · Note: {item.note or "(clear)"}' if 'note' in values else ''), selection=item))
     for key, note in entry.notes.items():
         if note != (positions[key].get('note') or ''):
             steps.append(Step('PUT', 'recipes_pos', key, {'note': note}, f'Ingredient #{key} note: {note or "(clear)"}'))
     for key in entry.removed:
         row = positions[key]
-        if not flags(row, products, units)[1]:
+        if not rows[key].removable:
             reject('This ingredient has extra settings. Remove it in Grocy.')
         steps.append(Step('DELETE', 'recipes_pos', key, {}, f'Remove {products[positive_id(row["product_id"])]["name"]} (ingredient #{key})'))
     if not steps:
         reject('There are no changes to save.')
-    op = Edit(rid, data, steps)
+    affected = rows if 'base_servings' in fields else targeted
+    original_units = [rows[key] for key in affected if rows[key].conversion_fingerprint]
+    op = Edit(rid, data, steps, entry.rows, original_units)
     for key, old in list(registry.items()):
         if not old.lock.locked() and time.monotonic() - old.touched > 86400:
             del registry[key]
@@ -249,8 +272,10 @@ async def review(client, rid, entry, registry):
 def equal(key, actual, value):
     if key in ('product_id', 'recipe_id', 'qu_id', 'base_servings', 'only_check_single_unit_in_stock', 'amount'):
         try:
+            if key == 'amount':
+                return Decimal(str(actual)) == Decimal(str(value))
             return float(actual) == value and not isinstance(actual, bool)
-        except (ValueError, TypeError, OverflowError):
+        except (InvalidOperation, ValueError, TypeError, OverflowError):
             return False
     if key == 'description':
         return plain(actual) and (actual or '').replace('<br />', '<br>').replace('<br/>', '<br>') == value.replace('&amp;', '&')
@@ -269,6 +294,8 @@ def verified(op, current, step):
         actual = current['header'] if header else current['positions'].get(step.id)
         if not actual or any(not equal(k, actual.get(k), v) for k, v in step.fields.items()):
             return False
+        if step.selection and step.selection.measurement and not normal_quantity_settings(actual):
+            return False
         if step.method == 'POST':
             if step.id in table:
                 return False
@@ -279,10 +306,40 @@ def verified(op, current, step):
     return current == expected
 
 
+async def changed_ingredient(client, op, now, step, first_check):
+    """Check all review evidence on entry or recovery, then recheck each position before writing."""
+    if not op.selections and not op.original_units and step.method != 'DELETE':
+        return None
+    products, units = await catalog(client)
+    measurements = RecipeMeasurements(client, products)
+    for original in op.original_units:
+        if not first_check and original.id != step.id:
+            continue
+        option = await measurements.option(original.product_id, original.preferred_unit_id)
+        if not option or option.fingerprint != original.conversion_fingerprint:
+            return 'An ingredient measurement changed. Reopen the recipe and review it again.'
+    selections = op.selections if first_check else ([step.selection] if step.selection else [])
+    for item in selections:
+        product = products.get(item.product_id, {})
+        if not supported(product, units, item.unit_id):
+            return 'An ingredient or its stock unit changed. Review the recipe again.'
+        try:
+            await measurements.verify(item)
+        except HTTPException:
+            return 'An ingredient measurement changed. Review the recipe again.'
+    if step.entity == 'recipes_pos' and step.id and step.fields.keys() != {'note'}:
+        old = now['positions'][step.id]
+        basic, removable = flags(old, products, units, any(r.id == step.id for r in op.original_units))
+        if not basic or (step.method == 'DELETE' and not removable):
+            return 'An ingredient or its unit changed. Review it in Grocy.'
+    return None
+
+
 async def progress(client, op, confirm):
     async with op.lock:
         if op.count == len(op.steps):
             return op.status('complete', 'All changes verified.')
+        first_check = True
         while True:
             try:
                 now = await snapshot(client, op.rid)
@@ -295,17 +352,13 @@ async def progress(client, op, confirm):
                     return op.status('partial' if op.count else 'stale', 'This recipe changed in Grocy. Compare it with your draft. Further writes are paused.')
                 if op.count == len(op.steps):
                     return op.status('complete', 'All changes verified.')
+                step = op.steps[op.count]
+                reason = await changed_ingredient(client, op, now, step, first_check)
+                if reason:
+                    return op.status('stale', reason)
                 if not confirm:
                     return op.status('partial' if op.count else 'review', 'Review the remaining changes before continuing.', True)
-                step = op.steps[op.count]
-                if step.entity == 'recipes_pos' and (step.method != 'PUT' or step.fields.keys() != {'note'}):
-                    products, units = await catalog(client)
-                    old = now['positions'].get(step.id, {})
-                    basic, removable = flags(old, products, units)
-                    target = old | step.fields
-                    if (step.method == 'DELETE' and not removable or step.method == 'PUT' and not basic
-                            or not supported(products.get(positive_id(target.get('product_id')), {}), units, positive_id(target.get('qu_id')))):
-                        return op.status('partial' if op.count else 'stale', 'An ingredient or its unit changed. Review it in Grocy.')
+                first_check = False
                 op.pending = True
                 path = f'objects/{step.entity}'
                 if step.method == 'POST':

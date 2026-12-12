@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import RecipeQuantity from './RecipeQuantity'
+import { restoreStockMeasurement } from './stockMeasurementDraft'
 import ProductPicker from './ProductPicker'
-import { blankRow, ingredientInput, isUntouchedRow } from './recipeDraft'
-import type { IngredientDraft } from './recipeDraft'
+import { blankRow, ingredientInput, isUntouchedRow, updateIngredient } from './recipeDraft'
+import type { IngredientDraft, RecipeQuotes } from './recipeDraft'
 import { asProduct, clearSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import useUnsavedChanges from './useUnsavedChanges'
 import { getProductDetails } from './api'
@@ -17,11 +19,14 @@ interface Draft {
 function initial(view: EditView): Draft {
   return { recipe: view.id, version: view.version, name: view.name, servings: String(view.base_servings ?? ''),
     instructions: view.instructions ?? '', removed: [], ticket: null, rows: view.ingredients.map(r => ({
-      key: 'position-' + r.id, position: r.id, query: r.product_name ?? '', amount: String(r.amount ?? ''), note: r.note ?? '',
+      key: 'position-' + r.id, position: r.id, query: r.product_name ?? '', amount: String(r.display_amount ?? r.amount ?? ''),
+      measurement: r.display_amount && r.conversion_fingerprint && r.product_id && r.preferred_unit_id
+        ? { productId: r.product_id, unitId: r.preferred_unit_id, fingerprint: r.conversion_fingerprint } : null,
+      note: r.note ?? '',
       product: r.product_id && r.product_name ? { id: r.product_id, name: r.product_name, unit_id: r.unit_id, unit_name: r.unit_name } : null,
     })) }
 }
-function changes(d: Draft, v: EditView): EditChanges {
+function changes(d: Draft, v: EditView, quotes: RecipeQuotes): EditChanges {
   const body: EditChanges = { version: d.version, rows: [], notes: {}, removed: d.removed }
   if (d.name !== v.name) {
     if (!d.name.trim() || /[<>]/.test(d.name)) throw new Error('Enter a plain-text recipe name.')
@@ -34,10 +39,12 @@ function changes(d: Draft, v: EditView): EditChanges {
   if (d.instructions !== (v.instructions ?? '')) body.instructions = d.instructions
   // Untouched added placeholders are skipped; a row with any input must be completed or removed.
   d.rows.forEach((row, index) => {
-    if (isUntouchedRow(row)) return
+    if (!row.position && isUntouchedRow(row)) return
     const old = v.ingredients.find(r => r.id === row.position)
     const originalProduct = old?.product_name ? old.product_id : null
-    if (old && (row.product?.id ?? null) === originalProduct && row.amount === String(old.amount ?? '')
+    if (old && (row.product?.id ?? null) === originalProduct && row.amount === String(old.display_amount ?? old.amount ?? '')
+        && (row.measurement?.unitId ?? old.unit_id) === (old.display_amount ? old.preferred_unit_id : old.unit_id)
+        && (!row.measurement || row.measurement.fingerprint === old.conversion_fingerprint)
         && row.query === (old.product_name ?? '')) {
       if (row.note !== (old.note ?? '')) body.notes[old.id!] = row.note
       return
@@ -46,7 +53,7 @@ function changes(d: Draft, v: EditView): EditChanges {
       throw new Error(`Ingredient ${index + 1} now uses settings that prevent this change. Compare the draft with Grocy before saving.`)
     }
     const keepNote = old && row.note === (old.note ?? '')
-    const { note, ...selection } = ingredientInput(keepNote ? { ...row, note: '' } : row, index)
+    const { note, ...selection } = ingredientInput(keepNote ? { ...row, note: '' } : row, index, quotes)
     body.rows.push({ ...selection, id: row.position, ...(!keepNote && { note }) })
   })
   if (!body.rows.length && !body.removed.length && !Object.keys(body.notes).length &&
@@ -76,7 +83,7 @@ function Form({ view, id, revision, onProductCreated, onExit }: Props & { view: 
     if (!s || s.recipe !== id || typeof s.version !== 'string' || !Array.isArray(s.rows) || !Array.isArray(s.removed)
         || [s.name, s.servings, s.instructions].some(x => typeof x !== 'string')
         || s.rows.some(r => !r || [r.key,r.amount,r.query,r.note].some(x => typeof x !== 'string'))) return first
-    return { ...s, rows: s.rows.map(r => ({ ...r, product: asProduct(r.product) })) }
+    return { ...s, rows: s.rows.map(r => ({ ...r, measurement: restoreStockMeasurement(r.measurement), product: asProduct(r.product) })) }
   })
   const [status, setStatus] = useState<EditStatus | null>(null)
   const [discard, setDiscard] = useState(false)
@@ -84,6 +91,7 @@ function Form({ view, id, revision, onProductCreated, onExit }: Props & { view: 
   const [error, setError] = useState('')
   const [activity, setActivity] = useState<'review' | 'confirm' | 'check' | 'discard' | null>(null)
   const busy = activity !== null
+  const [quotes] = useState<RecipeQuotes>(() => new Map())
   const pending = useRef(false)
   const restored = useRef(d)
   const reviewHeading = useRef<HTMLHeadingElement>(null)
@@ -116,7 +124,7 @@ function Form({ view, id, revision, onProductCreated, onExit }: Props & { view: 
   const locked = busy || checking || !!d.ticket || !!status || view.version !== d.version
   function rowChange(k: string, patch: Partial<Row>) {
     if ('product' in patch) setInvalid(keys => keys.filter(x => x !== k))
-    set(prev => ({ ...prev, rows: prev.rows.map(r => r.key === k ? { ...r, ...patch } : r) }))
+    set(prev => ({ ...prev, rows: prev.rows.map(r => r.key === k ? updateIngredient(r, patch) : r) }))
   }
   function leave(saved: boolean) { clearSessionDraft(key); onExit(saved) }
   async function discardDraft() {
@@ -135,7 +143,7 @@ function Form({ view, id, revision, onProductCreated, onExit }: Props & { view: 
     try {
       let result: EditStatus
       if (kind === 'review') {
-        const body = changes(d, view)
+        const body = changes(d, view, quotes)
         if (invalid.some(k => d.rows.some(r => r.key === k && body.rows.some(x => x.id === r.position))))
           throw new Error('Select the changed products again to confirm their stock units.')
         result = await reviewEdit(id, body)
@@ -188,7 +196,8 @@ function Form({ view, id, revision, onProductCreated, onExit }: Props & { view: 
             onReturn={(ctx, result) => { if (ctx.draftKey === key && result.status === 'selected') rowChange(ctx.fieldKey, { query:result.entity.name, product:result.entity }) }}
             onAfterCreate={() => document.getElementById(focus)?.focus()}/> : <p><strong>{r.query || 'Unavailable product'}</strong> · Change this ingredient’s product or measurement in Grocy.</p>}
           {invalid.includes(r.key) && <p role="alert">Select this product again before changing its quantity.</p>}
-          <label>Quantity {r.product?.unit_name}<input readOnly={!simple} id={focus} inputMode="decimal" value={r.amount} onChange={e => rowChange(r.key,{amount:e.target.value})}/></label>
+          {simple ? <RecipeQuantity row={r} inputId={focus} revision={revision} quotes={quotes} change={fields => rowChange(r.key, fields)}/>
+            : <label>Quantity {old?.display_amount ? old.preferred_unit_name : r.product?.unit_name}<input readOnly id={focus} value={r.amount}/></label>}
           <label>Ingredient note<input maxLength={2000} value={r.note} onChange={e => rowChange(r.key,{note:e.target.value})}/></label>
           <div className="recipe-row-actions"><button type="button" disabled={!i} onClick={() => move(-1)}>Move up</button><button type="button" disabled={i + 1 === d.rows.length} onClick={() => move(1)}>Move down</button>
           <button type="button" disabled={!!r.position && !old?.removable} onClick={() => set({ ...d, rows:d.rows.filter(x => x.key !== r.key), removed:r.position ? [...d.removed,r.position] : d.removed })}>Remove ingredient</button></div>

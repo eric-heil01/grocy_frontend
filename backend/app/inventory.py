@@ -163,6 +163,8 @@ class InventoryService:
             reject('unsupported', 'This batch needs a more detailed selection in Grocy. No stock was used.')
         if Decimal(str(change.amount)) > Decimal(str(entry.amount)):
             reject('insufficient', 'There is not enough in the selected batch. Choose a smaller quantity.', 422)
+        if change.recipe_review:
+            await change.recipe_review.verify(self.client, product_id, change.unit_id, change.amount)
         raw = next(r for r in entries if int(r['id']) == change.entry_id)
         # The upstream parameter resolves stock_id, not the numeric database row id.
         await self.write(product_id, 'consume', {'amount': change.amount, 'stock_entry_id': raw['stock_id'],
