@@ -73,11 +73,13 @@ export interface InventoryMemberInput {
   current_stock?: number | null
   min_stock_amount?: number | null
   is_aggregated_stock?: boolean | null
+  unit_id: number | null
   unit_name?: string | null
 }
 
 export interface InventoryStockSnapshot {
   amount: number
+  unit_id: number | null
   unit_name: string | null
 }
 
@@ -99,12 +101,24 @@ export type ReconciledMemberStock =
       note: string | null
     }
 
-const AMOUNT_EPSILON = 1e-9
+// Restricted solely to comparing independently serialized positive numbers;
+// never used to classify zero vs. positive stock.
+const SNAPSHOT_COMPARE_TOLERANCE = 1e-9
+
+function isValidUnitId(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function serializedAmountsAgree(a: number, b: number): boolean {
+  if ((a === 0) !== (b === 0)) return false
+  return Math.abs(a - b) <= SNAPSHOT_COMPARE_TOLERANCE
+}
 
 /**
  * Reconciles a saved-list stock assessment against an independently retrieved
- * inventory snapshot so Inventory never displays contradictory quantities or
- * confuses inherited aggregate stock with individually manageable own batches.
+ * inventory snapshot so Inventory never displays contradictory quantities,
+ * reconciles incompatible/unknown units, or confuses inherited aggregate stock
+ * with individually manageable own batches.
  */
 export function reconcileInventoryMember(
   member: InventoryMemberInput,
@@ -166,14 +180,34 @@ export function reconcileInventoryMember(
   }
 
   const amount = member.current_stock as number
+  const contradictsUnit =
+    stocked !== null
+      ? !isValidUnitId(member.unit_id) || !isValidUnitId(stocked.unit_id) || member.unit_id !== stocked.unit_id
+      : amount > 0 && !isValidUnitId(member.unit_id)
+  if (contradictsUnit) {
+    return {
+      kind: 'contradiction',
+      status: 'unavailable',
+      showOwnBatches: false,
+      displayAmount: null,
+      isAggregated: false,
+      note: 'Inventory units or quantities changed between views. Refresh inventory to confirm current stock.',
+    }
+  }
+
   const contradictsInternal =
-    (amount <= AMOUNT_EPSILON && statusVal !== 'out_of_stock') ||
-    (amount > AMOUNT_EPSILON && statusVal === 'out_of_stock')
-  const contradictsOutOfStock = stocked !== null && (statusVal === 'out_of_stock' || amount <= AMOUNT_EPSILON)
-  const contradictsOwnAmount = stocked !== null && !isAggregated && Math.abs(stocked.amount - amount) > AMOUNT_EPSILON
-  const contradictsAggregateFloor = stocked !== null && isAggregated && stocked.amount - amount > AMOUNT_EPSILON
+    (amount === 0 && statusVal !== 'out_of_stock') ||
+    (amount > 0 && statusVal === 'out_of_stock')
+  const contradictsOutOfStock =
+    stocked !== null && (statusVal === 'out_of_stock' || amount === 0 || stocked.amount <= 0)
+  const contradictsOwnAmount =
+    stocked !== null && !isAggregated && !serializedAmountsAgree(stocked.amount, amount)
+  const contradictsAggregateFloor =
+    stocked !== null &&
+    isAggregated &&
+    ((stocked.amount > 0 && amount === 0) || stocked.amount - amount > SNAPSHOT_COMPARE_TOLERANCE)
   const contradictsMissingOwn =
-    inventoryLoaded && stocked === null && !isAggregated && amount > AMOUNT_EPSILON
+    inventoryLoaded && stocked === null && !isAggregated && amount > 0
 
   if (
     contradictsInternal ||

@@ -481,6 +481,8 @@ class SavedListTests(unittest.TestCase):
             ("active", Decimal("0"), Decimal("0"), ("out_of_stock", True)),
             ("active", Decimal("0"), Decimal("5"), ("out_of_stock", True)),
             ("active", Decimal("0"), None, ("out_of_stock", True)),
+            ("active", Decimal("0.000000000001"), Decimal("0"), ("in_stock", False)),
+            ("active", Decimal("0.000000000001"), Decimal("1"), ("running_low", True)),
             ("active", Decimal("2"), Decimal("5"), ("running_low", True)),
             ("active", Decimal("5"), Decimal("5"), ("in_stock", False)),
             ("active", Decimal("10"), Decimal("5"), ("in_stock", False)),
@@ -508,13 +510,19 @@ class SavedListTests(unittest.TestCase):
             12: {"id": 12, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
             13: {"id": 13, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
             14: {"id": 14, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            15: {"id": 15, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            16: {"id": 16, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            17: {"id": 17, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
         }
         raw_entries = [
-            {"product_id": 10, "amount": "1.25"},
-            {"product_id": 10, "amount": "0.75"},
-            {"product_id": 11, "amount": "3"},
-            {"product_id": 12, "amount": "4"},
-            {"product_id": 13, "amount": "1"},
+            {"id": 101, "product_id": 10, "amount": "1.25"},
+            {"id": 102, "product_id": 10, "amount": "0.75"},
+            {"id": 103, "product_id": 11, "amount": "3"},
+            {"id": 104, "product_id": 12, "amount": "4"},
+            {"id": 105, "product_id": 13, "amount": "1"},
+            {"id": 106, "product_id": 15, "amount": "2"},
+            {"id": 107, "product_id": 16, "amount": "2"},
+            {"id": 108, "product_id": 17, "amount": "2"},
         ]
         raw_stock = [
             # Exact Decimal agreement (1.25 + 0.75 == 2.00)
@@ -525,8 +533,12 @@ class SavedListTests(unittest.TestCase):
             {"product_id": 12, "amount": "4", "amount_aggregated": "4", "is_aggregated_amount": 0},
             {"product_id": 12, "amount": "4", "amount_aggregated": "4", "is_aggregated_amount": 0},
             # Malformed amount field for product 13 -> isolated unavailable
-            {"product_id": 13, "amount": "not-a-number"},
+            {"product_id": 13, "amount": "not-a-number", "amount_aggregated": "1"},
             # Product 14 absent from both -> verified zero
+            # Incomplete native stock rows -> isolated unavailable
+            {"product_id": 15},
+            {"product_id": 16, "amount": "2"},
+            {"product_id": 17, "amount_aggregated": "2"},
         ]
         resolved = resolve_product_stock_totals(raw_stock, raw_entries, products)
         self.assertEqual(resolved[10], ResolvedStock(Decimal("2.00"), False))
@@ -534,14 +546,56 @@ class SavedListTests(unittest.TestCase):
         self.assertEqual(resolved[12], ResolvedStock(None, False))
         self.assertEqual(resolved[13], ResolvedStock(None, False))
         self.assertEqual(resolved[14], ResolvedStock(Decimal("0"), False))
+        self.assertEqual(resolved[15], ResolvedStock(None, False))
+        self.assertEqual(resolved[16], ResolvedStock(None, False))
+        self.assertEqual(resolved[17], ResolvedStock(None, False))
 
         # Product present in objects/stock with positive amount but omitted from GET stock -> unavailable
-        omitted = resolve_product_stock_totals([], [{"product_id": 10, "amount": "1"}], {10: products[10]})
+        omitted = resolve_product_stock_totals(
+            [], [{"id": 201, "product_id": 10, "amount": "1"}], {10: products[10]}
+        )
         self.assertEqual(omitted[10], ResolvedStock(None, False))
 
         # Corrupt objects/stock row invalidates snapshot completeness (raises ValueError -> stock_available=False)
         with self.assertRaises(ValueError):
-            resolve_product_stock_totals([], [{"product_id": 10, "amount": "-5"}], {10: products[10]})
+            resolve_product_stock_totals(
+                [], [{"id": 202, "product_id": 10, "amount": "-5"}], {10: products[10]}
+            )
+
+    def test_duplicate_and_legitimate_raw_stock_batches(self):
+        products = {
+            10: {"id": 10, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            11: {"id": 11, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            12: {"id": 12, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            13: {"id": 13, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            14: {"id": 14, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+        }
+        raw_entries = [
+            # Product 10: two legitimate separate batches with identical quantities (distinct ids).
+            {"id": 301, "product_id": 10, "amount": "2"},
+            {"id": 302, "product_id": 10, "amount": "2"},
+            # Product 11: duplicate stock-entry id repeated for same product -> unavailable (never counted twice).
+            {"id": 303, "product_id": 11, "amount": "2"},
+            {"id": 303, "product_id": 11, "amount": "2"},
+            # Products 12 & 13: colliding stock-entry id across products -> both unavailable.
+            {"id": 304, "product_id": 12, "amount": "1"},
+            {"id": 304, "product_id": 13, "amount": "1"},
+            # Product 14: missing/malformed stock-entry id -> unavailable.
+            {"id": "bad-id", "product_id": 14, "amount": "1"},
+        ]
+        raw_stock = [
+            {"product_id": 10, "amount": "4", "amount_aggregated": "4", "is_aggregated_amount": 0},
+            {"product_id": 11, "amount": "2", "amount_aggregated": "2", "is_aggregated_amount": 0},
+            {"product_id": 12, "amount": "1", "amount_aggregated": "1", "is_aggregated_amount": 0},
+            {"product_id": 13, "amount": "1", "amount_aggregated": "1", "is_aggregated_amount": 0},
+            {"product_id": 14, "amount": "1", "amount_aggregated": "1", "is_aggregated_amount": 0},
+        ]
+        resolved = resolve_product_stock_totals(raw_stock, raw_entries, products)
+        self.assertEqual(resolved[10], ResolvedStock(Decimal("4"), False))
+        self.assertEqual(resolved[11], ResolvedStock(None, False))
+        self.assertEqual(resolved[12], ResolvedStock(None, False))
+        self.assertEqual(resolved[13], ResolvedStock(None, False))
+        self.assertEqual(resolved[14], ResolvedStock(None, False))
 
     def test_linked_product_aggregation_prevents_double_counting_and_rejects_cycles_and_cross_unit(self):
         # 3-level same-unit hierarchy: 20 (grandparent, own 0) -> 13 (parent, own 2) -> 10 (child, own 3).
@@ -561,13 +615,21 @@ class SavedListTests(unittest.TestCase):
             # Cross-unit child (qu 6 under parent qu 5) -> parent unavailable even if Grocy sends amount_aggregated.
             50: {"id": 50, "active": 1, "qu_id_stock": 5, "no_own_stock": 1},
             51: {"id": 51, "active": 1, "qu_id_stock": 6, "no_own_stock": 0, "parent_product_id": 50},
+            # Parent 60 with descendant 61 whose positive own stock is NOT corroborated by GET stock.
+            60: {"id": 60, "active": 1, "qu_id_stock": 5, "no_own_stock": 1},
+            61: {"id": 61, "active": 1, "qu_id_stock": 5, "no_own_stock": 0, "parent_product_id": 60},
+            # Parent 70 omitted from GET stock even though child 71 has corroborated stock -> parent unavailable.
+            70: {"id": 70, "active": 1, "qu_id_stock": 5, "no_own_stock": 1},
+            71: {"id": 71, "active": 1, "qu_id_stock": 5, "no_own_stock": 0, "parent_product_id": 70},
         }
         raw_entries = [
-            {"product_id": 13, "amount": "2"},
-            {"product_id": 10, "amount": "3"},
-            {"product_id": 99, "amount": "4"},
-            {"product_id": 40, "amount": "1"},
-            {"product_id": 51, "amount": "2"},
+            {"id": 401, "product_id": 13, "amount": "2"},
+            {"id": 402, "product_id": 10, "amount": "3"},
+            {"id": 403, "product_id": 99, "amount": "4"},
+            {"id": 404, "product_id": 40, "amount": "1"},
+            {"id": 405, "product_id": 51, "amount": "2"},
+            {"id": 406, "product_id": 61, "amount": "3"},
+            {"id": 407, "product_id": 71, "amount": "2"},
         ]
         raw_stock = [
             {"product_id": 20, "amount": "0", "amount_aggregated": "5", "is_aggregated_amount": 1},
@@ -577,6 +639,10 @@ class SavedListTests(unittest.TestCase):
             {"product_id": 40, "amount": "1", "amount_aggregated": "1", "is_aggregated_amount": 0},
             {"product_id": 50, "amount": "0", "amount_aggregated": "2", "is_aggregated_amount": 1},
             {"product_id": 51, "amount": "2", "amount_aggregated": "2", "is_aggregated_amount": 0},
+            {"product_id": 60, "amount": "0", "amount_aggregated": "3", "is_aggregated_amount": 1},
+            # Note: product 61 intentionally omitted from GET stock (uncorroborated descendant!).
+            {"product_id": 71, "amount": "2", "amount_aggregated": "2", "is_aggregated_amount": 0},
+            # Note: product 70 intentionally omitted from GET stock.
         ]
         resolved = resolve_product_stock_totals(raw_stock, raw_entries, products)
         self.assertEqual(resolved[20], ResolvedStock(Decimal("5"), True))
@@ -589,6 +655,10 @@ class SavedListTests(unittest.TestCase):
         self.assertEqual(resolved[40], ResolvedStock(None, False))
         self.assertEqual(resolved[50], ResolvedStock(None, False))
         self.assertEqual(resolved[51], ResolvedStock(Decimal("2"), False))
+        self.assertEqual(resolved[60], ResolvedStock(None, False))
+        self.assertEqual(resolved[61], ResolvedStock(None, False))
+        self.assertEqual(resolved[70], ResolvedStock(None, False))
+        self.assertEqual(resolved[71], ResolvedStock(Decimal("2"), False))
 
         # Native amount_aggregated conflicting with deduplicated own-stock sum -> unavailable.
         raw_stock[0] = {"product_id": 20, "amount": "0", "amount_aggregated": "8", "is_aggregated_amount": 1}

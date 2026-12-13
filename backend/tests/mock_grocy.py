@@ -1,4 +1,5 @@
 """In-memory Grocy HTTP fixture: no network, credentials, or real household data."""
+from decimal import Decimal
 from fractions import Fraction
 import json
 import httpx
@@ -71,7 +72,7 @@ class MockGrocy:
         if path == 'objects/stock' and request.method == 'GET':
             return httpx.Response(200, json=self.stock)
         if path == 'stock':
-            return httpx.Response(200, json=[{'product_id': identifier} for identifier in sorted({r['product_id'] for r in self.stock})])
+            return httpx.Response(200, json=self._current_stock_rows())
         if path.startswith('stock/products/'):
             identifier = int(path.split('/')[2])
             entries = [r for r in self.stock if r['product_id'] == identifier]
@@ -284,3 +285,39 @@ class MockGrocy:
                 self.meals.remove(record)
                 return httpx.Response(204)
         raise AssertionError(f'Unexpected upstream call: {request.method} {path}')
+
+    def _current_stock_rows(self):
+        """Mirror Grocy 4.5.0 GET /api/stock (stock_current / products_resolved)."""
+        own_totals: dict[int, Decimal] = {}
+        for row in self.stock:
+            pid = int(row['product_id'])
+            own_totals[pid] = own_totals.get(pid, Decimal(0)) + Decimal(str(row['amount']))
+
+        active_products: dict[int, dict] = {}
+        children_by_parent: dict[int, list[int]] = {}
+        for prod in self.products:
+            if str(prod.get('active', 1)) not in ('1', 'True', 'true'):
+                continue
+            pid = int(prod['id'])
+            active_products[pid] = prod
+            parent_raw = prod.get('parent_product_id')
+            if parent_raw not in (None, '', 0, '0'):
+                children_by_parent.setdefault(int(parent_raw), []).append(pid)
+
+        rows_out = []
+        candidate_ids = sorted(set(own_totals) | set(active_products))
+        for pid in candidate_ids:
+            own = own_totals.get(pid, Decimal(0))
+            child_sum = sum(
+                (own_totals.get(cid, Decimal(0)) for cid in children_by_parent.get(pid, ())),
+                Decimal(0),
+            ) if pid in active_products else Decimal(0)
+            agg = own + child_sum
+            if agg > 0:
+                rows_out.append({
+                    'product_id': pid,
+                    'amount': str(own),
+                    'amount_aggregated': str(agg),
+                    'is_aggregated_amount': 1 if child_sum > 0 else 0,
+                })
+        return rows_out

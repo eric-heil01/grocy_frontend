@@ -120,8 +120,8 @@ def classify_stock_status(
 
 @dataclass(frozen=True)
 class _StockRow:
-    own_amount: Decimal | None
-    aggregated_amount: Decimal | None
+    own_amount: Decimal
+    aggregated_amount: Decimal
     is_aggregated_flag: bool | None
 
 
@@ -134,23 +134,38 @@ def resolve_product_stock_totals(
 
     Raises ValueError only when a bulk response container itself is structurally
     invalid (causing all products to degrade to unavailable). Per-product
-    contradictions, duplicate aggregate rows, cyclic/invalid parent links, and
-    cross-unit aggregations are isolated to affected products.
+    contradictions, incomplete native stock rows, duplicate stock rows or batch
+    IDs, cyclic/invalid parent links, and cross-unit aggregations are isolated
+    to affected products.
     """
     stock_rows = rows(raw_stock)
     entry_rows = rows(raw_entries)
 
-    # Parse raw own-stock entries from objects/stock. Any corrupt entry row
-    # invalidates completeness of the own-stock snapshot.
+    # Parse raw own-stock entries from objects/stock and detect duplicate or
+    # malformed Grocy stock-entry IDs (`id`) without double-counting any batch.
     own_entry_totals: dict[int, Decimal] = {}
+    seen_entry_ids: dict[int, int] = {}
+    ambiguous_entry_products: set[int] = set()
     for entry in entry_rows:
         pid = _safe_id(entry.get("product_id"))
         amount = parse_nonnegative_decimal(entry.get("amount"))
         if pid is None or amount is None:
             raise ValueError("Invalid stock entry record")
+        entry_id = _safe_id(entry.get("id"))
+        if entry_id is None:
+            ambiguous_entry_products.add(pid)
+            continue
+        first_pid = seen_entry_ids.get(entry_id)
+        if first_pid is not None:
+            ambiguous_entry_products.add(first_pid)
+            ambiguous_entry_products.add(pid)
+            continue
+        seen_entry_ids[entry_id] = pid
         own_entry_totals[pid] = own_entry_totals.get(pid, Decimal(0)) + amount
 
-    # Parse GET stock aggregate rows; detect duplicates and malformed fields per product.
+    # Parse GET stock rows; require complete `amount` and `amount_aggregated`
+    # fields per Grocy 4.5.0 stock_current semantics and isolate duplicates or
+    # malformed/incomplete rows per product.
     stock_by_product: dict[int, _StockRow] = {}
     ambiguous_stock_products: set[int] = set()
     for row in stock_rows:
@@ -162,19 +177,15 @@ def resolve_product_stock_totals(
             stock_by_product.pop(pid, None)
             continue
 
-        own_amount: Decimal | None = None
-        if "amount" in row:
-            own_amount = parse_nonnegative_decimal(row["amount"])
-            if own_amount is None:
-                ambiguous_stock_products.add(pid)
-                continue
-
-        aggregated_amount: Decimal | None = None
-        if "amount_aggregated" in row:
-            aggregated_amount = parse_nonnegative_decimal(row["amount_aggregated"])
-            if aggregated_amount is None:
-                ambiguous_stock_products.add(pid)
-                continue
+        own_amount = parse_nonnegative_decimal(row.get("amount")) if "amount" in row else None
+        aggregated_amount = (
+            parse_nonnegative_decimal(row.get("amount_aggregated"))
+            if "amount_aggregated" in row
+            else None
+        )
+        if own_amount is None or aggregated_amount is None:
+            ambiguous_stock_products.add(pid)
+            continue
 
         is_agg_flag: bool | None = None
         if "is_aggregated_amount" in row and row["is_aggregated_amount"] is not None:
@@ -237,10 +248,11 @@ def resolve_product_stock_totals(
             visited.append(curr)
             curr = parent_of.get(curr)
 
-    # First reconcile strictly OWN stock for every product.
+    # First reconcile strictly OWN stock for every product. Every positive
+    # own-stock total must be corroborated by a complete GET stock row.
     reconciled_own: dict[int, Decimal | None] = {}
     for pid in products_by_id:
-        if pid in invalid_hierarchy or pid in ambiguous_stock_products:
+        if pid in invalid_hierarchy or pid in ambiguous_stock_products or pid in ambiguous_entry_products:
             reconciled_own[pid] = None
             continue
         entry_own = own_entry_totals.get(pid, Decimal(0))
@@ -248,19 +260,28 @@ def resolve_product_stock_totals(
             reconciled_own[pid] = None
             continue
         srow = stock_by_product.get(pid)
-        if srow is not None and srow.own_amount is not None:
+        if srow is not None:
             if srow.own_amount != entry_own:
                 reconciled_own[pid] = None
                 continue
             if no_own_stock_flag.get(pid, False) and srow.own_amount > 0:
                 reconciled_own[pid] = None
                 continue
-        reconciled_own[pid] = entry_own
+            reconciled_own[pid] = entry_own
+        else:
+            # Absent from GET stock corroborates zero own stock only; positive
+            # raw batches without a native GET stock row are uncorroborated.
+            reconciled_own[pid] = Decimal(0) if entry_own == 0 else None
 
     # Resolve final stock (own or verified linked aggregate) per product.
     results: dict[int, ResolvedStock] = {}
     for pid, product in products_by_id.items():
-        if pid in invalid_hierarchy or pid in ambiguous_stock_products or not active_flag.get(pid, False):
+        if (
+            pid in invalid_hierarchy
+            or pid in ambiguous_stock_products
+            or pid in ambiguous_entry_products
+            or not active_flag.get(pid, False)
+        ):
             results[pid] = ResolvedStock(None, False)
             continue
 
@@ -276,25 +297,16 @@ def resolve_product_stock_totals(
         if not linked:
             # Non-linked product: own stock and aggregated stock must match.
             if srow is None:
-                if own > 0:
-                    # objects/stock reports positive stock, but GET stock omitted it.
-                    results[pid] = ResolvedStock(None, False)
-                else:
-                    results[pid] = ResolvedStock(Decimal(0), False)
+                results[pid] = ResolvedStock(Decimal(0), False)
+            elif srow.is_aggregated_flag is True or srow.aggregated_amount != own:
+                results[pid] = ResolvedStock(None, False)
             else:
-                if srow.is_aggregated_flag is True:
-                    results[pid] = ResolvedStock(None, False)
-                elif srow.aggregated_amount is not None and srow.aggregated_amount != own:
-                    results[pid] = ResolvedStock(None, False)
-                elif srow.own_amount is None and srow.aggregated_amount is None and own == 0:
-                    # GET stock claims product is in stock, yet objects/stock has zero entries.
-                    results[pid] = ResolvedStock(None, False)
-                else:
-                    results[pid] = ResolvedStock(own, False)
+                results[pid] = ResolvedStock(own, False)
             continue
 
         # Linked parent product (has children or no_own_stock == 1).
-        # Collect unique active descendants, counting each node's own stock at most once.
+        # Collect unique active descendants, counting each node's corroborated
+        # own stock at most once.
         subtree_ids, subtree_valid = _collect_active_subtree(
             pid, children_of, active_flag, invalid_hierarchy
         )
@@ -329,38 +341,18 @@ def resolve_product_stock_totals(
 
         is_agg = child_stock_present or no_own_stock_flag.get(pid, False)
         if srow is not None:
-            if srow.aggregated_amount is not None:
-                # Reconcile native Grocy aggregate with deduplicated same-unit own-stock sum.
-                if srow.aggregated_amount != own_sum:
-                    results[pid] = ResolvedStock(None, False)
-                else:
-                    results[pid] = ResolvedStock(srow.aggregated_amount, is_agg or bool(srow.is_aggregated_flag))
-            elif own_sum == 0:
-                # GET stock lists parent as stocked, yet neither parent nor active descendants have own stock.
+            # Reconcile native Grocy aggregate with deduplicated same-unit own-stock sum.
+            if srow.aggregated_amount != own_sum:
                 results[pid] = ResolvedStock(None, False)
             else:
-                results[pid] = ResolvedStock(own_sum, is_agg or bool(srow.is_aggregated_flag))
+                results[pid] = ResolvedStock(srow.aggregated_amount, is_agg or bool(srow.is_aggregated_flag))
         else:
-            # Parent absent from GET stock: only zero if neither parent nor active descendants
-            # have stock, or (for minimal own-stock fixtures omitting parent aggregate rows)
-            # when parent has 0 own stock and every stocked active descendant appears in GET stock.
-            if own > 0:
-                results[pid] = ResolvedStock(None, False)
-            elif own_sum == 0:
+            # Parent absent from GET stock corroborates zero stock only when neither
+            # parent nor any active descendant holds stock.
+            if own_sum == 0:
                 results[pid] = ResolvedStock(Decimal(0), is_agg)
             else:
-                native_agg_present = any(
-                    r.aggregated_amount is not None for r in stock_by_product.values()
-                )
-                all_stocked_children_present = all(
-                    node_id in stock_by_product
-                    for node_id in subtree_ids
-                    if node_id != pid and (reconciled_own.get(node_id) or Decimal(0)) > 0
-                )
-                if native_agg_present or not all_stocked_children_present:
-                    results[pid] = ResolvedStock(None, False)
-                else:
-                    results[pid] = ResolvedStock(own_sum, is_agg)
+                results[pid] = ResolvedStock(None, False)
 
     return results
 

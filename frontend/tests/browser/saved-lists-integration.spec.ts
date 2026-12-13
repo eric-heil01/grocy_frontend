@@ -147,6 +147,22 @@ test('Inventory: reconciles contradictory snapshots, preserves known stock when 
   await expect(milkCard).not.toContainText('Out of stock')
   await expect(milkCard).not.toContainText('3 bottle')
 
+  // 1b. Mismatched canonical stock unit_id across snapshots (even with equal amount 3) prompts refresh.
+  await page.unroute(`**/api/saved-lists/${essentials.id}?include_stock=true`)
+  await page.route(`**/api/saved-lists/${essentials.id}?include_stock=true`, async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.items = data.items.map((item: Record<string, unknown>) =>
+      item.grocy_product_id === 10
+        ? { ...item, unit_id: 6, current_stock: 3, stock_status: 'in_stock', needs_attention: false, is_aggregated_stock: false }
+        : item,
+    )
+    await route.fulfill({ response, json: data })
+  })
+  await milkCard.getByRole('button', { name: 'Refresh inventory', exact: true }).click()
+  await expect(milkCard).toContainText('Inventory units or quantities changed between views.')
+  await expect(milkCard).toContainText('Stock unavailable')
+
   // 2. Known stock with unknown minimum (Milk) + linked aggregated stock without own batches (Tea).
   await page.unroute(`**/api/saved-lists/${essentials.id}?include_stock=true`)
   await page.route(`**/api/saved-lists/${essentials.id}?include_stock=true`, async route => {
