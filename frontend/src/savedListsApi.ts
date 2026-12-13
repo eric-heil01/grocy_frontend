@@ -52,8 +52,10 @@ export interface SavedListDashboardResponse {
 export const MAX_DASHBOARD_LISTS = 25
 export const EXPORT_FORMAT = 'pantrybox.saved-lists'
 export const EXPORT_SCHEMA_VERSION = 1
-export const MAX_EXPORT_LISTS = 200
+export const MAX_PORTABLE_LISTS = 50
+export const MAX_EXPORT_LISTS = MAX_PORTABLE_LISTS
 export const MAX_IMPORT_BYTES = 524_288
+export const MAX_CONFIRM_BYTES = 524_288
 
 export interface ExportedSavedListItem {
   position: number
@@ -130,8 +132,10 @@ export interface SavedListImportPreview {
   schema_version: number
   exported_at: string
   grocy_available: boolean
+  source_document_hash: string
   preview_fingerprint: string
   warnings: string[]
+  verified_products: ProductMatchCandidate[]
   lists: ImportPreviewList[]
 }
 
@@ -150,6 +154,7 @@ export interface ImportPlanList {
 }
 
 export interface SavedListImportConfirmRequest {
+  source_document_hash: string
   preview_fingerprint: string
   lists: ImportPlanList[]
 }
@@ -174,6 +179,7 @@ export type SavedListErrorCode =
   | 'duplicate_in_import'
   | 'duplicate_destination_product'
   | 'nothing_to_import'
+  | 'export_limit_exceeded'
   | 'payload_too_large'
   | 'not_found'
   | 'product_not_found'
@@ -464,6 +470,13 @@ async function mapError(
     if (code === 'nothing_to_import') {
       throw new SavedListError('Select at least one saved list to import.', 'nothing_to_import', false)
     }
+    if (code === 'export_limit_exceeded') {
+      throw new SavedListError(
+        'This export exceeds portability limits (max 50 lists, 250 items per list, 1,000 total items, and 512 KiB). Select fewer saved lists to export.',
+        'export_limit_exceeded',
+        false,
+      )
+    }
     throw new SavedListError('Check the saved-list input or import file format and try again.', 'validation', false)
   }
 
@@ -734,10 +747,14 @@ function isSavedListImportPreview(value: unknown): value is SavedListImportPrevi
     r.schema_version === EXPORT_SCHEMA_VERSION &&
     typeof r.exported_at === 'string' &&
     typeof r.grocy_available === 'boolean' &&
+    typeof r.source_document_hash === 'string' &&
+    HEX64_RE.test(r.source_document_hash) &&
     typeof r.preview_fingerprint === 'string' &&
     HEX64_RE.test(r.preview_fingerprint) &&
     Array.isArray(r.warnings) &&
     r.warnings.every(w => typeof w === 'string') &&
+    Array.isArray(r.verified_products) &&
+    r.verified_products.every(isProductMatchCandidate) &&
     Array.isArray(r.lists) &&
     r.lists.every(isImportPreviewList)
   )
@@ -794,6 +811,7 @@ export async function exportSavedLists(
 export function previewSavedListImport(
   rawJsonText: string,
   signal?: AbortSignal,
+  verifyProductIds?: number[],
 ): Promise<SavedListImportPreview> {
   const bytes = new TextEncoder().encode(rawJsonText).length
   if (bytes === 0) {
@@ -802,8 +820,17 @@ export function previewSavedListImport(
   if (bytes > MAX_IMPORT_BYTES) {
     throw new SavedListError('This import file exceeds the 512 KiB size limit.', 'payload_too_large', false)
   }
+  let query = ''
+  if (verifyProductIds && verifyProductIds.length > 0) {
+    const unique = [...new Set(verifyProductIds)].filter(isPositiveSafeInt)
+    if (unique.length > 0) {
+      const params = new URLSearchParams()
+      for (const pid of unique) params.append('verify_product_ids', String(pid))
+      query = `?${params.toString()}`
+    }
+  }
   return sendRequest(
-    '/import/preview',
+    `/import/preview${query}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -818,14 +845,26 @@ export function previewSavedListImport(
 export function confirmSavedListImport(
   plan: SavedListImportConfirmRequest,
 ): Promise<SavedListImportResult> {
-  if (!HEX64_RE.test(plan.preview_fingerprint) || plan.lists.length === 0) {
+  if (
+    !HEX64_RE.test(plan.source_document_hash) ||
+    !HEX64_RE.test(plan.preview_fingerprint) ||
+    plan.lists.length === 0
+  ) {
     throw new SavedListError('Preview the import file before confirming.', 'validation', false)
+  }
+  const body = JSON.stringify(plan)
+  if (new TextEncoder().encode(body).length > MAX_CONFIRM_BYTES) {
+    throw new SavedListError(
+      'This import confirmation exceeds the 512 KiB size limit.',
+      'payload_too_large',
+      false,
+    )
   }
   return sendRequest(
     '/import/confirm',
     {
       method: 'POST',
-      body: JSON.stringify(plan),
+      body,
     },
     true,
     isSavedListImportResult,

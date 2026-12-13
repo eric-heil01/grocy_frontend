@@ -19,6 +19,7 @@ from app.database import (
     initialize_database,
 )
 from app.main import create_app
+from app.saved_list_portability import ProductMatchIndex
 from app.saved_lists import SavedListStore
 from app.stock_status import ResolvedStock, classify_stock_status, resolve_product_stock_totals
 from decimal import Decimal
@@ -1038,6 +1039,7 @@ class SavedListTests(unittest.TestCase):
         prev = self.client.post("/api/saved-lists/import/preview", json=exported).json()
         self.assertEqual(prev["lists"][0]["conflict_status"], "none")
         confirm_payload = {
+            "source_document_hash": prev["source_document_hash"],
             "preview_fingerprint": prev["preview_fingerprint"],
             "lists": [
                 {
@@ -1064,6 +1066,7 @@ class SavedListTests(unittest.TestCase):
         dup_dest = self.client.post(
             "/api/saved-lists/import/confirm",
             json={
+                "source_document_hash": prev2["source_document_hash"],
                 "preview_fingerprint": prev2["preview_fingerprint"],
                 "lists": [
                     {
@@ -1083,8 +1086,17 @@ class SavedListTests(unittest.TestCase):
 
         # Atomic rollback: 2-list import where list 2 conflicts with existing list -> list 1 rolled back cleanly!
         fresh_id = str(uuid.uuid4())
+        two_list_doc = {
+            **exported,
+            "lists": [
+                {"id": fresh_id, "name": "Should rollback", "items": []},
+                {"id": orig["id"], "name": "Distinct name", "items": []},
+            ],
+        }
+        prev_two = self.client.post("/api/saved-lists/import/preview", json=two_list_doc).json()
         two_list_payload = {
-            "preview_fingerprint": prev2["preview_fingerprint"],
+            "source_document_hash": prev_two["source_document_hash"],
+            "preview_fingerprint": prev_two["preview_fingerprint"],
             "lists": [
                 {"source_id": fresh_id, "action": "create", "target_name": "Should rollback", "items": []},
                 {"source_id": orig["id"], "action": "create", "target_name": "Distinct name", "items": []},
@@ -1099,6 +1111,7 @@ class SavedListTests(unittest.TestCase):
         copy_res = self.client.post(
             "/api/saved-lists/import/confirm",
             json={
+                "source_document_hash": prev2["source_document_hash"],
                 "preview_fingerprint": prev2["preview_fingerprint"],
                 "lists": [
                     {
@@ -1123,8 +1136,19 @@ class SavedListTests(unittest.TestCase):
         stale_res = self.client.post(
             "/api/saved-lists/import/confirm",
             json={
+                "source_document_hash": prev2["source_document_hash"],
                 "preview_fingerprint": prev2["preview_fingerprint"],
-                "lists": [{"source_id": str(uuid.uuid4()), "action": "create", "target_name": "Late import", "items": []}],
+                "lists": [
+                    {
+                        "source_id": orig["id"],
+                        "action": "create_copy",
+                        "target_name": "Late import",
+                        "items": [
+                            {"source_position": 0, "source_grocy_product_id": 11, "action": "skip", "destination_product_id": None},
+                            {"source_position": 1, "source_grocy_product_id": 10, "action": "skip", "destination_product_id": None},
+                        ],
+                    }
+                ],
             },
         )
         self.assertEqual(stale_res.status_code, 409)
@@ -1136,6 +1160,7 @@ class SavedListTests(unittest.TestCase):
         blocked = self.client.post(
             "/api/saved-lists/import/confirm",
             json={
+                "source_document_hash": prev3["source_document_hash"],
                 "preview_fingerprint": prev3["preview_fingerprint"],
                 "lists": [
                     {
@@ -1144,6 +1169,7 @@ class SavedListTests(unittest.TestCase):
                         "target_name": "Offline blocked",
                         "items": [
                             {"source_position": 0, "source_grocy_product_id": 11, "action": "map", "destination_product_id": 11},
+                            {"source_position": 1, "source_grocy_product_id": 10, "action": "skip", "destination_product_id": None},
                         ],
                     }
                 ],
@@ -1152,4 +1178,157 @@ class SavedListTests(unittest.TestCase):
         self.assertEqual(blocked.status_code, 502)
         self.assertEqual(blocked.json()["detail"]["code"], "grocy_unavailable")
         self.fixture.failure = None
+        self.assert_no_grocy_writes()
+
+    def test_portability_limits_source_binding_bounded_confirm_and_matching_index_reuse(self):
+        # 1. Empty household export returns 200 with clear warning; importing it is rejected with 422.
+        empty_exp = self.client.get("/api/saved-lists/export")
+        self.assertEqual(empty_exp.status_code, 200)
+        self.assertEqual(empty_exp.json()["lists"], [])
+        self.assertTrue(any("Empty export" in w for w in empty_exp.json()["warnings"]))
+        self.assertEqual(self.client.post("/api/saved-lists/import/preview", json=empty_exp.json()).status_code, 422)
+
+        # 2. Oversized individual list (251 items) returns controlled 422 export_limit_exceeded (never 500).
+        big_list = self.create_list("Big list")
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.executemany(
+                "INSERT INTO saved_list_products (list_id, grocy_product_id, display_position, added_at) VALUES (?, ?, ?, ?)",
+                [(big_list["id"], 1000 + i, i, "2026-01-01T00:00:00Z") for i in range(251)],
+            )
+            conn.commit()
+        big_exp = self.client.get("/api/saved-lists/export")
+        self.assertEqual(big_exp.status_code, 422)
+        self.assertEqual(big_exp.json()["detail"]["code"], "export_limit_exceeded")
+
+        # 3. Oversized household collection (51 lists) returns 422 export_limit_exceeded without silent truncation,
+        #    while selecting <= 50 normal lists exports cleanly and is accepted by import preview.
+        big_latest = self.client.get(f"/api/saved-lists/{big_list['id']}").json()
+        self.assertEqual(self.client.delete(f"/api/saved-lists/{big_list['id']}?expected_revision={big_latest['revision']}").status_code, 200)
+        created_ids = []
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            for i in range(51):
+                uid = str(uuid.uuid4())
+                created_ids.append(uid)
+                conn.execute(
+                    "INSERT INTO saved_lists (id, name, name_key, revision, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)",
+                    (uid, f"List {i}", f"list {i}", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+                )
+            conn.commit()
+        too_many_exp = self.client.get("/api/saved-lists/export")
+        self.assertEqual(too_many_exp.status_code, 422)
+        self.assertEqual(too_many_exp.json()["detail"]["code"], "export_limit_exceeded")
+
+        fifty_exp = self.client.get("/api/saved-lists/export", params=[("list_ids", uid) for uid in created_ids[:50]])
+        self.assertEqual(fifty_exp.status_code, 200, fifty_exp.text)
+        self.assertEqual(len(fifty_exp.json()["lists"]), 50)
+        self.assertEqual(self.client.post("/api/saved-lists/import/preview", json=fifty_exp.json()).status_code, 200)
+
+        # 4. Source binding: omitted membership without explicit skip, unexpected source list, or altered source hash
+        #    all fail confirmation with 409 stale_preview.
+        sample_id = str(uuid.uuid4())
+        sample_doc = {
+            "format": "pantrybox.saved-lists",
+            "schema_version": 1,
+            "exported_at": "2026-12-12T00:00:00Z",
+            "grocy_metadata_complete": True,
+            "warnings": [],
+            "lists": [
+                {
+                    "id": sample_id,
+                    "name": "Bound list",
+                    "items": [
+                        {"position": 0, "grocy_product_id": 10, "product_name": "Milk", "stock_unit_id": 5, "stock_unit_name": "bottle"},
+                        {"position": 1, "grocy_product_id": 11, "product_name": "Tea", "stock_unit_id": 5, "stock_unit_name": "bottle"},
+                    ],
+                }
+            ],
+        }
+        # Also verify ProductMatchIndex.build is invoked ONCE per preview across all items and verify_product_ids works.
+        with patch.object(ProductMatchIndex, "build", wraps=ProductMatchIndex.build) as build_spy:
+            prev_res = self.client.post(
+                "/api/saved-lists/import/preview",
+                params=[("verify_product_ids", 10), ("verify_product_ids", 12)],
+                json=sample_doc,
+            )
+            self.assertEqual(prev_res.status_code, 200, prev_res.text)
+            self.assertEqual(build_spy.call_count, 1)
+        prev = prev_res.json()
+        verified_by_id = {p["product_id"]: p for p in prev["verified_products"]}
+        self.assertEqual((verified_by_id[10]["name"], verified_by_id[10]["active"]), ("Milk", True))
+        self.assertEqual((verified_by_id[12]["name"], verified_by_id[12]["active"]), ("Inactive product", False))
+
+        # Omitted membership (only item 0 sent instead of items 0 and 1) -> rejected with 409 stale_preview!
+        omitted_item = self.client.post(
+            "/api/saved-lists/import/confirm",
+            json={
+                "source_document_hash": prev["source_document_hash"],
+                "preview_fingerprint": prev["preview_fingerprint"],
+                "lists": [
+                    {
+                        "source_id": sample_id,
+                        "action": "create",
+                        "target_name": "Bound list",
+                        "items": [
+                            {"source_position": 0, "source_grocy_product_id": 10, "action": "map", "destination_product_id": 10},
+                        ],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(omitted_item.status_code, 409)
+        self.assertEqual(omitted_item.json()["detail"]["code"], "stale_preview")
+
+        # Unexpected / substituted source list ID -> rejected with 409 stale_preview!
+        substituted_list = self.client.post(
+            "/api/saved-lists/import/confirm",
+            json={
+                "source_document_hash": prev["source_document_hash"],
+                "preview_fingerprint": prev["preview_fingerprint"],
+                "lists": [
+                    {
+                        "source_id": str(uuid.uuid4()),
+                        "action": "create",
+                        "target_name": "Injected list",
+                        "items": [
+                            {"source_position": 0, "source_grocy_product_id": 10, "action": "map", "destination_product_id": 10},
+                            {"source_position": 1, "source_grocy_product_id": 11, "action": "map", "destination_product_id": 11},
+                        ],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(substituted_list.status_code, 409)
+        self.assertEqual(substituted_list.json()["detail"]["code"], "stale_preview")
+
+        # Altered source_document_hash -> rejected with 409 stale_preview!
+        altered_hash = self.client.post(
+            "/api/saved-lists/import/confirm",
+            json={
+                "source_document_hash": "0" * 64,
+                "preview_fingerprint": prev["preview_fingerprint"],
+                "lists": [
+                    {
+                        "source_id": sample_id,
+                        "action": "create",
+                        "target_name": "Bound list",
+                        "items": [
+                            {"source_position": 0, "source_grocy_product_id": 10, "action": "map", "destination_product_id": 10},
+                            {"source_position": 1, "source_grocy_product_id": 11, "action": "map", "destination_product_id": 11},
+                        ],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(altered_hash.status_code, 409)
+        self.assertEqual(altered_hash.json()["detail"]["code"], "stale_preview")
+
+        # 5. Bounded confirmation request body: > 512 KiB rejected with 413 + no-store; malformed JSON -> 422 + no-store.
+        oversized_confirm = self.client.post("/api/saved-lists/import/confirm", content=b" " * (524_288 + 10))
+        self.assertEqual(oversized_confirm.status_code, 413)
+        self.assertEqual(oversized_confirm.headers.get("cache-control"), "no-store")
+        self.assertEqual(oversized_confirm.json()["detail"]["code"], "payload_too_large")
+
+        bad_json_confirm = self.client.post("/api/saved-lists/import/confirm", content=b"{invalid")
+        self.assertEqual(bad_json_confirm.status_code, 422)
+        self.assertEqual(bad_json_confirm.headers.get("cache-control"), "no-store")
         self.assert_no_grocy_writes()

@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import Field
 
 from app.saved_list_models import (
     MAX_DASHBOARD_LISTS,
@@ -18,14 +19,30 @@ from app.saved_list_models import (
     SavedListSummary,
 )
 from app.saved_list_portability import (
+    MAX_CONFIRM_BYTES,
     MAX_EXPORT_LISTS,
     MAX_IMPORT_BYTES,
+    MAX_IMPORT_TOTAL_ITEMS,
     SavedListExportDocument,
-    SavedListImportConfirmRequest,
     SavedListImportPreview,
     SavedListImportResult,
 )
 from app.saved_lists import SavedListService, fail
+
+
+async def _read_bounded_body(request: Request, max_bytes: int, label: str) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            fail(
+                "payload_too_large",
+                f"{label} exceeds the {max_bytes // 1024} KiB limit.",
+                413,
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def no_store(response: Response):
@@ -86,28 +103,25 @@ async def export_saved_lists(
 
 
 @router.post("/import/preview", response_model=SavedListImportPreview)
-async def preview_saved_list_import(request: Request, service: Service):
-    # Read bounded chunks so an oversized payload cannot exhaust memory before rejection.
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > MAX_IMPORT_BYTES:
-            fail(
-                "payload_too_large",
-                f"Import file exceeds the {MAX_IMPORT_BYTES // 1024} KiB limit.",
-                413,
-            )
-        chunks.append(chunk)
-    return await service.preview_import(b"".join(chunks))
+async def preview_saved_list_import(
+    request: Request,
+    service: Service,
+    verify_product_ids: Annotated[
+        list[Annotated[int, Field(gt=0, le=MAX_SAFE_INT)]] | None,
+        Query(max_length=MAX_IMPORT_TOTAL_ITEMS),
+    ] = None,
+):
+    raw_bytes = await _read_bounded_body(request, MAX_IMPORT_BYTES, "Import file")
+    return await service.preview_import(raw_bytes, verify_product_ids=verify_product_ids)
 
 
 @router.post("/import/confirm", response_model=SavedListImportResult, status_code=201)
 async def confirm_saved_list_import(
-    entry: SavedListImportConfirmRequest,
+    request: Request,
     service: Service,
 ):
-    return await service.confirm_import(entry)
+    raw_bytes = await _read_bounded_body(request, MAX_CONFIRM_BYTES, "Import confirmation")
+    return await service.confirm_import_bytes(raw_bytes)
 
 
 @router.get("/{list_id}", response_model=SavedListDetail)

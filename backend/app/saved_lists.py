@@ -37,17 +37,27 @@ from app.saved_list_portability import (
     EXPORT_FORMAT,
     EXPORT_SCHEMA_VERSION,
     MAX_EXPORT_LISTS,
+    MAX_PORTABLE_BYTES,
+    MAX_PORTABLE_ITEMS_PER_LIST,
+    MAX_PORTABLE_TOTAL_ITEMS,
     ExportedSavedList,
     ExportedSavedListItem,
     ImportPreviewList,
+    ProductMatchCandidate,
+    ProductMatchIndex,
     SavedListExportDocument,
     SavedListImportConfirmRequest,
     SavedListImportPreview,
     SavedListImportResult,
     compute_preview_fingerprint,
+    compute_source_document_hash,
     export_filename,
     match_imported_item,
+    parse_confirm_bytes,
     parse_import_bytes,
+    serialized_export_size_bytes,
+    source_structure_from_confirm,
+    source_structure_from_document,
     suggest_copy_name,
 )
 from app.stock_status import (
@@ -317,7 +327,11 @@ class SavedListStore:
         if list_ids is not None:
             unique_ids = list(dict.fromkeys(list_ids))
             if not unique_ids or len(unique_ids) > MAX_EXPORT_LISTS:
-                fail("validation", f"Select between 1 and {MAX_EXPORT_LISTS} saved lists to export.", 422)
+                fail(
+                    "export_limit_exceeded",
+                    f"Select between 1 and {MAX_EXPORT_LISTS} saved lists to export.",
+                    422,
+                )
         else:
             unique_ids = None
 
@@ -337,8 +351,8 @@ class SavedListStore:
                         ).fetchall()
                         if len(list_rows) > MAX_EXPORT_LISTS:
                             fail(
-                                "validation",
-                                f"More than {MAX_EXPORT_LISTS} saved lists exist; export selected lists instead.",
+                                "export_limit_exceeded",
+                                f"More than {MAX_EXPORT_LISTS} saved lists exist; select up to {MAX_EXPORT_LISTS} saved lists to export.",
                                 422,
                             )
                         ordered_validated = [_validate_stored_list_row(row) for row in list_rows]
@@ -388,8 +402,22 @@ class SavedListStore:
             raise DatabaseError("Could not read saved lists for export.") from exc
 
         result: list[tuple[SavedListSummary, list[tuple[int, int, str]]]] = []
+        total_items = 0
         for uid, name, revision, created_at, updated_at in ordered_validated:
             memberships = members_by_list[uid]
+            if len(memberships) > MAX_PORTABLE_ITEMS_PER_LIST:
+                fail(
+                    "export_limit_exceeded",
+                    f"Saved list '{name}' has {len(memberships)} items, exceeding the {MAX_PORTABLE_ITEMS_PER_LIST}-item portability limit. Export other lists separately or reduce items before exporting.",
+                    422,
+                )
+            total_items += len(memberships)
+            if total_items > MAX_PORTABLE_TOTAL_ITEMS:
+                fail(
+                    "export_limit_exceeded",
+                    f"Selected saved lists exceed the {MAX_PORTABLE_TOTAL_ITEMS}-item portability limit. Export fewer saved lists at a time.",
+                    422,
+                )
             product_ids = [pid for pid, _, _ in memberships]
             summary = SavedListSummary(
                 id=uid,
@@ -443,6 +471,8 @@ class SavedListStore:
                         for r in existing_rows
                     ]
                     current_fp = compute_preview_fingerprint(
+                        request.source_document_hash,
+                        source_structure_from_confirm(request),
                         existing_headers,
                         grocy_available,
                         products_by_id,
@@ -1207,6 +1237,11 @@ class SavedListService:
                 f"{inactive_count} referenced product(s) are inactive in Grocy."
             )
 
+        if not exported_lists:
+            warnings.append(
+                "No saved lists exist to export. Empty export files cannot be imported."
+            )
+
         doc = SavedListExportDocument(
             format=EXPORT_FORMAT,
             schema_version=EXPORT_SCHEMA_VERSION,
@@ -1215,9 +1250,17 @@ class SavedListService:
             warnings=warnings,
             lists=exported_lists,
         )
+        if serialized_export_size_bytes(doc) > MAX_PORTABLE_BYTES:
+            fail(
+                "export_limit_exceeded",
+                f"Exported JSON exceeds the {MAX_PORTABLE_BYTES // 1024} KiB portability limit. Select fewer saved lists to export.",
+                422,
+            )
         return doc, export_filename(exported_at)
 
-    async def preview_import(self, raw_bytes: bytes) -> SavedListImportPreview:
+    async def preview_import(
+        self, raw_bytes: bytes, *, verify_product_ids: list[int] | None = None
+    ) -> SavedListImportPreview:
         doc, error = parse_import_bytes(raw_bytes)
         if error is not None or doc is None:
             code, message, status = error or ("validation", "Invalid import file.", 422)
@@ -1227,12 +1270,24 @@ class SavedListService:
         existing_headers = await self._run_read(store.snapshot_list_headers)
         grocy_ok, products_by_id, units = await self._load_catalog_metadata()
 
+        source_doc_hash = compute_source_document_hash(doc)
+        source_struct = source_structure_from_document(doc)
         fingerprint = compute_preview_fingerprint(
+            source_doc_hash,
+            source_struct,
             [(uid, key, rev) for uid, _, key, rev in existing_headers],
             grocy_ok,
             products_by_id,
             units,
         )
+
+        match_index = ProductMatchIndex.build(products_by_id, units) if grocy_ok else None
+        verified_products: list[ProductMatchCandidate] = []
+        if grocy_ok and match_index is not None and verify_product_ids:
+            for pid in dict.fromkeys(verify_product_ids):
+                found = match_index.lookup(pid)
+                if found is not None:
+                    verified_products.append(found)
 
         existing_by_id = {uid: name for uid, name, _, _ in existing_headers}
         existing_by_key = {key: (uid, name) for uid, name, key, _ in existing_headers}
@@ -1284,8 +1339,7 @@ class SavedListService:
                 match_imported_item(
                     item,
                     grocy_available=grocy_ok,
-                    products_by_id=products_by_id,
-                    units=units,
+                    index=match_index,
                 )
                 for item in entry.items
             ]
@@ -1307,10 +1361,19 @@ class SavedListService:
             schema_version=EXPORT_SCHEMA_VERSION,
             exported_at=doc.exported_at,
             grocy_available=grocy_ok,
+            source_document_hash=source_doc_hash,
             preview_fingerprint=fingerprint,
             warnings=warnings,
+            verified_products=verified_products,
             lists=preview_lists,
         )
+
+    async def confirm_import_bytes(self, raw_bytes: bytes) -> SavedListImportResult:
+        request, error = parse_confirm_bytes(raw_bytes)
+        if error is not None or request is None:
+            code, message, status = error or ("validation", "Invalid import confirmation.", 422)
+            fail(code, message, status)
+        return await self.confirm_import(request)
 
     async def confirm_import(
         self, request: SavedListImportConfirmRequest

@@ -322,8 +322,10 @@ test('exportSavedLists, previewSavedListImport, and confirmSavedListImport valid
     schema_version: 1,
     exported_at: '2026-12-12T18:55:00Z',
     grocy_available: true,
+    source_document_hash: 'b'.repeat(64),
     preview_fingerprint: 'a'.repeat(64),
     warnings: [],
+    verified_products: [{ product_id: 10, name: 'Milk', unit_id: 5, unit_name: 'bottle', active: true }],
     lists: [
       {
         source_id: LIST_ID,
@@ -376,11 +378,13 @@ test('exportSavedLists, previewSavedListImport, and confirmSavedListImport valid
   assert.equal(exported.filename, 'pantrybox-saved-lists-20261212T185500Z.json')
   assert.equal(exported.document.lists[0].id, LIST_ID)
 
-  const previewed = await previewSavedListImport(JSON.stringify(EXPORT_DOC))
-  assert.equal(calls[1][0], '/api/saved-lists/import/preview')
+  const previewed = await previewSavedListImport(JSON.stringify(EXPORT_DOC), undefined, [10, 10])
+  assert.equal(calls[1][0], '/api/saved-lists/import/preview?verify_product_ids=10')
   assert.equal(previewed.preview_fingerprint, 'a'.repeat(64))
+  assert.equal(previewed.source_document_hash, 'b'.repeat(64))
 
   const confirmed = await confirmSavedListImport({
+    source_document_hash: 'b'.repeat(64),
     preview_fingerprint: 'a'.repeat(64),
     lists: [
       {
@@ -394,20 +398,38 @@ test('exportSavedLists, previewSavedListImport, and confirmSavedListImport valid
   assert.equal(calls[2][0], '/api/saved-lists/import/confirm')
   assert.equal(confirmed.created_lists[0].id, LIST_ID)
 
-  // Client rejects oversized import without hitting the network.
+  // Client rejects oversized preview/confirm without hitting the network.
   const before = fetchMock.mock.callCount()
   assert.throws(
     () => previewSavedListImport('x'.repeat(524_289)),
     error => error instanceof SavedListError && error.code === 'payload_too_large',
   )
+  assert.throws(
+    () =>
+      confirmSavedListImport({
+        source_document_hash: 'b'.repeat(64),
+        preview_fingerprint: 'a'.repeat(64),
+        lists: [{ source_id: LIST_ID, action: 'create', target_name: 'X'.repeat(524_300), items: [] }],
+      }),
+    error => error instanceof SavedListError && error.code === 'payload_too_large',
+  )
   assert.equal(fetchMock.mock.callCount(), before)
 
-  // Maps stale_preview and uncertain write errors without retrying.
+  // Maps export_limit_exceeded, stale_preview, and uncertain write errors without retrying.
+  fetchMock.mock.mockImplementation(async () =>
+    Response.json({ detail: { code: 'export_limit_exceeded', message: 'SECRET' } }, { status: 422 }),
+  )
+  await assert.rejects(
+    exportSavedLists(),
+    error => error instanceof SavedListError && error.code === 'export_limit_exceeded',
+  )
+
   fetchMock.mock.mockImplementation(async () =>
     Response.json({ detail: { code: 'stale_preview', message: 'SECRET' } }, { status: 409 }),
   )
   await assert.rejects(
     confirmSavedListImport({
+      source_document_hash: 'b'.repeat(64),
       preview_fingerprint: 'a'.repeat(64),
       lists: [{ source_id: LIST_ID, action: 'create', target_name: 'X', items: [] }],
     }),
@@ -418,6 +440,7 @@ test('exportSavedLists, previewSavedListImport, and confirmSavedListImport valid
   fetchMock.mock.mockImplementation(async () => new Response('SECRET 500', { status: 500 }))
   await assert.rejects(
     confirmSavedListImport({
+      source_document_hash: 'b'.repeat(64),
       preview_fingerprint: 'a'.repeat(64),
       lists: [{ source_id: LIST_ID, action: 'create', target_name: 'X', items: [] }],
     }),

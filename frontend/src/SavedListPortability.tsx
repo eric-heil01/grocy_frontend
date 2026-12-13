@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
-import type { ProductOption } from './api'
 import ProductPicker from './ProductPicker'
+import { buildImportDrafts, collectRetainedProductIds } from './importDraftReconcile'
+import type { ImportItemDraft, ImportListDraft } from './importDraftReconcile'
 import {
   confirmSavedListImport,
   exportSavedLists,
@@ -11,7 +12,6 @@ import {
   SavedListError,
 } from './savedListsApi'
 import type {
-  ImportItemAction,
   ImportListAction,
   ImportPreviewItem,
   ImportPreviewList,
@@ -23,19 +23,6 @@ import type {
 import { clearSessionDraft, readSessionDraft, saveSessionDraftNow } from './sessionDraft'
 
 const IMPORT_RECOVERY_KEY = 'savedLists.import.recovery'
-
-interface ItemDraft {
-  action: ImportItemAction
-  product: ProductOption | null
-  pickerQuery: string
-  picking: boolean
-}
-
-interface ListDraft {
-  action: ImportListAction
-  targetName: string
-  items: Record<number, ItemDraft>
-}
 
 function matchBadge(item: ImportPreviewItem): { label: string; warn: boolean } {
   switch (item.match_status) {
@@ -52,46 +39,6 @@ function matchBadge(item: ImportPreviewItem): { label: string; warn: boolean } {
     case 'grocy_unavailable':
       return { label: 'Grocy unavailable', warn: true }
   }
-}
-
-function buildInitialDrafts(
-  preview: SavedListImportPreview,
-  previous?: Record<string, ListDraft>,
-): Record<string, ListDraft> {
-  const drafts: Record<string, ListDraft> = {}
-  for (const list of preview.lists) {
-    const prevList = previous?.[list.source_id]
-    const allowedAction: ImportListAction =
-      prevList && (list.conflict_status === 'none' || prevList.action !== 'create')
-        ? prevList.action
-        : list.suggested_action
-    const targetName = prevList ? prevList.targetName : list.suggested_name
-    const items: Record<number, ItemDraft> = {}
-    for (const item of list.items) {
-      const prevItem = prevList?.items[item.source_position]
-      if (prevItem) {
-        items[item.source_position] = prevItem
-        continue
-      }
-      const proposed: ProductOption | null =
-        item.proposed_product_id && item.proposed_product_name
-          ? {
-              id: item.proposed_product_id,
-              name: item.proposed_product_name,
-              unit_id: item.proposed_unit_id,
-              unit_name: item.proposed_unit_name,
-            }
-          : null
-      items[item.source_position] = {
-        action: 'map',
-        product: proposed,
-        pickerQuery: item.source_product_name ?? '',
-        picking: false,
-      }
-    }
-    drafts[list.source_id] = { action: allowedAction, targetName, items }
-  }
-  return drafts
 }
 
 function conflictSummary(list: ImportPreviewList): string | null {
@@ -139,7 +86,8 @@ export default function SavedListPortability({
   const [importing, setImporting] = useState(false)
   const [pickerBusy, setPickerBusy] = useState(false)
   const [preview, setPreview] = useState<SavedListImportPreview | null>(null)
-  const [drafts, setDrafts] = useState<Record<string, ListDraft>>({})
+  const [previewStale, setPreviewStale] = useState(false)
+  const [drafts, setDrafts] = useState<Record<string, ImportListDraft>>({})
   const [importError, setImportError] = useState('')
   const [importResult, setImportResult] = useState<SavedListImportResult | null>(null)
   const [locked, setLocked] = useState(() => readSessionDraft(IMPORT_RECOVERY_KEY) === true)
@@ -211,15 +159,21 @@ export default function SavedListPortability({
     setPreviewing(true)
     setImportError('')
     setImportResult(null)
+    const verifyIds = keepDrafts ? collectRetainedProductIds(drafts) : undefined
     try {
-      const loaded = await previewSavedListImport(text)
+      const loaded = await previewSavedListImport(text, undefined, verifyIds)
       if (!active.current || reqId !== previewSeq.current) return
       setPreview(loaded)
-      setDrafts(previous => buildInitialDrafts(loaded, keepDrafts ? previous : undefined))
+      setPreviewStale(false)
+      setDrafts(previous => buildImportDrafts(loaded, keepDrafts ? previous : undefined))
     } catch (failure) {
       if (!active.current || reqId !== previewSeq.current) return
-      if (!keepDrafts) {
+      if (keepDrafts) {
+        // Failed refresh must block confirmation until a fresh preview succeeds.
+        setPreviewStale(true)
+      } else {
         setPreview(null)
+        setPreviewStale(false)
         setDrafts({})
       }
       setImportError(
@@ -257,7 +211,7 @@ export default function SavedListPortability({
     }
   }
 
-  function updateListDraft(sourceId: string, patch: Partial<ListDraft>) {
+  function updateListDraft(sourceId: string, patch: Partial<ImportListDraft>) {
     setDrafts(previous => {
       const current = previous[sourceId]
       if (!current) return previous
@@ -266,7 +220,7 @@ export default function SavedListPortability({
     setImportError('')
   }
 
-  function updateItemDraft(sourceId: string, position: number, patch: Partial<ItemDraft>) {
+  function updateItemDraft(sourceId: string, position: number, patch: Partial<ImportItemDraft>) {
     setDrafts(previous => {
       const current = previous[sourceId]
       const currentItem = current?.items[position]
@@ -359,6 +313,9 @@ export default function SavedListPortability({
         itemsToImport += 1
       }
     }
+    if (previewStale) {
+      planIssues.push('Preview is out of date or could not be refreshed. Refresh preview before confirming.')
+    }
     if (listsToCreate === 0) {
       planIssues.push('Select at least one saved list to import.')
     }
@@ -369,6 +326,7 @@ export default function SavedListPortability({
 
   const canConfirm = Boolean(
     preview &&
+      !previewStale &&
       !previewing &&
       !importing &&
       !pickerBusy &&
@@ -381,6 +339,7 @@ export default function SavedListPortability({
   async function handleConfirmImport() {
     if (!preview || !canConfirm) return
     const payload: SavedListImportConfirmRequest = {
+      source_document_hash: preview.source_document_hash,
       preview_fingerprint: preview.preview_fingerprint,
       lists: preview.lists.map(list => {
         const draft = drafts[list.source_id]
@@ -423,6 +382,7 @@ export default function SavedListPortability({
       setLocked(false)
       setImportResult(result)
       setPreview(null)
+      setPreviewStale(false)
       setDrafts({})
       setRawImportText('')
       setImportFilename('')
@@ -433,6 +393,9 @@ export default function SavedListPortability({
       if (definitePreWrite) {
         clearSessionDraft(IMPORT_RECOVERY_KEY)
         setLocked(false)
+        if (failure.code === 'stale_preview') {
+          setPreviewStale(true)
+        }
       } else {
         setLocked(true)
       }
@@ -627,6 +590,7 @@ export default function SavedListPortability({
                   disabled={importing}
                   onClick={() => {
                     setPreview(null)
+                    setPreviewStale(false)
                     setDrafts({})
                     setRawImportText('')
                     setImportFilename('')
@@ -741,6 +705,12 @@ export default function SavedListPortability({
                                     </div>
                                     <small className="muted">{item.note}</small>
 
+                                    {itemDraft.invalidatedReason && (
+                                      <p role="alert" className="message error">
+                                        {itemDraft.invalidatedReason}
+                                      </p>
+                                    )}
+
                                     {itemDraft.action === 'skip' ? (
                                       <p className="muted">
                                         <strong>Skipped:</strong> This item will not be added to the imported list.
@@ -784,6 +754,7 @@ export default function SavedListPortability({
                                                       unit_name: candidate.unit_name,
                                                     },
                                                     picking: false,
+                                                    invalidatedReason: null,
                                                   })
                                                 }
                                               >
@@ -804,6 +775,7 @@ export default function SavedListPortability({
                                               pickerQuery: nextQuery,
                                               product: nextProduct,
                                               picking: !nextProduct,
+                                              invalidatedReason: nextProduct ? null : itemDraft.invalidatedReason,
                                             })
                                           }
                                           disabled={importing}
@@ -843,6 +815,7 @@ export default function SavedListPortability({
                                             updateItemDraft(list.source_id, item.source_position, {
                                               action: 'skip',
                                               picking: false,
+                                              invalidatedReason: null,
                                             })
                                           }
                                         >

@@ -111,3 +111,72 @@ test('Saved-list portability: exports JSON, round-trips without enabling dashboa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
   expect((await state(page)).requests.filter(([method]: string[]) => method !== 'GET')).toEqual([])
 })
+
+test('Saved-list portability: stale preview, failed refresh, and destination product rename invalidate mappings and block confirmation until resolved', async ({ page }) => {
+  const sampleId = '11111111-2222-4333-8444-555555555555'
+  const doc = {
+    format: 'pantrybox.saved-lists',
+    schema_version: 1,
+    exported_at: '2026-12-12T18:55:00Z',
+    grocy_metadata_complete: true,
+    warnings: [],
+    lists: [
+      {
+        id: sampleId,
+        name: 'Fresh pantry',
+        items: [
+          { position: 0, grocy_product_id: 10, product_name: 'Milk', stock_unit_id: 5, stock_unit_name: 'bottle' },
+          { position: 1, grocy_product_id: 11, product_name: 'Tea', stock_unit_id: 5, stock_unit_name: 'bottle' },
+        ],
+      },
+    ],
+  }
+
+  await page.goto('/#settings')
+  await page.getByRole('button', { name: 'Manage saved lists', exact: true }).click()
+  const portability = page.getByRole('region', { name: 'Export and import saved lists', exact: true })
+  await portability.getByLabel('Select saved-lists JSON file (max 512 KiB)', { exact: true }).setInputFiles({
+    name: 'pantry.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(doc), 'utf-8'),
+  })
+  const previewRegion = portability.getByRole('region', { name: 'Import preview and confirmation', exact: true })
+  const confirmButton = previewRegion.getByRole('button', { name: 'Confirm import', exact: true })
+  await expect(confirmButton).toBeEnabled()
+
+  // 1. stale_preview response disables Confirm import until a fresh preview succeeds.
+  await page.route('**/api/saved-lists/import/confirm', async route => {
+    await route.fulfill({ status: 409, json: { detail: { code: 'stale_preview', message: 'Changed.' } } })
+  })
+  await confirmButton.click()
+  await expect(portability).toContainText('changed since preview')
+  await expect(confirmButton).toBeDisabled()
+  await page.unroute('**/api/saved-lists/import/confirm')
+
+  // 2. Failed preview refresh keeps Confirm import blocked.
+  await page.route('**/api/saved-lists/import/preview*', async route => {
+    await route.fulfill({ status: 500, body: 'Temporary preview error' })
+  })
+  await previewRegion.getByRole('button', { name: 'Refresh preview', exact: true }).click()
+  await expect(confirmButton).toBeDisabled()
+  await page.unroute('**/api/saved-lists/import/preview*')
+
+  // 3. Refreshed preview reports product #10 was renamed from Milk to Cream -> invalidates Milk mapping,
+  //    preserves unaffected Tea mapping, and keeps Confirm import disabled until explicitly resolved!
+  await page.route('**/api/saved-lists/import/preview*', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.verified_products = (data.verified_products as Record<string, unknown>[]).map(p =>
+      p.product_id === 10 ? { ...p, name: 'Cream' } : p,
+    )
+    await route.fulfill({ response, json: data })
+  })
+  await previewRegion.getByRole('button', { name: 'Refresh preview', exact: true }).click()
+  await expect(previewRegion).toContainText('changed name from "Milk" to "Cream"')
+  await expect(previewRegion).toContainText('Maps to: Tea')
+  await expect(confirmButton).toBeDisabled()
+  await page.unroute('**/api/saved-lists/import/preview*')
+
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
+  expect((await state(page)).requests.filter(([method]: string[]) => method !== 'GET')).toEqual([])
+})

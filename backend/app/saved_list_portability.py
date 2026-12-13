@@ -3,6 +3,7 @@ non-destructive transactional import for Pantrybox shared household saved lists.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 from typing import Annotated, Literal
@@ -24,11 +25,19 @@ from app.saved_list_models import (
 EXPORT_FORMAT = "pantrybox.saved-lists"
 EXPORT_SCHEMA_VERSION = 1
 
-MAX_EXPORT_LISTS = 200
-MAX_IMPORT_LISTS = 50
-MAX_IMPORT_ITEMS_PER_LIST = 250
-MAX_IMPORT_TOTAL_ITEMS = 1000
-MAX_IMPORT_BYTES = 524_288  # 512 KiB
+# Unified portability limits shared by export, preview, and confirmation so any
+# valid nonempty export is structurally accepted by import preview.
+MAX_PORTABLE_LISTS = 50
+MAX_PORTABLE_ITEMS_PER_LIST = 250
+MAX_PORTABLE_TOTAL_ITEMS = 1000
+MAX_PORTABLE_BYTES = 524_288  # 512 KiB
+
+MAX_EXPORT_LISTS = MAX_PORTABLE_LISTS
+MAX_IMPORT_LISTS = MAX_PORTABLE_LISTS
+MAX_IMPORT_ITEMS_PER_LIST = MAX_PORTABLE_ITEMS_PER_LIST
+MAX_IMPORT_TOTAL_ITEMS = MAX_PORTABLE_TOTAL_ITEMS
+MAX_IMPORT_BYTES = MAX_PORTABLE_BYTES
+MAX_CONFIRM_BYTES = MAX_PORTABLE_BYTES
 
 MatchStatus = Literal[
     "exact_match",
@@ -176,8 +185,10 @@ class SavedListImportPreview(BaseModel):
     schema_version: int = EXPORT_SCHEMA_VERSION
     exported_at: str
     grocy_available: bool
+    source_document_hash: str
     preview_fingerprint: str
     warnings: list[str] = Field(default_factory=list)
+    verified_products: list[ProductMatchCandidate] = Field(default_factory=list)
     lists: list[ImportPreviewList]
 
 
@@ -211,16 +222,21 @@ class ImportPlanList(BaseModel):
 
     @model_validator(mode="after")
     def check_positions(self) -> ImportPlanList:
-        seen_positions: set[int] = set()
-        for item in self.items:
-            if item.source_position in seen_positions:
-                raise ValueError("Duplicate source_position in import plan.")
-            seen_positions.add(item.source_position)
+        seen_source_products: set[int] = set()
+        for expected_pos, item in enumerate(self.items):
+            if item.source_position != expected_pos:
+                raise ValueError(
+                    "Import plan items must preserve contiguous source positions starting at 0."
+                )
+            if item.source_grocy_product_id in seen_source_products:
+                raise ValueError("Duplicate source_grocy_product_id in import plan list.")
+            seen_source_products.add(item.source_grocy_product_id)
         return self
 
 
 class SavedListImportConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    source_document_hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     preview_fingerprint: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     lists: list[ImportPlanList] = Field(min_length=1, max_length=MAX_IMPORT_LISTS)
 
@@ -247,7 +263,17 @@ class SavedListImportResult(BaseModel):
     skipped_item_count: int
 
 
-def parse_import_bytes(raw_bytes: bytes) -> tuple[SavedListImportDocument | None, tuple[str, str, int] | None]:
+def _first_validation_message(exc: ValidationError, fallback: str) -> str:
+    first = exc.errors()[0] if exc.errors() else None
+    msg = first.get("msg", fallback) if first else fallback
+    if isinstance(msg, str) and msg.startswith("Value error, "):
+        msg = msg.removeprefix("Value error, ")
+    return str(msg)
+
+
+def parse_import_bytes(
+    raw_bytes: bytes,
+) -> tuple[SavedListImportDocument | None, tuple[str, str, int] | None]:
     """Parse and strictly validate bounded UTF-8 JSON import payloads."""
     if len(raw_bytes) > MAX_IMPORT_BYTES:
         return None, (
@@ -266,22 +292,105 @@ def parse_import_bytes(raw_bytes: bytes) -> tuple[SavedListImportDocument | None
     try:
         doc = SavedListImportDocument.model_validate(parsed)
     except ValidationError as exc:
-        first = exc.errors()[0] if exc.errors() else None
-        msg = first.get("msg", "Import file failed validation.") if first else "Import file failed validation."
-        # Strip Pydantic's "Value error, " prefix for readable messages.
-        if isinstance(msg, str) and msg.startswith("Value error, "):
-            msg = msg.removeprefix("Value error, ")
-        return None, ("validation", str(msg), 422)
+        return None, ("validation", _first_validation_message(exc, "Import file failed validation."), 422)
     return doc, None
 
 
+def parse_confirm_bytes(
+    raw_bytes: bytes,
+) -> tuple[SavedListImportConfirmRequest | None, tuple[str, str, int] | None]:
+    """Parse and strictly validate bounded UTF-8 JSON confirmation payloads."""
+    if len(raw_bytes) > MAX_CONFIRM_BYTES:
+        return None, (
+            "payload_too_large",
+            f"Import confirmation exceeds the {MAX_CONFIRM_BYTES // 1024} KiB limit.",
+            413,
+        )
+    if not raw_bytes.strip():
+        return None, ("validation", "Import confirmation payload is empty.", 422)
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, ("validation", "Import confirmation payload is not valid UTF-8 JSON.", 422)
+    if not isinstance(parsed, dict):
+        return None, ("validation", "Import confirmation payload must be a JSON object.", 422)
+    try:
+        req = SavedListImportConfirmRequest.model_validate(parsed)
+    except ValidationError as exc:
+        return None, (
+            "validation",
+            _first_validation_message(exc, "Import confirmation failed validation."),
+            422,
+        )
+    return req, None
+
+
+def compute_source_document_hash(doc: SavedListImportDocument) -> str:
+    """Canonical SHA-256 of the validated source document content."""
+    canonical = {
+        "format": doc.format,
+        "schema_version": doc.schema_version,
+        "lists": [
+            {
+                "id": str(entry.id),
+                "name": entry.name,
+                "items": [
+                    [
+                        item.position,
+                        item.grocy_product_id,
+                        item.product_name,
+                        item.stock_unit_id,
+                        item.stock_unit_name,
+                    ]
+                    for item in entry.items
+                ],
+            }
+            for entry in doc.lists
+        ],
+    }
+    return hashlib.sha256(
+        json.dumps(canonical, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    ).hexdigest()
+
+
+def source_structure_from_document(doc: SavedListImportDocument) -> list[dict[str, object]]:
+    """Ordered source list IDs and (position, product_id) memberships."""
+    return [
+        {
+            "source_id": str(entry.id),
+            "items": [[item.position, item.grocy_product_id] for item in entry.items],
+        }
+        for entry in doc.lists
+    ]
+
+
+def source_structure_from_confirm(
+    request: SavedListImportConfirmRequest,
+) -> list[dict[str, object]]:
+    """Reconstruct canonical source structure directly from the confirmation plan."""
+    return [
+        {
+            "source_id": str(entry.source_id),
+            "items": [[item.source_position, item.source_grocy_product_id] for item in entry.items],
+        }
+        for entry in request.lists
+    ]
+
+
 def compute_preview_fingerprint(
+    source_document_hash: str,
+    source_structure: list[dict[str, object]],
     existing_lists: list[tuple[str, str, int]],
     grocy_available: bool,
     products_by_id: dict[int, dict],
     units: dict[int, str],
 ) -> str:
-    """Stable SHA-256 over local saved-list state and destination Grocy catalog."""
+    """Stateless integrity/freshness fingerprint binding the reviewed source document,
+    source list/item structure, local SQLite saved-list state, and Grocy catalog.
+
+    Note: This fingerprint detects state drift and mismatched confirmation plans;
+    it is not an authentication or cryptographic signing mechanism.
+    """
     list_state = sorted((uid, name_key, rev) for uid, name_key, rev in existing_lists)
     catalog_state: list[tuple[int, str, bool | None, int | None, str | None]] = []
     if grocy_available:
@@ -291,14 +400,7 @@ def compute_preview_fingerprint(
                 active: bool | None = done_flag(prod.get("active", 1))
             except ValueError:
                 active = None
-            raw_unit = prod.get("qu_id_stock")
-            unit_id = (
-                int(raw_unit)
-                if isinstance(raw_unit, int) and not isinstance(raw_unit, bool) and raw_unit > 0
-                else int(raw_unit.strip())
-                if isinstance(raw_unit, str) and raw_unit.strip().isdigit() and int(raw_unit.strip()) > 0
-                else None
-            )
+            unit_id = _safe_unit_id(prod.get("qu_id_stock"))
             unit_name = normalize_list_name(units[unit_id]) if unit_id in units else None
             catalog_state.append(
                 (
@@ -311,11 +413,14 @@ def compute_preview_fingerprint(
             )
     payload = json.dumps(
         {
+            "source_document_hash": source_document_hash,
+            "source_structure": source_structure,
             "lists": list_state,
             "grocy_available": grocy_available,
             "catalog": catalog_state,
         },
         separators=(",", ":"),
+        ensure_ascii=True,
     ).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
@@ -340,14 +445,72 @@ def _units_compatible(source_unit_name: str | None, dest_unit_name: str | None) 
     return bool(src) and src == dst
 
 
+@dataclass(frozen=True)
+class ProductMatchIndex:
+    """Precomputed destination catalog indexes built once per import preview."""
+
+    active_by_id: dict[int, ProductMatchCandidate]
+    inactive_by_id: dict[int, ProductMatchCandidate]
+    active_by_name: dict[str, list[ProductMatchCandidate]]
+    inactive_by_name: dict[str, list[ProductMatchCandidate]]
+    active_by_name_and_unit: dict[tuple[str, str], list[ProductMatchCandidate]]
+
+    @classmethod
+    def build(cls, products_by_id: dict[int, dict], units: dict[int, str]) -> ProductMatchIndex:
+        active_by_id: dict[int, ProductMatchCandidate] = {}
+        inactive_by_id: dict[int, ProductMatchCandidate] = {}
+        active_by_name: dict[str, list[ProductMatchCandidate]] = {}
+        inactive_by_name: dict[str, list[ProductMatchCandidate]] = {}
+        active_by_name_and_unit: dict[tuple[str, str], list[ProductMatchCandidate]] = {}
+
+        for pid in sorted(products_by_id):
+            prod = products_by_id[pid]
+            try:
+                is_active = done_flag(prod.get("active", 1))
+            except ValueError:
+                continue
+            uid = _safe_unit_id(prod.get("qu_id_stock"))
+            unit_name = units.get(uid) if uid is not None else None
+            candidate = ProductMatchCandidate(
+                product_id=pid,
+                name=str(prod["name"]),
+                unit_id=uid,
+                unit_name=unit_name,
+                active=is_active,
+            )
+            name_key = normalize_list_name(candidate.name)
+            if is_active:
+                active_by_id[pid] = candidate
+                active_by_name.setdefault(name_key, []).append(candidate)
+                if unit_name:
+                    unit_key = normalize_list_name(unit_name)
+                    if unit_key:
+                        active_by_name_and_unit.setdefault((name_key, unit_key), []).append(candidate)
+            else:
+                inactive_by_id[pid] = candidate
+                inactive_by_name.setdefault(name_key, []).append(candidate)
+
+        return cls(
+            active_by_id=active_by_id,
+            inactive_by_id=inactive_by_id,
+            active_by_name=active_by_name,
+            inactive_by_name=inactive_by_name,
+            active_by_name_and_unit=active_by_name_and_unit,
+        )
+
+    def lookup(self, product_id: int) -> ProductMatchCandidate | None:
+        return self.active_by_id.get(product_id) or self.inactive_by_id.get(product_id)
+
+
 def match_imported_item(
     item: ExportedSavedListItem,
     *,
     grocy_available: bool,
-    products_by_id: dict[int, dict],
-    units: dict[int, str],
+    index: ProductMatchIndex | None = None,
+    products_by_id: dict[int, dict] | None = None,
+    units: dict[int, str] | None = None,
 ) -> ImportPreviewItem:
-    """Propose a safe destination product match without trusting numeric IDs alone."""
+    """Propose a safe destination product match using precomputed catalog indexes."""
     base = {
         "source_position": item.position,
         "source_grocy_product_id": item.grocy_product_id,
@@ -363,36 +526,12 @@ def match_imported_item(
             note="Grocy is unavailable; destination products cannot be verified right now.",
         )
 
-    active_records: list[ProductMatchCandidate] = []
-    inactive_records: list[ProductMatchCandidate] = []
-    active_by_id: dict[int, ProductMatchCandidate] = {}
-    inactive_by_id: dict[int, ProductMatchCandidate] = {}
-
-    for pid in sorted(products_by_id):
-        prod = products_by_id[pid]
-        try:
-            is_active = done_flag(prod.get("active", 1))
-        except ValueError:
-            continue
-        uid = _safe_unit_id(prod.get("qu_id_stock"))
-        candidate = ProductMatchCandidate(
-            product_id=pid,
-            name=str(prod["name"]),
-            unit_id=uid,
-            unit_name=units.get(uid) if uid is not None else None,
-            active=is_active,
-        )
-        if is_active:
-            active_records.append(candidate)
-            active_by_id[pid] = candidate
-        else:
-            inactive_records.append(candidate)
-            inactive_by_id[pid] = candidate
-
+    match_index = index or ProductMatchIndex.build(products_by_id or {}, units or {})
     src_name_key = normalize_list_name(item.product_name) if item.product_name else ""
+    src_unit_key = normalize_list_name(item.stock_unit_name) if item.stock_unit_name else ""
 
     # 1. Exact ID + normalized name + compatible stock-unit name match.
-    same_id_active = active_by_id.get(item.grocy_product_id)
+    same_id_active = match_index.active_by_id.get(item.grocy_product_id)
     if (
         same_id_active is not None
         and src_name_key
@@ -411,10 +550,14 @@ def match_imported_item(
             candidates=[same_id_active],
         )
 
-    # 2. Search active destination products by normalized product name (for cross-installation imports).
+    # 2. Search active destination products via precomputed name/unit indexes.
     if src_name_key:
-        name_matches = [c for c in active_records if normalize_list_name(c.name) == src_name_key]
-        unit_compatible = [c for c in name_matches if _units_compatible(item.stock_unit_name, c.unit_name)]
+        name_matches = match_index.active_by_name.get(src_name_key, [])
+        unit_compatible = (
+            match_index.active_by_name_and_unit.get((src_name_key, src_unit_key), [])
+            if src_unit_key
+            else []
+        )
         if len(name_matches) == 1 and len(unit_compatible) == 1:
             match = unit_compatible[0]
             return ImportPreviewItem(
@@ -446,7 +589,7 @@ def match_imported_item(
             )
 
         # 3. Check inactive destination products matching the normalized name.
-        inactive_matches = [c for c in inactive_records if normalize_list_name(c.name) == src_name_key]
+        inactive_matches = match_index.inactive_by_name.get(src_name_key, [])
         if inactive_matches:
             return ImportPreviewItem(
                 **base,
@@ -468,7 +611,7 @@ def match_imported_item(
                 ),
                 candidates=[same_id_active],
             )
-        same_id_inactive = inactive_by_id.get(item.grocy_product_id)
+        same_id_inactive = match_index.inactive_by_id.get(item.grocy_product_id)
         if same_id_inactive is not None:
             return ImportPreviewItem(
                 **base,
@@ -521,3 +664,8 @@ def export_filename(timestamp_iso: str) -> str:
         .rstrip("Z")
     )
     return f"pantrybox-saved-lists-{compact}Z.json"
+
+
+def serialized_export_size_bytes(doc: SavedListExportDocument) -> int:
+    """Compute UTF-8 byte length of the pretty-printed export JSON file."""
+    return len((json.dumps(doc.model_dump(mode="json"), indent=2) + "\n").encode("utf-8"))
