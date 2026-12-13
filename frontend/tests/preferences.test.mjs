@@ -102,4 +102,13 @@ test('normalizeDashboardSections supports saved-list:<uuid> sections while keepi
     { id: `saved-list:${listA}`, visible: true, mode: 'attention' },
     { id: `saved-list:${listB}`, visible: true, mode: 'all' },
   ])
+
+  // Over-limit stored configurations are preserved (never silently discarded) so UI can warn the user.
+  const twentySix = Array.from({ length: 26 }, (_, idx) => ({
+    id: `saved-list:00000000-0000-4000-8000-${String(idx + 1).padStart(12, '0')}`,
+    visible: true,
+    mode: 'all',
+  }))
+  const normalizedOver = normalizeDashboardSections(twentySix)
+  assert.equal(normalizedOver.filter(s => parseSavedListSectionId(s.id) !== null).length, 26)
 })

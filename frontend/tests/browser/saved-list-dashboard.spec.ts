@@ -181,6 +181,9 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
   })
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect.poll(() => heldRoute !== null).toBeTruthy()
+  // While refreshing, previous stock quantities must NOT be presented as current.
+  await expect(morningSection).toContainText('Refreshing saved-list stock...')
+  await expect(morningSection).not.toContainText('3 bottle')
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   const freshMorning = page.getByRole('region', { name: 'Fresh Morning', exact: true })
   await expect(freshMorning).toBeVisible()
@@ -238,6 +241,16 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
   await expect(morningSection).not.toContainText('0 bottle')
   await page.unroute('**/api/saved-lists/dashboard*')
 
+  // 4b. Built-in /api/dashboard failure must NOT prevent enabled saved-list sections from rendering.
+  await page.route('**/api/dashboard', async route => {
+    await route.fulfill({ status: 500, json: { detail: 'Simulated built-in failure' } })
+  })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(page.getByText('Unable to load your household. Please try again.')).toBeVisible()
+  await expect(morningSection).toBeVisible()
+  await expect(morningSection).toContainText('Milk')
+  await page.unroute('**/api/dashboard')
+
   // 5. Refresh after relevant mutations: rename Morning in Settings & buy Tea in Inventory.
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Manage saved lists', exact: true }).click()
@@ -267,4 +280,143 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
   await expect(watchSection).toContainText('All active products are stocked.')
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
+})
+
+test('Settings dashboard customization: adds, reorders, toggles, sets display modes, persists across reload, isolates devices, handles unavailability/deletion/limits without mutating saved lists or Grocy', async ({ page, browser, request }) => {
+  await page.goto('/#settings')
+  const layoutPanel = page.getByRole('region', { name: /Household & Dashboard Layout/i })
+
+  // 1. Contextual workflow when no saved lists exist: Create a saved list opens SavedListManager.
+  await expect(layoutPanel).toContainText('No household saved lists exist yet.')
+  await layoutPanel.getByRole('button', { name: 'Create a saved list', exact: true }).click()
+  const manager = page.getByRole('region', { name: 'Household saved lists', exact: true })
+  await expect(manager).toBeVisible()
+
+  // Create Morning and Baking in SavedListManager -> available immediately without auto-enabling.
+  const createForm = manager.getByRole('form', { name: 'Create saved list', exact: true })
+  await createForm.getByLabel('New saved list name', { exact: true }).fill('Morning')
+  await createForm.getByRole('button', { name: 'Create saved list', exact: true }).click()
+  await expect(manager).toContainText('Created saved list "Morning".')
+
+  await createForm.getByLabel('New saved list name', { exact: true }).fill('Baking')
+  await createForm.getByRole('button', { name: 'Create saved list', exact: true }).click()
+  await expect(manager).toContainText('Created saved list "Baking".')
+
+  const allLists = await (await request.get('/api/saved-lists')).json()
+  const morning = allLists.find((l: { name: string }) => l.name === 'Morning')
+  const baking = allLists.find((l: { name: string }) => l.name === 'Baking')
+  expect((await request.post(`/api/saved-lists/${morning.id}/products`, { data: { grocy_product_id: 10 } })).ok()).toBeTruthy()
+  expect((await request.post(`/api/saved-lists/${morning.id}/products`, { data: { grocy_product_id: 11 } })).ok()).toBeTruthy()
+  expect((await request.post(`/api/saved-lists/${baking.id}/products`, { data: { grocy_product_id: 10 } })).ok()).toBeTruthy()
+  expect((await request.post(`/api/saved-lists/${baking.id}/products`, { data: { grocy_product_id: 11 } })).ok()).toBeTruthy()
+
+  // Neither newly created list was auto-enabled on the dashboard.
+  const configuredList = layoutPanel.getByRole('list', { name: 'Configured dashboard sections', exact: true })
+  await expect(configuredList).not.toContainText('Morning')
+  await expect(configuredList).not.toContainText('Baking')
+
+  // 2. Add Morning (defaults to All items) and Baking (switch to Needs attention), reorder Morning up.
+  await layoutPanel.getByLabel('Add a saved list to this dashboard', { exact: true }).selectOption(morning.id)
+  await layoutPanel.getByRole('button', { name: 'Add to dashboard', exact: true }).click()
+  await expect(configuredList).toContainText('Morning')
+  await expect(configuredList.getByLabel('Display mode for Morning', { exact: true })).toHaveValue('all')
+
+  await layoutPanel.getByLabel('Add a saved list to this dashboard', { exact: true }).selectOption(baking.id)
+  await layoutPanel.getByRole('button', { name: 'Add to dashboard', exact: true }).click()
+  await configuredList.getByLabel('Display mode for Baking', { exact: true }).selectOption('attention')
+  await expect(layoutPanel).toContainText('All household saved lists are already on this device')
+
+  // Move Morning above Quick actions (reordering saved list alongside built-in sections).
+  await configuredList.getByRole('button', { name: 'Move Morning up', exact: true }).click()
+
+  // 3. Reload Settings and verify persistence, then verify on Home dashboard.
+  await page.reload()
+  await expect(layoutPanel.getByRole('list', { name: 'Configured dashboard sections', exact: true })).toContainText('Morning')
+  await expect(layoutPanel.getByLabel('Display mode for Baking', { exact: true })).toHaveValue('attention')
+
+  await page.getByRole('link', { name: 'Home', exact: true }).click()
+  const morningCard = page.getByRole('region', { name: 'Morning', exact: true })
+  const bakingCard = page.getByRole('region', { name: 'Baking', exact: true })
+  await expect(morningCard).toContainText('Milk')
+  await expect(morningCard).toContainText('Tea')
+  await expect(bakingCard).toContainText('Tea')
+  await expect(bakingCard).not.toContainText('Milk')
+
+  // 4. Device isolation: a fresh browser context sees zero saved-list sections on its dashboard.
+  const otherContext = await browser.newContext()
+  const otherPage = await otherContext.newPage()
+  const otherBulkCalls: string[] = []
+  otherPage.on('request', req => {
+    if (req.url().includes('/api/saved-lists/dashboard')) otherBulkCalls.push(req.url())
+  })
+  await otherPage.goto(`${new URL(page.url()).origin}/#`)
+  await expect(otherPage.getByRole('region', { name: 'Dinner tonight', exact: true })).toBeVisible()
+  expect(otherBulkCalls).toEqual([])
+  await otherContext.close()
+
+  // 5. Rename Morning -> Breakfast via API; UUID preference survives rename.
+  const latestMorning = await (await request.get(`/api/saved-lists/${morning.id}`)).json()
+  expect((await request.patch(`/api/saved-lists/${morning.id}`, { data: { name: 'Breakfast', expected_revision: latestMorning.revision } })).ok()).toBeTruthy()
+
+  // 6. Temporary saved-list storage unavailability in Settings preserves configured sections & built-in editing.
+  await page.route('**/api/saved-lists', async route => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({ status: 503, json: { detail: { code: 'storage_unavailable', message: 'Unavailable' } } })
+      return
+    }
+    await route.continue()
+  })
+  await page.goto('/#settings')
+  await page.reload()
+  await expect(layoutPanel).toContainText('Saved lists could not be loaded right now.')
+  await expect(configuredList).not.toContainText('Deleted saved list')
+  await expect(configuredList.locator('li')).toHaveCount(7)
+  await page.unroute('**/api/saved-lists')
+  await layoutPanel.getByRole('button', { name: 'Refresh saved lists', exact: true }).click()
+  await expect(configuredList).toContainText('Breakfast')
+
+  // 7. Confirmed deletion of Baking shows deleted explanation & allows removal; removing Breakfast keeps it in SQLite.
+  const latestBaking = await (await request.get(`/api/saved-lists/${baking.id}`)).json()
+  expect((await request.delete(`/api/saved-lists/${baking.id}?expected_revision=${latestBaking.revision}`)).ok()).toBeTruthy()
+  await page.reload()
+  await expect(configuredList).toContainText('Deleted saved list')
+  await configuredList.getByRole('button', { name: 'Remove Deleted saved list from dashboard', exact: true }).click()
+  await expect(configuredList).not.toContainText('Deleted saved list')
+
+  await configuredList.getByRole('button', { name: 'Remove Breakfast from dashboard', exact: true }).click()
+  await expect(configuredList).not.toContainText('Breakfast')
+  // Underlying household saved list Breakfast was NOT deleted!
+  const remaining = await (await request.get('/api/saved-lists')).json()
+  expect(remaining.some((l: { id: string }) => l.id === morning.id)).toBeTruthy()
+
+  // 8. Maximum 25-section limit enforced cleanly in Settings and Dashboard without silent discard.
+  const twentySixSections = [
+    { id: 'dinner', visible: true },
+    ...Array.from({ length: 26 }, (_, idx) => ({
+      id: `saved-list:00000000-0000-4000-8000-${String(idx + 1).padStart(12, '0')}`,
+      visible: true,
+      mode: 'all',
+    })),
+    { id: 'groceries', visible: true },
+    { id: 'week', visible: true },
+    { id: 'lowstock', visible: true },
+    { id: 'actions', visible: true },
+  ]
+  await page.evaluate(
+    ({ key, sections }) => {
+      const current = JSON.parse(window.localStorage.getItem(key) || '{}')
+      window.localStorage.setItem(key, JSON.stringify({ ...current, dashboardSections: sections }))
+    },
+    { key: STORAGE_KEY, sections: twentySixSections },
+  )
+  await page.reload()
+  await expect(layoutPanel).toContainText('26 OF 25 CONFIGURED')
+  await expect(layoutPanel).toContainText('exceeds the maximum of 25')
+  await expect(layoutPanel.getByRole('button', { name: 'Add to dashboard', exact: true })).toBeDisabled()
+
+  await page.getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(page.getByText('Too many saved-list sections are enabled on this device (maximum 25).').first()).toBeVisible()
+
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
+  expect((await state(page)).requests.filter(([method]: string[]) => method !== 'GET')).toEqual([])
 })

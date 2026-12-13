@@ -231,25 +231,24 @@ test('getSavedListDetail supports includeStock query option and validates stock 
   )
 })
 
-test('getSavedListDashboard sends deduplicated list_ids, validates responses, and maps storage_unavailable', async t => {
-  const SECOND_ID = '22222222-3333-4444-8555-666666666666'
+test('getSavedListDashboard sends deduplicated list_ids, validates responses strictly, and maps storage_unavailable', async t => {
   const DELETED_ID = '33333333-4444-4555-8666-777777777777'
+  const UNEXPECTED_ID = '44444444-5555-4666-8777-888888888888'
   const calls = []
+  const validEntry = {
+    ...DETAIL,
+    stock_available: true,
+    attention_count: 1,
+    unavailable_count: 0,
+    items: [
+      { ...DETAIL.items[0], current_stock: 0, min_stock_amount: 1, stock_status: 'out_of_stock', needs_attention: true, is_aggregated_stock: false },
+      { ...DETAIL.items[1], current_stock: null, min_stock_amount: 0, stock_status: 'inactive', needs_attention: null, is_aggregated_stock: null },
+    ],
+  }
   const payload = {
     grocy_available: true,
     stock_available: true,
-    lists: [
-      {
-        ...DETAIL,
-        stock_available: true,
-        attention_count: 1,
-        unavailable_count: 0,
-        items: [
-          { ...DETAIL.items[0], current_stock: 0, min_stock_amount: 1, stock_status: 'out_of_stock', needs_attention: true, is_aggregated_stock: false },
-          { ...DETAIL.items[1], current_stock: null, min_stock_amount: 0, stock_status: 'inactive', needs_attention: null, is_aggregated_stock: null },
-        ],
-      },
-    ],
+    lists: [validEntry],
     missing_list_ids: [DELETED_ID],
   }
   const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -258,8 +257,8 @@ test('getSavedListDashboard sends deduplicated list_ids, validates responses, an
   })
 
   const controller = new AbortController()
-  const loaded = await getSavedListDashboard([LIST_ID, SECOND_ID, LIST_ID.toUpperCase()], controller.signal)
-  assert.equal(calls[0][0], `/api/saved-lists/dashboard?list_ids=${LIST_ID}&list_ids=${SECOND_ID}`)
+  const loaded = await getSavedListDashboard([LIST_ID, DELETED_ID, LIST_ID.toUpperCase()], controller.signal)
+  assert.equal(calls[0][0], `/api/saved-lists/dashboard?list_ids=${LIST_ID}&list_ids=${DELETED_ID}`)
   assert.equal(calls[0][1].signal, controller.signal)
   assert.equal(loaded.lists[0].attention_count, 1)
   assert.deepEqual(loaded.missing_list_ids, [DELETED_ID])
@@ -270,9 +269,25 @@ test('getSavedListDashboard sends deduplicated list_ids, validates responses, an
   await assert.rejects(getSavedListDashboard(['not-a-uuid']), error => error instanceof SavedListError && error.code === 'validation')
   assert.equal(fetchMock.mock.callCount(), countBefore)
 
-  // Rejects malformed dashboard payload.
-  fetchMock.mock.mockImplementation(async () => Response.json({ ...payload, missing_list_ids: ['bad'] }))
-  await assert.rejects(getSavedListDashboard([LIST_ID]), error => error instanceof SavedListError && error.code === 'uncertain')
+  // Rejects inconsistent bulk responses: missing requested ID, duplicate ID, unexpected ID,
+  // overlap between lists and missing_list_ids, mismatched product_ids/items, and wrong counts.
+  const invalidPayloads = [
+    { ...payload, missing_list_ids: [] }, // DELETED_ID unaccounted for
+    { ...payload, lists: [validEntry, validEntry] }, // duplicate in lists
+    { ...payload, missing_list_ids: [DELETED_ID, DELETED_ID] }, // duplicate in missing
+    { ...payload, missing_list_ids: [DELETED_ID, UNEXPECTED_ID] }, // unexpected ID
+    { ...payload, missing_list_ids: [LIST_ID, DELETED_ID] }, // in both lists and missing_list_ids
+    { ...payload, lists: [{ ...validEntry, product_ids: [11, 10] }] }, // product_ids/items order mismatch
+    { ...payload, lists: [{ ...validEntry, attention_count: 2 }] }, // attention_count mismatch
+    { ...payload, lists: [{ ...validEntry, unavailable_count: 1 }] }, // unavailable_count mismatch
+  ]
+  for (const bad of invalidPayloads) {
+    fetchMock.mock.mockImplementation(async () => Response.json(bad))
+    await assert.rejects(
+      getSavedListDashboard([LIST_ID, DELETED_ID]),
+      error => error instanceof SavedListError && error.code === 'uncertain',
+    )
+  }
 
   // Maps 503 storage_unavailable cleanly.
   fetchMock.mock.mockImplementation(async () =>

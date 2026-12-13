@@ -64,6 +64,30 @@ export default function SavedListDashboardSection({
 }: SavedListDashboardSectionProps) {
   const headingId = `dash-saved-list-${listId}`
 
+  if (loading) {
+    return (
+      <section
+        className="panel col-6 saved-list-dash-panel"
+        aria-labelledby={headingId}
+        aria-busy="true"
+        data-saved-list-id={listId}
+        data-display-mode={mode}
+      >
+        <div className="panel-bar">
+          <h2 id={headingId} className="panel-bar-title">
+            {entry ? entry.name : 'Saved list'}
+          </h2>
+          <span>{entry ? 'REFRESHING' : 'LOADING'}</span>
+        </div>
+        <div className="panel-body">
+          <p role="status" className="muted">
+            {entry ? 'Refreshing saved-list stock...' : 'Loading saved list...'}
+          </p>
+        </div>
+      </section>
+    )
+  }
+
   if (deleted) {
     return (
       <section className="panel col-6 saved-list-dash-panel" aria-labelledby={headingId}>
@@ -165,7 +189,6 @@ export default function SavedListDashboardSection({
     <section
       className="panel col-6 saved-list-dash-panel"
       aria-labelledby={headingId}
-      aria-busy={loading || undefined}
       data-saved-list-id={entry.id}
       data-display-mode={mode}
     >
@@ -173,7 +196,7 @@ export default function SavedListDashboardSection({
         <h2 id={headingId} className="panel-bar-title">
           {entry.name}
         </h2>
-        <span>{loading ? 'REFRESHING' : barSummary}</span>
+        <span>{barSummary}</span>
       </div>
       <div className="panel-body">
         <p className="mono-meta saved-list-dash-summary">

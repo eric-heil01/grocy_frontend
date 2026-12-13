@@ -24,7 +24,11 @@ import type { SavedListDashboardResponse } from './savedListsApi'
 import Settings from './Settings'
 import { PreferencesProvider } from './theme/PreferencesContext'
 import { usePreferences } from './theme/usePreferences'
-import { parseSavedListSectionId } from './theme/preferences'
+import {
+  isBuiltInDashboardSectionId,
+  MAX_SAVED_LIST_DASHBOARD_SECTIONS,
+  parseSavedListSectionId,
+} from './theme/preferences'
 import type { DashboardSectionPref } from './theme/preferences'
 import type { DinnerHandoff, GroceryHandoff, InventoryHandoff, RecipeUse, WorkflowOrigin } from './workflows'
 import { asProductOption, ingredientReviewId, restoreDinnerHandoff, restoreDinnerReview, restoreRecipeSuggestion, reviewToken, shoppingQueueId, validAmount } from './workflows'
@@ -62,6 +66,7 @@ function DashboardHome({
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [attempt, setAttempt] = useState(0)
+  const [builtInAttempt, setBuiltInAttempt] = useState(0)
   const [savedListData, setSavedListData] = useState<SavedListDashboardResponse | null>(null)
   const [savedListLoading, setSavedListLoading] = useState(false)
   const [savedListStorageUnavailable, setSavedListStorageUnavailable] = useState(false)
@@ -75,6 +80,12 @@ function DashboardHome({
     setAttempt(n => n + 1)
   }
 
+  const retryBuiltIn = () => {
+    setLoading(true)
+    setError('')
+    setBuiltInAttempt(n => n + 1)
+  }
+
   useEffect(() => {
     if (!active) return
     const controller = new AbortController()
@@ -84,15 +95,19 @@ function DashboardHome({
         setError('')
       })
       .catch(() => {
-        if (!controller.signal.aborted) setError('Unable to load your household. Please try again.')
+        if (!controller.signal.aborted) {
+          setData(null)
+          setError('Unable to load your household. Please try again.')
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [attempt, active])
+  }, [attempt, builtInAttempt, active])
 
   const visibleSections = preferences.dashboardSections.filter(section => section.visible)
+  const hasVisibleBuiltIn = visibleSections.some(section => isBuiltInDashboardSectionId(section.id))
   const enabledSavedListIds = visibleSections
     .map(section => parseSavedListSectionId(section.id))
     .filter((id): id is string => id !== null)
@@ -109,6 +124,16 @@ function DashboardHome({
       return
     }
     const listIds = enabledSavedListKey.split(',')
+    if (listIds.length > MAX_SAVED_LIST_DASHBOARD_SECTIONS) {
+      savedListSeq.current += 1
+      setSavedListData(null)
+      setSavedListLoading(false)
+      setSavedListStorageUnavailable(false)
+      setSavedListError(
+        `Too many saved-list sections are enabled on this device (maximum ${MAX_SAVED_LIST_DASHBOARD_SECTIONS}). Open Settings to remove extra sections.`,
+      )
+      return
+    }
     const controller = new AbortController()
     const requestId = ++savedListSeq.current
     setSavedListLoading(true)
@@ -160,11 +185,15 @@ function DashboardHome({
           loading={savedListLoading}
           storageUnavailable={savedListStorageUnavailable}
           error={savedListError}
-          onRetry={() => setSavedListAttempt(n => n + 1)}
+          onRetry={
+            enabledSavedListIds.length <= MAX_SAVED_LIST_DASHBOARD_SECTIONS
+              ? () => setSavedListAttempt(n => n + 1)
+              : undefined
+          }
         />
       )
     }
-    if (!data) return null
+    if (loading || error || !data) return null
     switch (section.id) {
       case 'dinner': {
         const nextPlanned = data.upcoming_meals
@@ -370,51 +399,56 @@ function DashboardHome({
           <h1 tabIndex={-1}>{preferences.householdName}</h1>
         </div>
         <div className="header-strip-actions">
-          <button type="button" className="btn-sm" disabled={loading} onClick={refresh}>
+          <button
+            type="button"
+            className="btn-sm"
+            disabled={hasVisibleBuiltIn ? loading : savedListLoading}
+            onClick={refresh}
+          >
             Refresh
           </button>
         </div>
       </div>
 
-      {loading && (
+      {hasVisibleBuiltIn && loading && (
         <p role="status" className="message">
           Loading your household...
         </p>
       )}
-      {error && (
+      {hasVisibleBuiltIn && error && (
         <div role="alert" className="message error">
           <p>{error}</p>
-          <button type="button" onClick={refresh}>
+          <button type="button" onClick={retryBuiltIn}>
             Try again
           </button>
         </div>
       )}
 
-      {!loading && !error && data && (
+      {visibleSections.length === 0 ? (
+        <section className="panel">
+          <div className="panel-bar">
+            <span>Dashboard customized</span>
+            <span>0 SECTIONS SHOWN</span>
+          </div>
+          <div className="panel-body">
+            <p>All dashboard sections are currently hidden.</p>
+            <div className="panel-foot-actions">
+              <a className="panel-cta panel-cta-primary" href="#settings">
+                Open Appearance &amp; Settings →
+              </a>
+            </div>
+          </div>
+        </section>
+      ) : (
         <>
-          {data.notices.length > 0 && (
+          {!loading && !error && data && data.notices.length > 0 && (
             <aside className="message" aria-label="Data availability">
               {data.notices.map(notice => (
                 <p key={notice}>{notice}</p>
               ))}
             </aside>
           )}
-          {visibleSections.length === 0 ? (
-            <section className="panel">
-              <div className="panel-bar">
-                <span>Dashboard customized</span>
-                <span>0 SECTIONS SHOWN</span>
-              </div>
-              <div className="panel-body">
-                <p>All dashboard sections are currently hidden.</p>
-                <div className="panel-foot-actions">
-                  <a className="panel-cta panel-cta-primary" href="#settings">
-                    Open Appearance &amp; Settings →
-                  </a>
-                </div>
-              </div>
-            </section>
-          ) : (
+          {((!loading && !error && data) || enabledSavedListIds.length > 0) && (
             <div className="dashboard">{visibleSections.map(section => renderSection(section))}</div>
           )}
         </>

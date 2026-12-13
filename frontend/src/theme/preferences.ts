@@ -77,7 +77,6 @@ const VALID_SAVED_LIST_MODES: SavedListDisplayMode[] = ['all', 'attention']
 export function normalizeDashboardSections(input: unknown): DashboardSectionPref[] {
   const seen = new Set<string>()
   const result: DashboardSectionPref[] = []
-  let savedListCount = 0
   if (Array.isArray(input)) {
     for (const item of input) {
       if (item && typeof item === 'object' && 'id' in item) {
@@ -92,11 +91,10 @@ export function normalizeDashboardSections(input: unknown): DashboardSectionPref
           continue
         }
         const savedListUuid = parseSavedListSectionId(rawId)
-        if (savedListUuid && savedListCount < MAX_SAVED_LIST_DASHBOARD_SECTIONS) {
+        if (savedListUuid) {
           const canonicalId = savedListSectionId(savedListUuid)
           if (!seen.has(canonicalId)) {
             seen.add(canonicalId)
-            savedListCount += 1
             const rawMode = (item as { mode?: unknown }).mode
             const mode: SavedListDisplayMode = VALID_SAVED_LIST_MODES.includes(rawMode as SavedListDisplayMode)
               ? (rawMode as SavedListDisplayMode)

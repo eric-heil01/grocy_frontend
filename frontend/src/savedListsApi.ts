@@ -1,4 +1,5 @@
-import type { StockStatus } from './stockStatus'
+import { authoritativeStockStatus } from './stockStatus.ts'
+import type { StockStatus } from './stockStatus.ts'
 
 export type SavedListProductStatus = 'active' | 'inactive' | 'missing' | 'unavailable'
 
@@ -176,24 +177,63 @@ function isSavedListDetail(value: unknown): value is SavedListDetail {
 function isSavedListDashboardEntry(value: unknown): value is SavedListDashboardEntry {
   if (!isSavedListDetail(value)) return false
   const record = value as unknown as Record<string, unknown>
+  if (
+    typeof record.stock_available !== 'boolean' ||
+    !isNonNegativeSafeInt(record.attention_count) ||
+    !isNonNegativeSafeInt(record.unavailable_count)
+  ) {
+    return false
+  }
+  const seenProducts = new Set<number>()
+  let expectedAttention = 0
+  let expectedUnavailable = 0
+  for (let i = 0; i < value.items.length; i += 1) {
+    const item = value.items[i]
+    if (item.grocy_product_id !== value.product_ids[i] || seenProducts.has(item.grocy_product_id)) {
+      return false
+    }
+    seenProducts.add(item.grocy_product_id)
+    if (item.needs_attention === true) expectedAttention += 1
+    if (authoritativeStockStatus(item) === 'unavailable') expectedUnavailable += 1
+  }
   return (
-    typeof record.stock_available === 'boolean' &&
-    isNonNegativeSafeInt(record.attention_count) &&
-    isNonNegativeSafeInt(record.unavailable_count)
+    value.attention_count === expectedAttention &&
+    value.unavailable_count === expectedUnavailable
   )
 }
 
-function isSavedListDashboardResponse(value: unknown): value is SavedListDashboardResponse {
+function isSavedListDashboardResponse(
+  value: unknown,
+  requestedIds: string[],
+): value is SavedListDashboardResponse {
   if (!value || typeof value !== 'object') return false
   const record = value as Record<string, unknown>
-  return (
-    typeof record.grocy_available === 'boolean' &&
-    typeof record.stock_available === 'boolean' &&
-    Array.isArray(record.lists) &&
-    record.lists.every(isSavedListDashboardEntry) &&
-    Array.isArray(record.missing_list_ids) &&
-    record.missing_list_ids.every(isUuid)
-  )
+  if (
+    typeof record.grocy_available !== 'boolean' ||
+    typeof record.stock_available !== 'boolean' ||
+    !Array.isArray(record.lists) ||
+    !record.lists.every(isSavedListDashboardEntry) ||
+    !Array.isArray(record.missing_list_ids) ||
+    !record.missing_list_ids.every(isUuid)
+  ) {
+    return false
+  }
+  const expected = new Set(requestedIds.map(id => id.toLowerCase()))
+  const accounted = new Set<string>()
+  for (const entry of record.lists as SavedListDashboardEntry[]) {
+    const id = entry.id.toLowerCase()
+    if (!expected.has(id) || accounted.has(id)) return false
+    if (entry.grocy_available !== record.grocy_available || entry.stock_available !== record.stock_available) {
+      return false
+    }
+    accounted.add(id)
+  }
+  for (const rawMissing of record.missing_list_ids as string[]) {
+    const id = rawMissing.toLowerCase()
+    if (!expected.has(id) || accounted.has(id)) return false
+    accounted.add(id)
+  }
+  return accounted.size === expected.size
 }
 
 export function normalizeSavedListName(value: string): string {
@@ -441,6 +481,6 @@ export function getSavedListDashboard(
     `/dashboard?${params.toString()}`,
     { signal },
     false,
-    isSavedListDashboardResponse,
+    (data): data is SavedListDashboardResponse => isSavedListDashboardResponse(data, uniqueIds),
   )
 }

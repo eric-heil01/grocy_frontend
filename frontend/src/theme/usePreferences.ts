@@ -1,5 +1,10 @@
 import { createContext, useContext } from 'react'
-import type { DashboardSectionId, UserPreferences } from './preferences'
+import type {
+  DashboardSectionId,
+  SavedListDashboardSectionId,
+  SavedListDisplayMode,
+  UserPreferences,
+} from './preferences'
 
 export interface PreferencesContextValue {
   preferences: UserPreferences
@@ -7,6 +12,9 @@ export interface PreferencesContextValue {
   updatePreferences: (patch: Partial<UserPreferences>) => void
   moveDashboardSection: (id: DashboardSectionId, direction: -1 | 1) => void
   toggleDashboardSection: (id: DashboardSectionId) => void
+  addSavedListSection: (listId: string, mode?: SavedListDisplayMode) => void
+  removeSavedListSection: (id: SavedListDashboardSectionId) => void
+  setSavedListSectionMode: (id: SavedListDashboardSectionId, mode: SavedListDisplayMode) => void
   resetPreferences: () => void
 }
 

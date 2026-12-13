@@ -5,11 +5,19 @@ import {
   DEFAULT_DASHBOARD_SECTIONS,
   DEFAULT_PREFERENCES,
   loadPreferences,
+  MAX_SAVED_LIST_DASHBOARD_SECTIONS,
   normalizePreferences,
+  parseSavedListSectionId,
   resolveEffectiveAppearance,
+  savedListSectionId,
   savePreferences,
 } from './preferences'
-import type { DashboardSectionId, UserPreferences } from './preferences'
+import type {
+  DashboardSectionId,
+  SavedListDashboardSectionId,
+  SavedListDisplayMode,
+  UserPreferences,
+} from './preferences'
 import { PreferencesContext } from './usePreferences'
 
 function getSystemPrefersDark(): boolean {
@@ -59,6 +67,46 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     }))
   }, [])
 
+  const addSavedListSection = useCallback((listId: string, mode: SavedListDisplayMode = 'all') => {
+    const canonicalId = savedListSectionId(listId)
+    if (!parseSavedListSectionId(canonicalId)) return
+    setPreferences(previous => {
+      const existingSaved = previous.dashboardSections.filter(
+        item => parseSavedListSectionId(item.id) !== null,
+      )
+      if (existingSaved.some(item => item.id === canonicalId)) return previous
+      if (existingSaved.length >= MAX_SAVED_LIST_DASHBOARD_SECTIONS) return previous
+      return {
+        ...previous,
+        dashboardSections: [
+          ...previous.dashboardSections,
+          { id: canonicalId, visible: true, mode },
+        ],
+      }
+    })
+  }, [])
+
+  const removeSavedListSection = useCallback((id: SavedListDashboardSectionId) => {
+    if (!parseSavedListSectionId(id)) return
+    setPreferences(previous => ({
+      ...previous,
+      dashboardSections: previous.dashboardSections.filter(item => item.id !== id),
+    }))
+  }, [])
+
+  const setSavedListSectionMode = useCallback(
+    (id: SavedListDashboardSectionId, mode: SavedListDisplayMode) => {
+      if (!parseSavedListSectionId(id)) return
+      setPreferences(previous => ({
+        ...previous,
+        dashboardSections: previous.dashboardSections.map(item =>
+          item.id === id ? { ...item, mode } : item
+        ),
+      }))
+    },
+    [],
+  )
+
   const resetPreferences = useCallback(() => {
     setPreferences({
       ...DEFAULT_PREFERENCES,
@@ -75,9 +123,22 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       updatePreferences,
       moveDashboardSection,
       toggleDashboardSection,
+      addSavedListSection,
+      removeSavedListSection,
+      setSavedListSectionMode,
       resetPreferences,
     }),
-    [preferences, effectiveAppearance, updatePreferences, moveDashboardSection, toggleDashboardSection, resetPreferences]
+    [
+      preferences,
+      effectiveAppearance,
+      updatePreferences,
+      moveDashboardSection,
+      toggleDashboardSection,
+      addSavedListSection,
+      removeSavedListSection,
+      setSavedListSectionMode,
+      resetPreferences,
+    ]
   )
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>
