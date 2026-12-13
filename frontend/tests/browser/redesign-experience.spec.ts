@@ -1,29 +1,64 @@
 import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { contrastRatio } from '../../src/theme/colorContrast.ts'
 import { STORAGE_KEY } from '../../src/theme/preferences.ts'
+
+async function readAppliedThemeTokens(page: Page) {
+  return page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement)
+    const keys = [
+      '--bg-canvas',
+      '--bg-surface',
+      '--bg-subtle',
+      '--ink',
+      '--ink-muted',
+      '--accent',
+      '--accent-hover',
+      '--accent-ink',
+      '--accent-soft',
+      '--accent-soft-ink',
+      '--border-strong',
+      '--focus-ring',
+    ]
+    const out: Record<string, string> = {}
+    const probe = document.createElement('div')
+    document.body.appendChild(probe)
+    for (const key of keys) {
+      probe.style.color = `var(${key})`
+      const rgb = getComputedStyle(probe).color
+      const match = rgb.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/)
+      if (match) {
+        const hex = `#${[match[1], match[2], match[3]]
+          .map(v => Number(v).toString(16).padStart(2, '0'))
+          .join('')
+          .toUpperCase()}`
+        out[key] = hex
+      } else {
+        out[key] = style.getPropertyValue(key).trim().toUpperCase()
+      }
+    }
+    probe.remove()
+    return out
+  })
+}
+
+function assertAppliedContrast(label: string, tokens: Record<string, string>) {
+  expect(contrastRatio(tokens['--ink'], tokens['--bg-surface']), `${label}: ink/surface`).toBeGreaterThanOrEqual(4.5)
+  expect(contrastRatio(tokens['--ink'], tokens['--bg-canvas']), `${label}: ink/canvas`).toBeGreaterThanOrEqual(4.5)
+  expect(contrastRatio(tokens['--ink-muted'], tokens['--bg-surface']), `${label}: muted/surface`).toBeGreaterThanOrEqual(4.5)
+  expect(contrastRatio(tokens['--accent-ink'], tokens['--accent']), `${label}: accent-ink/accent`).toBeGreaterThanOrEqual(4.5)
+  expect(contrastRatio(tokens['--accent-ink'], tokens['--accent-hover']), `${label}: accent-ink/hover`).toBeGreaterThanOrEqual(4.5)
+  expect(contrastRatio(tokens['--accent-soft-ink'], tokens['--accent-soft']), `${label}: soft-ink/soft`).toBeGreaterThanOrEqual(4.5)
+  expect(contrastRatio(tokens['--border-strong'], tokens['--bg-surface']), `${label}: border-strong/surface`).toBeGreaterThanOrEqual(3.0)
+  expect(contrastRatio(tokens['--focus-ring'], tokens['--bg-surface']), `${label}: focus/surface`).toBeGreaterThanOrEqual(3.0)
+  expect(contrastRatio(tokens['--focus-ring'], tokens['--bg-canvas']), `${label}: focus/canvas`).toBeGreaterThanOrEqual(3.0)
+}
 
 test.beforeEach(async ({ request }) => {
   expect((await request.post('/_test/reset')).ok()).toBeTruthy()
 })
 
-test('built-in themes and custom theme apply immediately, persist across reload, and recover from legacy preferences', async ({ page }, testInfo) => {
-  // Legacy v1 preference migrates cleanly to Cookbook without losing household name
-  await page.addInitScript(key => {
-    localStorage.setItem(
-      key,
-      JSON.stringify({
-        version: 1,
-        theme: 'graphite-copper',
-        appearance: 'light',
-        householdName: 'Migrated Kitchen',
-      }),
-    )
-  }, STORAGE_KEY)
-
-  await page.goto('/')
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'cookbook')
-  await expect(page.getByRole('heading', { name: 'Migrated Kitchen', exact: true })).toBeVisible()
-
-  // Clear init script side effect by overriding via Settings UI
+test('built-in themes apply real WCAG AA CSS tokens, match preview swatches, and persist across an actual reload', async ({ page }, testInfo) => {
   await page.goto('/#settings')
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
 
@@ -36,9 +71,19 @@ test('built-in themes and custom theme apply immediately, persist across reload,
   ]
 
   for (const theme of themes) {
-    await page.getByRole('radio', { name: theme.label }).click()
+    const radio = page.getByRole('radio', { name: theme.label })
+    await radio.check()
+    await expect(radio).toBeChecked()
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.id)
     await expect(page.locator('html')).toHaveAttribute('data-appearance', theme.appearance)
+
+    const applied = await readAppliedThemeTokens(page)
+    assertAppliedContrast(theme.id, applied)
+
+    // Verify preview swatch uses the exact applied theme CSS tokens (no drift)
+    const previewBg = await page.locator(`[data-theme-preview="${theme.id}"]`).evaluate(el => getComputedStyle(el).backgroundColor)
+    const rootBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+    expect(previewBg, `${theme.id} preview background should match applied canvas`).toBe(rootBg)
   }
 
   // Capture representative Midnight theme on Settings
@@ -46,21 +91,145 @@ test('built-in themes and custom theme apply immediately, persist across reload,
     await page.screenshot({ path: testInfo.outputPath('settings-midnight-mobile.png'), fullPage: true })
   }
 
-  // Custom theme with low-contrast yellow accent triggers automatic WCAG contrast notice
-  await page.getByRole('radio', { name: /Custom theme/i }).click()
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'custom')
-  await page.getByLabel('Accent color', { exact: true }).fill('#facc15')
-  await expect(page.getByRole('status', { name: 'Contrast adjustment notice' })).toBeVisible()
+  // Verify Midnight persists across an actual browser reload (no addInitScript interference)
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight')
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark')
+  await expect(page.getByRole('radio', { name: /Midnight/i })).toBeChecked()
 
-  // Verify custom theme persists in storage (clear addInitScript via new storage write check)
-  const stored = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || '{}'), STORAGE_KEY)
-  expect(stored.theme).toBe('custom')
-  expect(stored.customTheme.accent.toUpperCase()).toBe('#FACC15')
-
-  // Reset to defaults restores Everyday theme
+  // Reset to defaults persists Everyday across reload
   await page.getByRole('button', { name: 'Reset defaults', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'everyday')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'everyday')
   await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light')
+})
+
+test('custom theme enforces contrast on #808080 gray and extreme colors and persists across an actual reload', async ({ page }) => {
+  await page.goto('/#settings')
+  await page.getByRole('radio', { name: /Custom theme/i }).check()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'custom')
+
+  // Known #808080 medium-gray reproduction case
+  await page.getByLabel('Background color', { exact: true }).fill('#808080')
+  await page.getByLabel('Card surface color', { exact: true }).fill('#808080')
+  await page.getByLabel('Accent color', { exact: true }).fill('#808080')
+  await expect(page.getByRole('status', { name: 'Contrast adjustment notice' })).toBeVisible()
+  assertAppliedContrast('custom-#808080', await readAppliedThemeTokens(page))
+
+  // Extreme colors: pure white surface/background with low-contrast yellow accent
+  await page.getByLabel('Background color', { exact: true }).fill('#ffffff')
+  await page.getByLabel('Card surface color', { exact: true }).fill('#ffffff')
+  await page.getByLabel('Accent color', { exact: true }).fill('#facc15')
+  await expect(page.getByRole('status', { name: 'Contrast adjustment notice' })).toBeVisible()
+  const appliedBeforeReload = await readAppliedThemeTokens(page)
+  assertAppliedContrast('custom-yellow-on-white', appliedBeforeReload)
+
+  // Real browser reload must retain custom theme, chosen inputs, notice, and computed tokens
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'custom')
+  await expect(page.getByRole('radio', { name: /Custom theme/i })).toBeChecked()
+  await expect(page.getByLabel('Accent color', { exact: true })).toHaveValue('#facc15')
+  await expect(page.getByRole('status', { name: 'Contrast adjustment notice' })).toBeVisible()
+  const appliedAfterReload = await readAppliedThemeTokens(page)
+  expect(appliedAfterReload).toEqual(appliedBeforeReload)
+  assertAppliedContrast('custom-after-reload', appliedAfterReload)
+})
+
+test('automatic system appearance responds live to OS changes without reload, persists preferences, and migrates v1 system prefs', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/#settings')
+
+  // Enable Match device (Auto) -> defaults to Everyday (light) / Midnight (dark)
+  await page.getByRole('button', { name: 'Match device (Auto)', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'everyday')
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light')
+
+  // Live OS switch to dark mode updates immediately without page reload
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight')
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark')
+
+  // Choose Cookbook as preferred light theme, then switch OS back to light without reload
+  await page.getByLabel('Light mode theme', { exact: true }).selectOption('cookbook')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'cookbook')
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light')
+
+  // Reload in dark mode preserves automatic mode and preferred themes
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight')
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark')
+  await expect(page.getByRole('button', { name: 'Match device (Auto)', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('Light mode theme', { exact: true })).toHaveValue('cookbook')
+
+  // Migrate legacy v1 system preference (wait for light mode to settle before seeding localStorage)
+  await page.emulateMedia({ colorScheme: 'light' })
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light')
+  await page.evaluate(key => {
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        version: 1,
+        theme: 'graphite-copper',
+        appearance: 'system',
+        textSize: 'large',
+        density: 'compact',
+        householdName: 'Migrated Kitchen',
+      }),
+    )
+  }, STORAGE_KEY)
+  await page.goto('/#')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'cookbook')
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light')
+  await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large')
+  await expect(page.locator('html')).toHaveAttribute('data-density', 'compact')
+  await expect(page.getByRole('heading', { name: 'Migrated Kitchen', exact: true })).toBeVisible()
+
+  // Migrated v1 system preference still responds live to OS dark switch without reload
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight')
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark')
+})
+
+test('theme radio group supports native keyboard navigation (Arrow keys + single Tab stop) and visible focus', async ({ page }) => {
+  await page.goto('/#settings')
+  const everyday = page.getByRole('radio', { name: /Everyday/i })
+  const family = page.getByRole('radio', { name: /Family Planner/i })
+  const cookbook = page.getByRole('radio', { name: /Cookbook/i })
+
+  await everyday.focus()
+  await expect(everyday).toBeFocused()
+  await expect(everyday).toBeChecked()
+
+  // ArrowRight selects and focuses next radio option immediately
+  await page.keyboard.press('ArrowRight')
+  await expect(family).toBeFocused()
+  await expect(family).toBeChecked()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'family-planner')
+
+  // ArrowDown moves to Cookbook
+  await page.keyboard.press('ArrowDown')
+  await expect(cookbook).toBeFocused()
+  await expect(cookbook).toBeChecked()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'cookbook')
+
+  // ArrowLeft moves back to Family Planner
+  await page.keyboard.press('ArrowLeft')
+  await expect(family).toBeFocused()
+  await expect(family).toBeChecked()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'family-planner')
+
+  // Tab leaves the radio group in a single Tab stop (does not visit unchecked radios)
+  await page.keyboard.press('Tab')
+  const focusedType = await page.evaluate(() => ({
+    tag: document.activeElement?.tagName,
+    type: (document.activeElement as HTMLInputElement | null)?.type ?? null,
+    name: (document.activeElement as HTMLInputElement | null)?.name ?? null,
+  }))
+  expect(focusedType.name).not.toBe('pantrybox-theme')
 })
 
 test('compatibility redirects, extended FAB placement, and zero FAB on Home and Settings', async ({ page }) => {

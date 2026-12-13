@@ -4,7 +4,8 @@ import SavedListManager from './SavedListManager'
 import { getSavedLists } from './savedListsApi'
 import type { SavedListSummary } from './savedListsApi'
 import { buildCustomTheme, DEFAULT_CUSTOM_COLORS } from './theme/colorContrast'
-import { THEMES } from './theme/themes'
+import { DARK_THEMES, getTheme, LIGHT_THEMES, THEMES } from './theme/themes'
+import type { ThemeId } from './theme/themes'
 import {
   isBuiltInDashboardSectionId,
   MAX_SAVED_LIST_DASHBOARD_SECTIONS,
@@ -51,6 +52,7 @@ export default function Settings({
   const savedListsReqSeq = useRef(0)
   const {
     preferences,
+    effectiveTheme,
     effectiveAppearance,
     updatePreferences,
     moveDashboardSection,
@@ -113,11 +115,24 @@ export default function Settings({
     { value: '#products', label: 'Food catalog' },
   ]
   const customPreview = buildCustomTheme(preferences.customTheme)
+  const isAutoMode = preferences.appearance === 'system'
+  const showCustomBuilder = isAutoMode
+    ? preferences.autoLightTheme === 'custom' || preferences.autoDarkTheme === 'custom'
+    : preferences.theme === 'custom'
+  const activeThemeLabel =
+    effectiveTheme === 'custom' ? 'Custom theme' : getTheme(effectiveTheme).name
 
   function updateCustomColor(field: 'accent' | 'background' | 'surface', value: string) {
+    const nextCustom = { ...preferences.customTheme, [field]: value }
+    if (isAutoMode) {
+      updatePreferences({ customTheme: nextCustom })
+      return
+    }
+    const nextBuilt = buildCustomTheme(nextCustom)
     updatePreferences({
       theme: 'custom',
-      customTheme: { ...preferences.customTheme, [field]: value },
+      appearance: nextBuilt.isDark ? 'dark' : 'light',
+      customTheme: nextCustom,
     })
   }
 
@@ -142,99 +157,182 @@ export default function Settings({
         <section className="panel" aria-labelledby="settings-theme-heading">
           <div className="panel-bar featured">
             <h2 id="settings-theme-heading">Appearance</h2>
-            <span>{effectiveAppearance === 'dark' ? 'Dark' : 'Light'}</span>
+            <span>
+              {isAutoMode ? `Auto · ${effectiveAppearance === 'dark' ? 'Dark' : 'Light'}` : effectiveAppearance === 'dark' ? 'Dark' : 'Light'}
+            </span>
           </div>
           <div className="panel-body">
-            <p className="mono-meta settings-sublabel">Theme</p>
-            <div className="theme-picker-grid" role="radiogroup" aria-label="Theme">
-              {THEMES.map(theme => {
-                const selected = preferences.theme === theme.id
-                return (
-                  <button
-                    key={theme.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    className={`theme-tile${selected ? ' is-selected' : ''}`}
-                    onClick={() => updatePreferences({ theme: theme.id })}
+            <div className="pref-group appearance-mode-group">
+              <span className="mono-meta" id="appearance-mode-label">
+                Theme mode
+              </span>
+              <div className="seg-box" role="group" aria-labelledby="appearance-mode-label">
+                <button
+                  type="button"
+                  aria-pressed={!isAutoMode}
+                  onClick={() =>
+                    updatePreferences({
+                      theme: effectiveTheme,
+                      appearance: effectiveAppearance,
+                    })
+                  }
+                >
+                  Fixed theme
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={isAutoMode}
+                  onClick={() => updatePreferences({ appearance: 'system' })}
+                >
+                  Match device (Auto)
+                </button>
+              </div>
+            </div>
+
+            {isAutoMode ? (
+              <div className="auto-theme-panel" aria-label="Automatic theme preferences">
+                <p className="auto-theme-status" role="status">
+                  Automatically switches when your device changes between light and dark mode. Active now:{' '}
+                  <strong>{activeThemeLabel}</strong> ({effectiveAppearance === 'dark' ? 'Dark' : 'Light'}).
+                </p>
+                <div className="pref-two-col">
+                  <div className="pref-group">
+                    <label htmlFor="auto-light-theme" className="mono-meta">
+                      Light mode theme
+                    </label>
+                    <select
+                      id="auto-light-theme"
+                      value={preferences.autoLightTheme}
+                      onChange={event =>
+                        updatePreferences({ autoLightTheme: event.target.value as ThemeId })
+                      }
+                    >
+                      {LIGHT_THEMES.map(theme => (
+                        <option key={theme.id} value={theme.id}>
+                          {theme.name}
+                        </option>
+                      ))}
+                      <option value="custom">Custom theme</option>
+                    </select>
+                  </div>
+                  <div className="pref-group">
+                    <label htmlFor="auto-dark-theme" className="mono-meta">
+                      Dark mode theme
+                    </label>
+                    <select
+                      id="auto-dark-theme"
+                      value={preferences.autoDarkTheme}
+                      onChange={event =>
+                        updatePreferences({ autoDarkTheme: event.target.value as ThemeId })
+                      }
+                    >
+                      {DARK_THEMES.map(theme => (
+                        <option key={theme.id} value={theme.id}>
+                          {theme.name}
+                        </option>
+                      ))}
+                      <option value="custom">Custom theme</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <fieldset className="theme-picker-fieldset">
+                <legend className="mono-meta settings-sublabel">Theme</legend>
+                <div className="theme-picker-grid">
+                  {THEMES.map(theme => {
+                    const selected = preferences.theme === theme.id
+                    return (
+                      <label
+                        key={theme.id}
+                        className={`theme-tile${selected ? ' is-selected' : ''}`}
+                      >
+                        <input
+                          type="radio"
+                          className="theme-radio-input"
+                          name="pantrybox-theme"
+                          value={theme.id}
+                          checked={selected}
+                          onChange={() =>
+                            updatePreferences({
+                              theme: theme.id,
+                              appearance: theme.defaultDark ? 'dark' : 'light',
+                            })
+                          }
+                        />
+                        <span
+                          className="theme-swatch-bar"
+                          data-theme-preview={theme.id}
+                          aria-hidden="true"
+                        >
+                          <span className="theme-preview-card">
+                            <span className="theme-preview-pill" />
+                            <span className="theme-preview-btn" />
+                          </span>
+                          <span className="swatch-mode">{theme.modeBadge}</span>
+                        </span>
+                        <span className="theme-tile-copy">
+                          <strong>{theme.name}</strong>
+                          <small>{theme.description}</small>
+                        </span>
+                      </label>
+                    )
+                  })}
+
+                  <label
+                    className={`theme-tile${preferences.theme === 'custom' ? ' is-selected' : ''}`}
                   >
+                    <input
+                      type="radio"
+                      className="theme-radio-input"
+                      name="pantrybox-theme"
+                      value="custom"
+                      checked={preferences.theme === 'custom'}
+                      onChange={() =>
+                        updatePreferences({
+                          theme: 'custom',
+                          appearance: customPreview.isDark ? 'dark' : 'light',
+                        })
+                      }
+                    />
                     <span
                       className="theme-swatch-bar"
+                      aria-hidden="true"
                       style={{
-                        background: theme.swatches.background,
-                        borderColor: theme.swatches.accent,
+                        background: customPreview.tokens['--bg-canvas'],
+                        borderColor: customPreview.tokens['--accent-soft-border'],
                       }}
                     >
                       <span
                         className="theme-preview-card"
                         style={{
-                          background: theme.swatches.surface,
-                          color: theme.swatches.text,
+                          background: customPreview.tokens['--bg-surface'],
+                          color: customPreview.tokens['--ink'],
                         }}
                       >
                         <span
                           className="theme-preview-pill"
-                          style={{ background: theme.swatches.accent }}
+                          style={{ background: customPreview.tokens['--accent-soft'] }}
                         />
                         <span
                           className="theme-preview-btn"
-                          style={{ background: theme.swatches.primary }}
+                          style={{ background: customPreview.tokens['--accent'] }}
                         />
                       </span>
-                      <span className="swatch-mode" style={{ color: theme.swatches.text }}>
-                        {theme.modeBadge}
+                      <span className="swatch-mode" style={{ color: customPreview.tokens['--ink'] }}>
+                        Custom
                       </span>
                     </span>
                     <span className="theme-tile-copy">
-                      <strong>{theme.name}</strong>
-                      <small>{theme.description}</small>
+                      <strong>Custom theme</strong>
+                      <small>Pick your own accent, background, and card colors with automatic readability checks.</small>
                     </span>
-                  </button>
-                )
-              })}
+                  </label>
+                </div>
+              </fieldset>
+            )}
 
-              <button
-                type="button"
-                role="radio"
-                aria-checked={preferences.theme === 'custom'}
-                className={`theme-tile${preferences.theme === 'custom' ? ' is-selected' : ''}`}
-                onClick={() => updatePreferences({ theme: 'custom' })}
-              >
-                <span
-                  className="theme-swatch-bar"
-                  style={{
-                    background: customPreview.tokens['--bg-canvas'],
-                    borderColor: customPreview.tokens['--accent-soft'],
-                  }}
-                >
-                  <span
-                    className="theme-preview-card"
-                    style={{
-                      background: customPreview.tokens['--bg-surface'],
-                      color: customPreview.tokens['--ink'],
-                    }}
-                  >
-                    <span
-                      className="theme-preview-pill"
-                      style={{ background: customPreview.tokens['--accent-soft'] }}
-                    />
-                    <span
-                      className="theme-preview-btn"
-                      style={{ background: customPreview.tokens['--accent'] }}
-                    />
-                  </span>
-                  <span className="swatch-mode" style={{ color: customPreview.tokens['--ink'] }}>
-                    Custom
-                  </span>
-                </span>
-                <span className="theme-tile-copy">
-                  <strong>Custom theme</strong>
-                  <small>Pick your own accent, background, and card colors with automatic readability checks.</small>
-                </span>
-              </button>
-            </div>
-
-            {preferences.theme === 'custom' && (
+            {showCustomBuilder && (
               <div className="custom-theme-builder" aria-label="Custom theme colors">
                 <div className="custom-theme-head">
                   <div>
@@ -245,10 +343,15 @@ export default function Settings({
                     type="button"
                     className="btn-sm"
                     onClick={() =>
-                      updatePreferences({
-                        theme: 'custom',
-                        customTheme: { ...DEFAULT_CUSTOM_COLORS },
-                      })
+                      updatePreferences(
+                        isAutoMode
+                          ? { customTheme: { ...DEFAULT_CUSTOM_COLORS } }
+                          : {
+                              theme: 'custom',
+                              appearance: 'light',
+                              customTheme: { ...DEFAULT_CUSTOM_COLORS },
+                            },
+                      )
                     }
                   >
                     Reset custom colors

@@ -3,7 +3,8 @@
    Bg #FAF6F2 · Surface #FFFFFF · Primary #A24E34 · Text #37332F · Accent #F2DCD0
    ========================================================================== */
 
-:root[data-theme="cookbook"] {
+:root[data-theme="cookbook"],
+[data-theme-preview="cookbook"] {
   color-scheme: light;
 
   --bg-canvas: #FAF6F2;
@@ -16,7 +17,7 @@
   --ink-muted: #5F5852;
   --ink-inverse: #FFFFFF;
 
-  --border-strong: #D9CCC0;
+  --border-strong: #96887B;
   --border-soft: #ECE3DA;
 
   --accent: #A24E34;

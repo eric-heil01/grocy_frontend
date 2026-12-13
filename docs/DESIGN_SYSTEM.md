@@ -49,27 +49,32 @@ All visual tokens live in `frontend/src/styles/tokens.css`. **Never hardcode the
 
 ## 3. Theme Engine & Customization
 
-Pantrybox provides five built-in themes plus user-created custom themes stored per device in `localStorage` (`pantrybox.preferences.v1`). Theme selection never touches Grocy data or TRMNL rendering.
+Pantrybox provides five built-in themes, automatic system appearance switching, and user-created custom themes stored per device in `localStorage` (`pantrybox.preferences.v1`). Theme selection never touches Grocy data or TRMNL rendering.
 
 | Theme ID | Display Name | Background | Surface | Primary | Text | Accent Tint |
 | --- | --- | --- | --- | --- | --- | --- |
 | `everyday` *(default)* | Everyday | `#F5F7FA` | `#FFFFFF` | `#315C95` | `#26374D` | `#DCE8F6` |
-| `family-planner` | Family Planner | `#F5F2FA` | `#FFFFFF` | `#7564A5` | `#3C344A` | `#E8DFF6` |
+| `family-planner` | Family Planner | `#F5F2FA` | `#FFFFFF` | `#6A589C` | `#3C344A` | `#E8DFF6` |
 | `cookbook` | Cookbook | `#FAF6F2` | `#FFFFFF` | `#A24E34` | `#37332F` | `#F2DCD0` |
 | `blush` | Blush | `#FFF3F7` | `#FFFFFF` | `#B43E72` | `#482838` | `#F8D8E7` |
 | `midnight` | Midnight | `#141922` | `#222A36` | `#90B9F4` | `#EDF2F9` | `#33445C` |
 
+### Fixed & Automatic System Appearance
+- **Fixed theme:** Users choose a single theme using a native `<fieldset>` + `<input type="radio">` group supporting single-Tab focus entry and Arrow-key selection.
+- **Match device (Auto):** Follows `prefers-color-scheme` live without page reloads, switching between configurable **Light mode** (default: `Everyday`) and **Dark mode** (default: `Midnight`) themes (including `Custom theme`).
+- Legacy v1 theme IDs (`slate-cobalt`, `graphite-copper`, `midnight-pantry`) and v1 `appearance: "system"` / `"dark"` preferences migrate cleanly while preserving all other device preferences.
+
 ### Custom Themes
 - Users pick custom **Primary/Accent**, **Background**, and **Surface** colors in **Settings → Appearance**.
-- The theme engine (`frontend/src/theme/colorContrast.ts`) computes relative luminance and WCAG 2.2 contrast ratios automatically:
-  - Derives readable `--ink`, `--ink-muted`, `--accent-ink`, `--accent-soft`, `--accent-soft-ink`, `--border-soft`, `--border-strong`, and `--focus-ring` tokens.
-  - Enforces WCAG AA contrast (`>= 4.5:1` for text and buttons, `>= 3:1` for focus rings) with safe accessible fallbacks when user-selected colors lack contrast, displaying an inline accessibility notice when adjustments are applied.
-- Legacy theme IDs (`slate-cobalt`, `graphite-copper`, `midnight-pantry`) automatically migrate to `everyday`, `cookbook`, and `midnight` without error.
+- The theme engine (`frontend/src/theme/colorContrast.ts`) evaluates both light and dark poles and validates all generated combinations:
+  - Adjusts mid-tone or polarity-conflicting surfaces/backgrounds (such as `#808080`) before deriving text and borders so no failing fallback is ever returned silently.
+  - Enforces WCAG 2.2 AA contrast (`>= 4.5:1` for normal/muted text and button labels on both normal and hover states; `>= 3:1` for `--border-strong`, accent surfaces, and `--focus-ring`).
+  - Displays clear inline notices whenever user-selected colors are adjusted for readability.
 
 ### Adding a New Built-in Theme
-1. Add the theme token stylesheet in `frontend/src/styles/themes/<id>.css` targeting `:root[data-theme="<id>"]`.
+1. Add the theme token stylesheet in `frontend/src/styles/themes/<id>.css` targeting both `:root[data-theme="<id>"]` and `[data-theme-preview="<id>"]` so Settings previews use the exact applied CSS tokens with zero color duplication.
 2. Import it in `frontend/src/index.css`.
-3. Register its metadata in `frontend/src/theme/themes.ts` and add its ID to the zero-flash boot script in `frontend/index.html`.
+3. Register its metadata (`id`, `name`, `description`, `modeBadge`, `defaultDark`, `themeColor`) in `frontend/src/theme/themes.ts` and add its ID to the zero-flash boot script in `frontend/index.html`.
 No screen component modifications are required.
 
 ---

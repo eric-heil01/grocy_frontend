@@ -3,7 +3,8 @@
    Bg #FFF3F7 · Surface #FFFFFF · Primary #B43E72 · Text #482838 · Accent #F8D8E7
    ========================================================================== */
 
-:root[data-theme="blush"] {
+:root[data-theme="blush"],
+[data-theme-preview="blush"] {
   color-scheme: light;
 
   --bg-canvas: #FFF3F7;
@@ -16,7 +17,7 @@
   --ink-muted: #6B4457;
   --ink-inverse: #FFFFFF;
 
-  --border-strong: #E4BFD0;
+  --border-strong: #A3788C;
   --border-soft: #F3DCE6;
 
   --accent: #B43E72;

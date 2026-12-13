@@ -12,16 +12,27 @@
           var prefs = raw ? JSON.parse(raw) : {};
           var legacy = { 'slate-cobalt': 'everyday', 'graphite-copper': 'cookbook', 'midnight-pantry': 'midnight' };
           var themes = ['everyday', 'family-planner', 'cookbook', 'blush', 'midnight', 'custom'];
+          function resolveId(v) {
+            return themes.indexOf(v) >= 0 ? v : (legacy[v] || null);
+          }
           var rawTheme = prefs.theme;
-          var theme = themes.indexOf(rawTheme) >= 0 ? rawTheme : (legacy[rawTheme] || 'everyday');
-          if (prefs.version === 1 && (rawTheme === 'slate-cobalt' || rawTheme === 'graphite-copper') && prefs.appearance === 'dark') {
+          var theme = resolveId(rawTheme) || 'everyday';
+          var prefAppearance = prefs.appearance;
+          if (prefs.version === 1 && (rawTheme === 'slate-cobalt' || rawTheme === 'graphite-copper') && prefAppearance === 'dark') {
             theme = 'midnight';
           }
-          var appearance = theme === 'midnight' ? 'dark' : 'light';
+          var activeTheme = theme;
+          if (prefAppearance === 'system') {
+            var sysDark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            var autoLight = resolveId(prefs.autoLightTheme) || (theme !== 'midnight' && theme !== 'custom' ? theme : 'everyday');
+            var autoDark = resolveId(prefs.autoDarkTheme) || (theme === 'midnight' ? theme : 'midnight');
+            activeTheme = sysDark ? autoDark : autoLight;
+          }
+          var appearance = activeTheme === 'midnight' ? 'dark' : 'light';
           var root = document.documentElement;
-          root.dataset.theme = theme;
+          root.dataset.theme = activeTheme;
           root.dataset.appearance = appearance;
-          if (theme === 'custom' && prefs.customTheme && /^#[0-9a-f]{6}$/i.test(prefs.customTheme.background || '')) {
+          if (activeTheme === 'custom' && prefs.customTheme && /^#[0-9a-f]{6}$/i.test(prefs.customTheme.background || '')) {
             root.style.setProperty('--bg-canvas', prefs.customTheme.background);
           }
           if (prefs.textSize === 'large' || prefs.textSize === 'larger') root.dataset.textSize = prefs.textSize;

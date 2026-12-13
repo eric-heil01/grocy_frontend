@@ -3,7 +3,8 @@
    Bg #141922 · Surface #222A36 · Primary #90B9F4 · Text #EDF2F9 · Accent #33445C
    ========================================================================== */
 
-:root[data-theme="midnight"] {
+:root[data-theme="midnight"],
+[data-theme-preview="midnight"] {
   color-scheme: dark;
 
   --bg-canvas: #141922;
@@ -16,7 +17,7 @@
   --ink-muted: #B0BDD0;
   --ink-inverse: #111827;
 
-  --border-strong: #46556B;
+  --border-strong: #697B96;
   --border-soft: #313C4E;
 
   --accent: #90B9F4;

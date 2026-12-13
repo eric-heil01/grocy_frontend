@@ -5,9 +5,11 @@ import type {
   SavedListDisplayMode,
   UserPreferences,
 } from './preferences'
+import type { ThemeId } from './themes'
 
 export interface PreferencesContextValue {
   preferences: UserPreferences
+  effectiveTheme: ThemeId
   effectiveAppearance: 'light' | 'dark'
   updatePreferences: (patch: Partial<UserPreferences>) => void
   moveDashboardSection: (id: DashboardSectionId, direction: -1 | 1) => void

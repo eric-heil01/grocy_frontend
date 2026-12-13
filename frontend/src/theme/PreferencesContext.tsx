@@ -9,6 +9,7 @@ import {
   normalizePreferences,
   parseSavedListSectionId,
   resolveEffectiveAppearance,
+  resolveEffectiveTheme,
   savedListSectionId,
   savePreferences,
 } from './preferences'
@@ -34,14 +35,21 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches)
-    media.addEventListener('change', onChange)
-    return () => media.removeEventListener('change', onChange)
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', onChange)
+      return () => media.removeEventListener('change', onChange)
+    }
+    media.addListener(onChange)
+    return () => media.removeListener(onChange)
   }, [])
 
   useEffect(() => {
     applyPreferencesToDocument(preferences, systemDark)
-    savePreferences(preferences)
   }, [preferences, systemDark])
+
+  useEffect(() => {
+    savePreferences(preferences)
+  }, [preferences])
 
   const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
     setPreferences(previous => normalizePreferences({ ...previous, ...patch }))
@@ -115,16 +123,20 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
+  const effectiveTheme = resolveEffectiveTheme(preferences, systemDark)
   const effectiveAppearance = resolveEffectiveAppearance(
     preferences.theme,
     preferences.appearance,
     systemDark,
     preferences.customTheme,
+    preferences.autoLightTheme,
+    preferences.autoDarkTheme,
   )
 
   const value = useMemo(
     () => ({
       preferences,
+      effectiveTheme,
       effectiveAppearance,
       updatePreferences,
       moveDashboardSection,
@@ -136,6 +148,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     }),
     [
       preferences,
+      effectiveTheme,
       effectiveAppearance,
       updatePreferences,
       moveDashboardSection,

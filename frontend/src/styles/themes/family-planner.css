@@ -1,9 +1,10 @@
 /* ==========================================================================
    THEME: Family Planner (Light)
-   Bg #F5F2FA · Surface #FFFFFF · Primary #7564A5 · Text #3C344A · Accent #E8DFF6
+   Bg #F5F2FA · Surface #FFFFFF · Primary #6A589C · Text #3C344A · Accent #E8DFF6
    ========================================================================== */
 
-:root[data-theme="family-planner"] {
+:root[data-theme="family-planner"],
+[data-theme-preview="family-planner"] {
   color-scheme: light;
 
   --bg-canvas: #F5F2FA;
@@ -16,7 +17,7 @@
   --ink-muted: #5C526E;
   --ink-inverse: #FFFFFF;
 
-  --border-strong: #CEC4E0;
+  --border-strong: #887EA0;
   --border-soft: #E6E0F2;
 
   --accent: #6A589C;

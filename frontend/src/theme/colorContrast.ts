@@ -11,6 +11,11 @@ export const DEFAULT_CUSTOM_COLORS: CustomThemeColors = {
 }
 
 const HEX_RE = /^#([0-9a-f]{6})$/i
+const LIGHT_INK_TARGET = '#EDF2F9'
+const DARK_INK_TARGET = '#1E293B'
+const DARK_POLE = '#0F172A'
+const BLACK_POLE = '#000000'
+const WHITE_POLE = '#FFFFFF'
 
 export function normalizeHex(value: unknown): string | null {
   if (typeof value !== 'string') return null
@@ -59,10 +64,15 @@ export function contrastRatio(hexA: string, hexB: string): number {
   return (lighter + 0.05) / (darker + 0.05)
 }
 
+export function minContrastRatio(color: string, against: string[]): number {
+  if (against.length === 0) return 21
+  return Math.min(...against.map(bg => contrastRatio(color, bg)))
+}
+
 export function pickReadableText(
   bgHex: string,
-  darkOption = '#172030',
-  lightOption = '#FFFFFF',
+  darkOption = DARK_POLE,
+  lightOption = WHITE_POLE,
 ): { color: string; ratio: number } {
   const darkRatio = contrastRatio(bgHex, darkOption)
   const lightRatio = contrastRatio(bgHex, lightOption)
@@ -71,32 +81,141 @@ export function pickReadableText(
     : { color: lightOption, ratio: lightRatio }
 }
 
+export interface EnsureContrastResult {
+  color: string
+  ratio: number
+  adjusted: boolean
+  met: boolean
+}
+
 /**
  * Adjusts a foreground color toward dark or light until it meets `targetRatio`
- * against all provided background surfaces.
+ * against all provided background surfaces. Evaluates both light and dark poles
+ * and reports honestly whether the target ratio was satisfied.
  */
 export function ensureContrast(
   fgHex: string,
   backgrounds: string[],
   targetRatio: number,
   preferLight: boolean,
-): { color: string; adjusted: boolean } {
-  const minRatio = (candidate: string) =>
-    Math.min(...backgrounds.map(bg => contrastRatio(candidate, bg)))
-
-  if (minRatio(fgHex) >= targetRatio) {
-    return { color: fgHex, adjusted: false }
+): EnsureContrastResult {
+  const initialRatio = minContrastRatio(fgHex, backgrounds)
+  if (initialRatio >= targetRatio) {
+    return { color: fgHex, ratio: initialRatio, adjusted: false, met: true }
   }
 
-  const target = preferLight ? '#FFFFFF' : '#0F172A'
-  for (let step = 1; step <= 20; step += 1) {
-    const candidate = mixHex(target, fgHex, step / 20)
-    if (minRatio(candidate) >= targetRatio) {
+  const poles = preferLight
+    ? [WHITE_POLE, DARK_POLE, BLACK_POLE]
+    : [DARK_POLE, BLACK_POLE, WHITE_POLE]
+
+  let bestColor = fgHex
+  let bestRatio = initialRatio
+
+  for (const pole of poles) {
+    for (let step = 1; step <= 40; step += 1) {
+      const candidate = mixHex(pole, fgHex, step / 40)
+      const ratio = minContrastRatio(candidate, backgrounds)
+      if (ratio > bestRatio) {
+        bestRatio = ratio
+        bestColor = candidate
+      }
+      if (ratio >= targetRatio) {
+        return { color: candidate, ratio, adjusted: true, met: true }
+      }
+    }
+  }
+
+  return { color: bestColor, ratio: bestRatio, adjusted: bestColor !== fgHex, met: false }
+}
+
+function adjustSurfaceForPolarity(
+  surfaceHex: string,
+  isDark: boolean,
+  targetMinTextContrast: number,
+): { color: string; adjusted: boolean } {
+  const referenceInk = isDark ? LIGHT_INK_TARGET : DARK_INK_TARGET
+  if (contrastRatio(referenceInk, surfaceHex) >= targetMinTextContrast) {
+    return { color: surfaceHex, adjusted: false }
+  }
+  const pole = isDark ? '#141922' : WHITE_POLE
+  for (let step = 1; step <= 40; step += 1) {
+    const candidate = mixHex(pole, surfaceHex, step / 40)
+    if (contrastRatio(referenceInk, candidate) >= targetMinTextContrast) {
       return { color: candidate, adjusted: true }
     }
   }
-  const fallback = preferLight ? '#FFFFFF' : '#0F172A'
-  return { color: fallback, adjusted: true }
+  return { color: pole, adjusted: true }
+}
+
+function resolveAccessibleAccent(
+  rawAccent: string,
+  surfaces: string[],
+  isDark: boolean,
+): { accent: string; accentInk: string; adjusted: boolean } {
+  const isValid = (candidate: string): { ok: boolean; ink: string } => {
+    const inkPick = pickReadableText(candidate, DARK_POLE, WHITE_POLE)
+    const ok = inkPick.ratio >= 4.5 && minContrastRatio(candidate, surfaces) >= 3.0
+    return { ok, ink: inkPick.color }
+  }
+
+  const initial = isValid(rawAccent)
+  if (initial.ok) {
+    return { accent: rawAccent, accentInk: initial.ink, adjusted: false }
+  }
+
+  const poles = isDark ? [WHITE_POLE, DARK_POLE, BLACK_POLE] : [DARK_POLE, BLACK_POLE, WHITE_POLE]
+  for (const pole of poles) {
+    for (let step = 1; step <= 40; step += 1) {
+      const candidate = mixHex(pole, rawAccent, step / 40)
+      const check = isValid(candidate)
+      if (check.ok) {
+        return { accent: candidate, accentInk: check.ink, adjusted: true }
+      }
+    }
+  }
+
+  const fallback = isDark ? '#90B9F4' : '#315C95'
+  const fallbackCheck = isValid(fallback)
+  if (fallbackCheck.ok) {
+    return { accent: fallback, accentInk: fallbackCheck.ink, adjusted: true }
+  }
+  const safeExtreme = isDark ? '#B8D4FA' : '#1E3A8A'
+  return {
+    accent: safeExtreme,
+    accentInk: pickReadableText(safeExtreme, DARK_POLE, WHITE_POLE).color,
+    adjusted: true,
+  }
+}
+
+function resolveAccessibleAccentHover(
+  accent: string,
+  accentInk: string,
+  surfaces: string[],
+): string {
+  // Move accent away from its button label so hover deepens readability.
+  const towardPole = accentInk === WHITE_POLE ? BLACK_POLE : WHITE_POLE
+  const primaryCandidate = mixHex(accent, towardPole, 0.84)
+  if (
+    contrastRatio(accentInk, primaryCandidate) >= 4.5 &&
+    minContrastRatio(primaryCandidate, surfaces) >= 3.0
+  ) {
+    return primaryCandidate
+  }
+
+  const fallbackPoles = [towardPole, towardPole === BLACK_POLE ? WHITE_POLE : BLACK_POLE]
+  for (const pole of fallbackPoles) {
+    for (const weight of [0.88, 0.82, 0.75, 0.92]) {
+      const candidate = mixHex(accent, pole, weight)
+      if (
+        candidate !== accent &&
+        contrastRatio(accentInk, candidate) >= 4.5 &&
+        minContrastRatio(candidate, surfaces) >= 3.0
+      ) {
+        return candidate
+      }
+    }
+  }
+  return accent
 }
 
 export interface CustomThemeResult {
@@ -172,90 +291,113 @@ export function buildCustomTheme(input: CustomThemeColors): CustomThemeResult {
   const warnings: string[] = []
   let { background, surface, accent } = sanitized
 
+  // Classify theme polarity from the user's card surface.
+  // Mid-tone surfaces (such as #808080) cannot satisfy 4.5:1 with light text and
+  // have insufficient headroom for muted text and interactive borders; adjust them gently.
   const surfaceLum = relativeLuminance(surface)
-  const bgLum = relativeLuminance(background)
-  const isDark = surfaceLum < 0.24
+  const isDark = surfaceLum < 0.22
 
-  // Ensure background and surface share a readable polarity so text works across both.
-  if ((isDark && bgLum > 0.45) || (!isDark && bgLum < 0.2)) {
-    background = isDark ? mixHex(surface, '#0B0F17', 0.65) : mixHex(surface, '#EEF2F7', 0.55)
-    warnings.push('Adjusted background shade to keep text readable on both page and cards.')
+  const surfaceCheck = adjustSurfaceForPolarity(surface, isDark, 6.0)
+  if (surfaceCheck.adjusted) {
+    surface = surfaceCheck.color
+    warnings.push('Adjusted card surface shade so text, buttons, and borders stay easy to read.')
   }
 
-  // Derive accessible primary and muted text colors against both background and surface.
-  const baseInk = isDark ? '#EDF2F9' : '#1E293B'
-  const inkCheck = ensureContrast(baseInk, [background, surface], 4.5, isDark)
+  const bgLum = relativeLuminance(background)
+  const polarityConflict = (isDark && bgLum > 0.3) || (!isDark && bgLum < 0.25)
+  const referenceInk = isDark ? LIGHT_INK_TARGET : DARK_INK_TARGET
+  if (polarityConflict || contrastRatio(referenceInk, background) < 5.5) {
+    const bgAdjusted = adjustSurfaceForPolarity(
+      polarityConflict
+        ? isDark
+          ? mixHex(surface, '#0E131B', 0.65)
+          : mixHex(surface, '#F5F7FA', 0.55)
+        : background,
+      isDark,
+      5.5,
+    )
+    background = bgAdjusted.color
+    warnings.push('Adjusted background shade so text stays readable on both the page and cards.')
+  }
+
+  const bgSubtle = isDark ? mixHex(surface, WHITE_POLE, 0.94) : mixHex(background, surface, 0.55)
+  const bgBar = isDark ? mixHex(surface, WHITE_POLE, 0.91) : mixHex(background, surface, 0.72)
+  const neutralSurfaces = [background, surface, bgSubtle, bgBar]
+
+  // Derive accessible primary and muted text colors against all neutral surfaces.
+  const baseInk = isDark ? LIGHT_INK_TARGET : DARK_INK_TARGET
+  const inkCheck = ensureContrast(baseInk, neutralSurfaces, 4.5, isDark)
   const ink = inkCheck.color
 
-  const rawMuted = isDark ? mixHex('#EDF2F9', surface, 0.74) : mixHex('#334155', surface, 0.78)
-  const mutedCheck = ensureContrast(rawMuted, [background, surface], 4.5, isDark)
+  const rawMuted = isDark ? mixHex(LIGHT_INK_TARGET, surface, 0.76) : mixHex('#334155', surface, 0.8)
+  const mutedCheck = ensureContrast(rawMuted, neutralSurfaces, 4.5, isDark)
   const inkMuted = mutedCheck.color
 
-  // Validate accent color: must support >= 4.5:1 button label AND >= 3:1 against surface.
-  let accentInkPick = pickReadableText(accent, '#0F172A', '#FFFFFF')
-  if (accentInkPick.ratio < 4.5) {
-    const adjusted = ensureContrast(accent, [accentInkPick.color], 4.5, accentInkPick.color === '#0F172A')
-    accent = adjusted.color
-    accentInkPick = pickReadableText(accent, '#0F172A', '#FFFFFF')
-    warnings.push('Adjusted accent color slightly to meet WCAG AA contrast on buttons.')
-  }
-  if (contrastRatio(accent, surface) < 3.0) {
-    const adjusted = ensureContrast(accent, [surface], 3.1, isDark)
-    accent = adjusted.color
-    accentInkPick = pickReadableText(accent, '#0F172A', '#FFFFFF')
-    if (accentInkPick.ratio < 4.5) {
-      accent = isDark ? '#90B9F4' : '#315C95'
-      accentInkPick = pickReadableText(accent, '#0F172A', '#FFFFFF')
-    }
-    warnings.push('Adjusted accent contrast against the card surface for visibility.')
+  // Validate accent color: >= 4.5:1 button label on normal & hover, and >= 3:1 against page/card surfaces.
+  const accentResult = resolveAccessibleAccent(accent, [surface, background], isDark)
+  accent = accentResult.accent
+  const accentInk = accentResult.accentInk
+  if (accentResult.adjusted) {
+    warnings.push('Adjusted accent color to meet WCAG AA contrast on buttons and controls.')
   }
 
-  const accentHover = isDark ? mixHex(accent, '#FFFFFF', 0.86) : mixHex(accent, '#000000', 0.84)
-  const accentSoft = isDark ? mixHex(accent, surface, 0.24) : mixHex(accent, surface, 0.16)
-  const accentSoftInk = ensureContrast(
-    isDark ? mixHex(accent, '#FFFFFF', 0.5) : mixHex(accent, '#0F172A', 0.6),
+  const accentHover = resolveAccessibleAccentHover(accent, accentInk, [surface, background])
+
+  // Derive soft accent background & readable ink (>= 4.5:1).
+  let accentSoft = isDark ? mixHex(accent, surface, 0.24) : mixHex(accent, surface, 0.16)
+  let accentSoftInkCheck = ensureContrast(
+    isDark ? mixHex(accent, WHITE_POLE, 0.5) : mixHex(accent, DARK_POLE, 0.6),
     [accentSoft],
     4.5,
     isDark,
+  )
+  if (!accentSoftInkCheck.met) {
+    accentSoft = isDark ? mixHex(accent, '#141922', 0.2) : mixHex(accent, WHITE_POLE, 0.15)
+    accentSoftInkCheck = ensureContrast(baseInk, [accentSoft], 4.5, isDark)
+  }
+  const accentSoftInk = accentSoftInkCheck.color
+  const accentSoftBorder = ensureContrast(
+    isDark ? mixHex(accent, surface, 0.55) : mixHex(accent, surface, 0.45),
+    [surface],
+    2.2,
+    isDark,
   ).color
-  const accentSoftBorder = isDark ? mixHex(accent, surface, 0.45) : mixHex(accent, surface, 0.35)
 
-  const focusCheck = ensureContrast(accent, [background, surface], 3.1, isDark)
-  const focusRing = focusCheck.color
+  // Interactive borders and focus indicators must meet WCAG 1.4.11 Non-text Contrast (>= 3:1).
+  const borderSoft = isDark ? mixHex(WHITE_POLE, surface, 0.16) : mixHex(DARK_POLE, surface, 0.14)
+  const rawBorderStrong = isDark ? mixHex(WHITE_POLE, surface, 0.4) : mixHex(DARK_POLE, surface, 0.42)
+  const borderStrong = ensureContrast(rawBorderStrong, [surface, background], 3.05, isDark).color
 
-  const bgSubtle = isDark ? mixHex(surface, '#FFFFFF', 0.93) : mixHex(background, surface, 0.55)
-  const bgBar = isDark ? mixHex(surface, '#FFFFFF', 0.9) : mixHex(background, surface, 0.72)
-  const borderSoft = isDark ? mixHex('#FFFFFF', surface, 0.14) : mixHex('#0F172A', surface, 0.12)
-  const borderStrong = isDark ? mixHex('#FFFFFF', surface, 0.28) : mixHex('#0F172A', surface, 0.24)
+  const focusRing = ensureContrast(accent, [background, surface, accentSoft], 3.1, isDark).color
 
   const tokens: Record<string, string> = {
     'color-scheme': isDark ? 'dark' : 'light',
     '--bg-canvas': background,
     '--bg-surface': surface,
-    '--bg-surface-elevated': isDark ? mixHex(surface, '#FFFFFF', 0.94) : surface,
+    '--bg-surface-elevated': isDark ? mixHex(surface, WHITE_POLE, 0.94) : surface,
     '--bg-bar': bgBar,
     '--bg-subtle': bgSubtle,
     '--ink': ink,
     '--ink-muted': inkMuted,
-    '--ink-inverse': isDark ? '#0F172A' : '#FFFFFF',
+    '--ink-inverse': isDark ? DARK_POLE : WHITE_POLE,
     '--border-strong': borderStrong,
     '--border-soft': borderSoft,
     '--accent': accent,
     '--accent-hover': accentHover,
-    '--accent-ink': accentInkPick.color,
+    '--accent-ink': accentInk,
     '--accent-soft': accentSoft,
     '--accent-soft-ink': accentSoftInk,
     '--accent-soft-border': accentSoftBorder,
     '--brand-bg': accent,
-    '--brand-ink': accentInkPick.color,
+    '--brand-ink': accentInk,
     '--nav-bg': surface,
     '--nav-active-bg': accentSoft,
     '--nav-active-ink': accentSoftInk,
     '--nav-active-accent': accent,
     '--bar-featured-bg': accent,
-    '--bar-featured-ink': accentInkPick.color,
+    '--bar-featured-ink': accentInk,
     '--bar-alert-bg': isDark ? '#F59E0B' : '#B45309',
-    '--bar-alert-ink': isDark ? '#0F172A' : '#FFFFFF',
+    '--bar-alert-ink': isDark ? DARK_POLE : WHITE_POLE,
     '--loc-cold': isDark ? '#7DD3FC' : '#0369A1',
     '--loc-cold-bg': isDark ? '#162C3D' : '#E0F2FE',
     '--loc-dry': isDark ? '#CBD5E1' : '#475569',
@@ -263,7 +405,7 @@ export function buildCustomTheme(input: CustomThemeColors): CustomThemeResult {
     '--status-ok': isDark ? '#86EFAC' : '#166534',
     '--status-ok-bg': isDark ? '#142E22' : '#DCFCE7',
     '--status-ok-border': isDark ? '#2E6B4B' : '#86EFAC',
-    '--status-ok-ink': isDark ? '#0F172A' : '#FFFFFF',
+    '--status-ok-ink': isDark ? DARK_POLE : WHITE_POLE,
     '--status-warn': isDark ? '#FDBA74' : '#9A3412',
     '--status-warn-bg': isDark ? '#352216' : '#FFEDD5',
     '--status-warn-border': isDark ? '#9A5B2C' : '#FDBA74',

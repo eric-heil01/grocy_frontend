@@ -3,7 +3,8 @@
    Bg #F5F7FA · Surface #FFFFFF · Primary #315C95 · Text #26374D · Accent #DCE8F6
    ========================================================================== */
 
-:root[data-theme="everyday"] {
+:root[data-theme="everyday"],
+[data-theme-preview="everyday"] {
   color-scheme: light;
 
   --bg-canvas: #F5F7FA;
@@ -16,7 +17,7 @@
   --ink-muted: #4B5E75;
   --ink-inverse: #FFFFFF;
 
-  --border-strong: #C3D0E0;
+  --border-strong: #7E8FA6;
   --border-soft: #E1E8F0;
 
   --accent: #315C95;
