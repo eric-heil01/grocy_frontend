@@ -55,6 +55,7 @@ export default function Inventory({
   productRevision,
   savedListRevision = 0,
   onProductCreated,
+  onInventoryChanged,
   prefill,
   onPrefillHandled,
   onShopFor,
@@ -63,6 +64,7 @@ export default function Inventory({
   productRevision: number
   savedListRevision?: number
   onProductCreated: () => void
+  onInventoryChanged?: () => void
   prefill?: InventoryHandoff | null
   onPrefillHandled?: () => void
   onShopFor?: (product: ProductOption) => void
@@ -408,6 +410,7 @@ export default function Inventory({
       setInventory(next)
       setDetails(current)
       setRefreshEpoch(n => n + 1)
+      onInventoryChanged?.()
       setLocked(false)
       setReview(null)
       setLastAttempt(null)

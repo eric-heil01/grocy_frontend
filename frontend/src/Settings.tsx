@@ -2,11 +2,12 @@ import { useState } from 'react'
 import MeasurementManager from './MeasurementManager'
 import SavedListManager from './SavedListManager'
 import { THEMES } from './theme/themes'
-import type { AppearanceMode, DashboardSectionId, Density, LandingRoute, TextSize } from './theme/preferences'
+import { isBuiltInDashboardSectionId } from './theme/preferences'
+import type { AppearanceMode, BuiltInDashboardSectionId, Density, LandingRoute, TextSize } from './theme/preferences'
 import { usePreferences } from './theme/usePreferences'
 import './Settings.css'
 
-const SECTION_META: Record<DashboardSectionId, { title: string; description: string }> = {
+const SECTION_META: Record<BuiltInDashboardSectionId, { title: string; description: string }> = {
   dinner: { title: "Tonight's dinner", description: 'Featured supper board and upcoming preview' },
   groceries: { title: 'Shopping list', description: 'Remaining item count and top items to pick up' },
   week: { title: 'Upcoming dinners', description: 'Today and the next six days at a glance' },
@@ -212,45 +213,47 @@ export default function Settings({
 
             <p className="mono-meta settings-sublabel">Dashboard sections (reorder or hide)</p>
             <ul className="dash-section-list">
-              {preferences.dashboardSections.map((section, index) => {
-                const meta = SECTION_META[section.id]
-                return (
-                  <li key={section.id} className="dash-section-row">
-                    <div className="dash-section-copy">
-                      <strong>{meta.title}</strong>
-                      <small>{meta.description}</small>
-                    </div>
-                    <div className="dash-section-controls">
-                      <button
-                        type="button"
-                        className="btn-sm move-btn"
-                        disabled={index === 0}
-                        aria-label={`Move ${meta.title} up`}
-                        onClick={() => moveDashboardSection(section.id, -1)}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-sm move-btn"
-                        disabled={index === preferences.dashboardSections.length - 1}
-                        aria-label={`Move ${meta.title} down`}
-                        onClick={() => moveDashboardSection(section.id, 1)}
-                      >
-                        ↓
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn-sm${section.visible ? ' btn-soft' : ''}`}
-                        aria-pressed={section.visible}
-                        onClick={() => toggleDashboardSection(section.id)}
-                      >
-                        {section.visible ? 'Shown' : 'Hidden'}
-                      </button>
-                    </div>
-                  </li>
-                )
-              })}
+              {preferences.dashboardSections
+                .filter(section => isBuiltInDashboardSectionId(section.id))
+                .map((section, index, builtInList) => {
+                  const meta = SECTION_META[section.id as BuiltInDashboardSectionId]
+                  return (
+                    <li key={section.id} className="dash-section-row">
+                      <div className="dash-section-copy">
+                        <strong>{meta.title}</strong>
+                        <small>{meta.description}</small>
+                      </div>
+                      <div className="dash-section-controls">
+                        <button
+                          type="button"
+                          className="btn-sm move-btn"
+                          disabled={index === 0}
+                          aria-label={`Move ${meta.title} up`}
+                          onClick={() => moveDashboardSection(section.id, -1)}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-sm move-btn"
+                          disabled={index === builtInList.length - 1}
+                          aria-label={`Move ${meta.title} down`}
+                          onClick={() => moveDashboardSection(section.id, 1)}
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn-sm${section.visible ? ' btn-soft' : ''}`}
+                          aria-pressed={section.visible}
+                          onClick={() => toggleDashboardSection(section.id)}
+                        >
+                          {section.visible ? 'Shown' : 'Hidden'}
+                        </button>
+                      </div>
+                    </li>
+                  )
+                })}
             </ul>
 
             <aside className="scope-callout" aria-label="Preference storage notice">

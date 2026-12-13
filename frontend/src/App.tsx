@@ -18,10 +18,14 @@ import Products from './Products'
 import { ProductCreationDialog } from './ProductCreationDialog'
 import AppHeader from './AppHeader'
 import Inventory from './Inventory'
+import SavedListDashboardSection from './SavedListDashboardSection'
+import { getSavedListDashboard, SavedListError } from './savedListsApi'
+import type { SavedListDashboardResponse } from './savedListsApi'
 import Settings from './Settings'
 import { PreferencesProvider } from './theme/PreferencesContext'
 import { usePreferences } from './theme/usePreferences'
-import type { DashboardSectionId } from './theme/preferences'
+import { parseSavedListSectionId } from './theme/preferences'
+import type { DashboardSectionPref } from './theme/preferences'
 import type { DinnerHandoff, GroceryHandoff, InventoryHandoff, RecipeUse, WorkflowOrigin } from './workflows'
 import { asProductOption, ingredientReviewId, restoreDinnerHandoff, restoreDinnerReview, restoreRecipeSuggestion, reviewToken, shoppingQueueId, validAmount } from './workflows'
 import type { DinnerReview } from './workflows'
@@ -42,12 +46,28 @@ function MealNames({ day }: { day: MealDay }) {
   )
 }
 
-function DashboardHome({ active, onAddProduct, onShopFor }: { active: boolean; onAddProduct: () => void; onShopFor: (id: number, name: string, missing: number) => void }) {
+function DashboardHome({
+  active,
+  savedListSyncKey,
+  onAddProduct,
+  onShopFor,
+}: {
+  active: boolean
+  savedListSyncKey: number
+  onAddProduct: () => void
+  onShopFor: (id: number, name: string, missing: number) => void
+}) {
   const { preferences } = usePreferences()
   const [data, setData] = useState<Dashboard | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [attempt, setAttempt] = useState(0)
+  const [savedListData, setSavedListData] = useState<SavedListDashboardResponse | null>(null)
+  const [savedListLoading, setSavedListLoading] = useState(false)
+  const [savedListStorageUnavailable, setSavedListStorageUnavailable] = useState(false)
+  const [savedListError, setSavedListError] = useState('')
+  const [savedListAttempt, setSavedListAttempt] = useState(0)
+  const savedListSeq = useRef(0)
 
   const refresh = () => {
     setLoading(true)
@@ -73,10 +93,79 @@ function DashboardHome({ active, onAddProduct, onShopFor }: { active: boolean; o
   }, [attempt, active])
 
   const visibleSections = preferences.dashboardSections.filter(section => section.visible)
+  const enabledSavedListIds = visibleSections
+    .map(section => parseSavedListSectionId(section.id))
+    .filter((id): id is string => id !== null)
+  const enabledSavedListKey = enabledSavedListIds.join(',')
 
-  function renderSection(id: DashboardSectionId) {
+  useEffect(() => {
+    if (!active) return
+    if (!enabledSavedListKey) {
+      savedListSeq.current += 1
+      setSavedListData(null)
+      setSavedListLoading(false)
+      setSavedListStorageUnavailable(false)
+      setSavedListError('')
+      return
+    }
+    const listIds = enabledSavedListKey.split(',')
+    const controller = new AbortController()
+    const requestId = ++savedListSeq.current
+    setSavedListLoading(true)
+    setSavedListStorageUnavailable(false)
+    setSavedListError('')
+    getSavedListDashboard(listIds, controller.signal)
+      .then(result => {
+        if (controller.signal.aborted || requestId !== savedListSeq.current) return
+        setSavedListData(result)
+        setSavedListStorageUnavailable(false)
+        setSavedListError('')
+      })
+      .catch(failure => {
+        if (controller.signal.aborted || requestId !== savedListSeq.current) return
+        setSavedListData(null)
+        if (failure instanceof SavedListError && failure.code === 'storage_unavailable') {
+          setSavedListStorageUnavailable(true)
+          setSavedListError(failure.message)
+        } else {
+          setSavedListStorageUnavailable(false)
+          setSavedListError(
+            failure instanceof SavedListError
+              ? failure.message
+              : 'Saved-list dashboard data could not be loaded.',
+          )
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && requestId === savedListSeq.current) {
+          setSavedListLoading(false)
+        }
+      })
+    return () => controller.abort()
+  }, [active, attempt, savedListAttempt, savedListSyncKey, enabledSavedListKey])
+
+  const savedListById = new Map((savedListData?.lists ?? []).map(entry => [entry.id, entry]))
+  const missingSavedListIds = new Set(savedListData?.missing_list_ids ?? [])
+
+  function renderSection(section: DashboardSectionPref) {
+    const savedListId = parseSavedListSectionId(section.id)
+    if (savedListId) {
+      return (
+        <SavedListDashboardSection
+          key={section.id}
+          listId={savedListId}
+          mode={section.mode ?? 'all'}
+          entry={savedListById.get(savedListId) ?? null}
+          deleted={missingSavedListIds.has(savedListId)}
+          loading={savedListLoading}
+          storageUnavailable={savedListStorageUnavailable}
+          error={savedListError}
+          onRetry={() => setSavedListAttempt(n => n + 1)}
+        />
+      )
+    }
     if (!data) return null
-    switch (id) {
+    switch (section.id) {
       case 'dinner': {
         const nextPlanned = data.upcoming_meals
           .slice(1)
@@ -326,7 +415,7 @@ function DashboardHome({ active, onAddProduct, onShopFor }: { active: boolean; o
               </div>
             </section>
           ) : (
-            <div className="dashboard">{visibleSections.map(section => renderSection(section.id))}</div>
+            <div className="dashboard">{visibleSections.map(section => renderSection(section))}</div>
           )}
         </>
       )}
@@ -361,6 +450,7 @@ function AppShell() {
   const [productRevision, setProductRevision] = useState(0)
   const [recipeRevision, setRecipeRevision] = useState(0)
   const [savedListRevision, setSavedListRevision] = useState(0)
+  const [inventoryRevision, setInventoryRevision] = useState(0)
   const [inventoryHandoff, setInventoryHandoff] = useState<InventoryHandoff | null>(null)
   // The cooking ingredient sent to Inventory regains focus when its session is reopened.
   const [cookingFocus, setCookingFocus] = useState<{ route: string; productId: number; returned: boolean } | null>(null)
@@ -530,6 +620,7 @@ function AppShell() {
         <div className="screen" hidden={page !== '#'}>
           <DashboardHome
             active={page === '#'}
+            savedListSyncKey={savedListRevision + productRevision + inventoryRevision}
             onShopFor={(id, name, missing) => void handleLowStock(id, name, missing)}
             onAddProduct={() => {
               setNotice('')
@@ -557,6 +648,7 @@ function AppShell() {
             productRevision={productRevision}
             savedListRevision={savedListRevision}
             onProductCreated={() => setProductRevision(n => n + 1)}
+            onInventoryChanged={() => setInventoryRevision(n => n + 1)}
             prefill={inventoryHandoff}
             onPrefillHandled={() => setInventoryHandoff(null)}
             onShopFor={product => handleGroceryAction(product, '#inventory')}

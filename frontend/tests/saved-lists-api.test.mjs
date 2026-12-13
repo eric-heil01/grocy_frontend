@@ -4,6 +4,7 @@ import {
   addSavedListProduct,
   createSavedList,
   deleteSavedList,
+  getSavedListDashboard,
   getSavedListDetail,
   getSavedLists,
   normalizeSavedListName,
@@ -227,5 +228,58 @@ test('getSavedListDetail supports includeStock query option and validates stock 
   await assert.rejects(
     getSavedListDetail(LIST_ID, undefined, { includeStock: true }),
     error => error instanceof SavedListError && error.code === 'uncertain',
+  )
+})
+
+test('getSavedListDashboard sends deduplicated list_ids, validates responses, and maps storage_unavailable', async t => {
+  const SECOND_ID = '22222222-3333-4444-8555-666666666666'
+  const DELETED_ID = '33333333-4444-4555-8666-777777777777'
+  const calls = []
+  const payload = {
+    grocy_available: true,
+    stock_available: true,
+    lists: [
+      {
+        ...DETAIL,
+        stock_available: true,
+        attention_count: 1,
+        unavailable_count: 0,
+        items: [
+          { ...DETAIL.items[0], current_stock: 0, min_stock_amount: 1, stock_status: 'out_of_stock', needs_attention: true, is_aggregated_stock: false },
+          { ...DETAIL.items[1], current_stock: null, min_stock_amount: 0, stock_status: 'inactive', needs_attention: null, is_aggregated_stock: null },
+        ],
+      },
+    ],
+    missing_list_ids: [DELETED_ID],
+  }
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, options])
+    return Response.json(payload)
+  })
+
+  const controller = new AbortController()
+  const loaded = await getSavedListDashboard([LIST_ID, SECOND_ID, LIST_ID.toUpperCase()], controller.signal)
+  assert.equal(calls[0][0], `/api/saved-lists/dashboard?list_ids=${LIST_ID}&list_ids=${SECOND_ID}`)
+  assert.equal(calls[0][1].signal, controller.signal)
+  assert.equal(loaded.lists[0].attention_count, 1)
+  assert.deepEqual(loaded.missing_list_ids, [DELETED_ID])
+
+  // Rejects invalid/empty/oversized client arguments without fetching.
+  const countBefore = fetchMock.mock.callCount()
+  await assert.rejects(getSavedListDashboard([]), error => error instanceof SavedListError && error.code === 'validation')
+  await assert.rejects(getSavedListDashboard(['not-a-uuid']), error => error instanceof SavedListError && error.code === 'validation')
+  assert.equal(fetchMock.mock.callCount(), countBefore)
+
+  // Rejects malformed dashboard payload.
+  fetchMock.mock.mockImplementation(async () => Response.json({ ...payload, missing_list_ids: ['bad'] }))
+  await assert.rejects(getSavedListDashboard([LIST_ID]), error => error instanceof SavedListError && error.code === 'uncertain')
+
+  // Maps 503 storage_unavailable cleanly.
+  fetchMock.mock.mockImplementation(async () =>
+    Response.json({ detail: { code: 'storage_unavailable', message: 'secret' } }, { status: 503 }),
+  )
+  await assert.rejects(
+    getSavedListDashboard([LIST_ID]),
+    error => error instanceof SavedListError && error.code === 'storage_unavailable',
   )
 })

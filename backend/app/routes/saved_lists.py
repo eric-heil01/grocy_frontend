@@ -5,8 +5,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 from app.saved_list_models import (
+    MAX_DASHBOARD_LISTS,
     MAX_SAFE_INT,
     SavedListCreate,
+    SavedListDashboardResponse,
     SavedListDeleteResult,
     SavedListDetail,
     SavedListProductAdd,
@@ -48,6 +50,14 @@ async def list_saved_lists(service: Service):
 @router.post("", response_model=SavedListSummary, status_code=201)
 async def create_saved_list(entry: SavedListCreate, service: Service):
     return await service.create(entry.name)
+
+
+@router.get("/dashboard", response_model=SavedListDashboardResponse)
+async def get_saved_lists_dashboard(
+    list_ids: Annotated[list[UUID], Query(min_length=1, max_length=MAX_DASHBOARD_LISTS)],
+    service: Service,
+):
+    return await service.dashboard([str(uid) for uid in list_ids])
 
 
 @router.get("/{list_id}", response_model=SavedListDetail)

@@ -269,3 +269,56 @@ export function reconcileInventoryMember(
       : null,
   }
 }
+
+export interface DashboardAssessmentItem {
+  status: ProductAvailabilityStatus
+  stock_status?: StockStatus | null
+  needs_attention?: boolean | null
+}
+
+export interface SavedListDashboardPartition<T extends DashboardAssessmentItem> {
+  attentionItems: T[]
+  unassessedCount: number
+  inactiveOrMissingCount: number
+  confirmedInStockCount: number
+}
+
+export function authoritativeStockStatus(item: DashboardAssessmentItem): StockStatus {
+  if (item.stock_status) return item.stock_status
+  if (item.status === 'missing') return 'missing'
+  if (item.status === 'inactive') return 'inactive'
+  return 'unavailable'
+}
+
+/**
+ * Partitions saved-list members strictly from the authoritative backend
+ * assessment while preserving membership order.
+ */
+export function partitionSavedListDashboardItems<T extends DashboardAssessmentItem>(
+  items: T[],
+): SavedListDashboardPartition<T> {
+  const attentionItems: T[] = []
+  let unassessedCount = 0
+  let inactiveOrMissingCount = 0
+  let confirmedInStockCount = 0
+
+  for (const item of items) {
+    const status = authoritativeStockStatus(item)
+    if (item.needs_attention === true) {
+      attentionItems.push(item)
+    } else if (status === 'in_stock') {
+      confirmedInStockCount += 1
+    } else if (status === 'inactive' || status === 'missing') {
+      inactiveOrMissingCount += 1
+    } else {
+      unassessedCount += 1
+    }
+  }
+
+  return {
+    attentionItems,
+    unassessedCount,
+    inactiveOrMissingCount,
+    confirmedInStockCount,
+  }
+}

@@ -5,7 +5,9 @@ import {
   loadPreferences,
   normalizeDashboardSections,
   normalizePreferences,
+  parseSavedListSectionId,
   resolveEffectiveAppearance,
+  savedListSectionId,
   savePreferences,
   STORAGE_KEY,
 } from '../src/theme/preferences.ts'
@@ -80,4 +82,24 @@ test('loadPreferences and savePreferences round-trip safely through storage with
 
   store.set(STORAGE_KEY, '{not-valid-json')
   assert.deepEqual(loadPreferences(mockStorage), DEFAULT_PREFERENCES)
+})
+
+test('normalizeDashboardSections supports saved-list:<uuid> sections while keeping them disabled by default', () => {
+  const listA = '11111111-2222-4333-8444-555555555555'
+  const listB = '22222222-3333-4444-8555-666666666666'
+  assert.equal(DEFAULT_PREFERENCES.dashboardSections.some(s => parseSavedListSectionId(s.id) !== null), false)
+
+  const sections = normalizeDashboardSections([
+    { id: 'dinner', visible: true },
+    { id: savedListSectionId(listA), visible: true, mode: 'attention' },
+    { id: `saved-list:${listA.toUpperCase()}`, visible: false, mode: 'all' }, // duplicate
+    { id: savedListSectionId(listB), visible: true, mode: 'invalid-mode' },
+    { id: 'saved-list:not-a-uuid', visible: true, mode: 'all' },
+  ])
+
+  const savedEntries = sections.filter(s => parseSavedListSectionId(s.id) !== null)
+  assert.deepEqual(savedEntries, [
+    { id: `saved-list:${listA}`, visible: true, mode: 'attention' },
+    { id: `saved-list:${listB}`, visible: true, mode: 'all' },
+  ])
 })

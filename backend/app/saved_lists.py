@@ -1,6 +1,7 @@
 """Transactional SQLite persistence and read-only Grocy hydration for saved lists."""
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 from typing import NoReturn
@@ -22,7 +23,10 @@ from app.database import (
 from app.dependencies import grocy_config
 from app.grocy_client import GrocyClient, GrocyUnavailable
 from app.saved_list_models import (
+    MAX_DASHBOARD_LISTS,
     MAX_SAFE_INT,
+    SavedListDashboardEntry,
+    SavedListDashboardResponse,
     SavedListDeleteResult,
     SavedListDetail,
     SavedListProduct,
@@ -215,6 +219,80 @@ class SavedListStore:
             updated_at=updated_at,
         )
         return summary, memberships
+
+    def get_many_raw(
+        self, list_ids: list[str]
+    ) -> tuple[list[tuple[SavedListSummary, list[tuple[int, int, str]]]], list[str]]:
+        unique_ids = list(dict.fromkeys(list_ids))
+        if not unique_ids or len(unique_ids) > MAX_DASHBOARD_LISTS:
+            fail("validation", "Request between 1 and 25 saved lists.", 422)
+        placeholders = ", ".join("?" for _ in unique_ids)
+        try:
+            with open_connection(self.path) as conn:
+                ensure_ready(conn)
+                with read_transaction(conn):
+                    list_rows = conn.execute(
+                        f"""
+                        SELECT id, name, revision, created_at, updated_at
+                        FROM saved_lists
+                        WHERE id IN ({placeholders})
+                        """,
+                        unique_ids,
+                    ).fetchall()
+                    found_rows: dict[str, tuple[str, str, int, str, str]] = {}
+                    for row in list_rows:
+                        validated = _validate_stored_list_row(row)
+                        found_rows[validated[0]] = validated
+
+                    members_by_list: dict[str, list[tuple[int, int, str]]] = {
+                        uid: [] for uid in found_rows
+                    }
+                    if found_rows:
+                        found_ids = list(found_rows)
+                        member_placeholders = ", ".join("?" for _ in found_ids)
+                        member_rows = conn.execute(
+                            f"""
+                            SELECT list_id, grocy_product_id, display_position, added_at
+                            FROM saved_list_products
+                            WHERE list_id IN ({member_placeholders})
+                            ORDER BY list_id ASC, display_position ASC, grocy_product_id ASC
+                            """,
+                            found_ids,
+                        ).fetchall()
+                        for item in member_rows:
+                            members_by_list[str(item["list_id"])].append(
+                                (
+                                    int(item["grocy_product_id"]),
+                                    int(item["display_position"]),
+                                    str(item["added_at"]),
+                                )
+                            )
+        except (DatabaseError, HTTPException):
+            raise
+        except sqlite3.Error as exc:
+            raise DatabaseError("Could not read saved lists.") from exc
+
+        found_entries: list[tuple[SavedListSummary, list[tuple[int, int, str]]]] = []
+        missing_ids: list[str] = []
+        for requested_id in unique_ids:
+            row_tuple = found_rows.get(requested_id)
+            if row_tuple is None:
+                missing_ids.append(requested_id)
+                continue
+            uid, name, revision, created_at, updated_at = row_tuple
+            memberships = members_by_list[uid]
+            product_ids = [pid for pid, _, _ in memberships]
+            summary = SavedListSummary(
+                id=uid,
+                name=name,
+                revision=revision,
+                product_ids=product_ids,
+                item_count=len(product_ids),
+                created_at=created_at,
+                updated_at=updated_at,
+            )
+            found_entries.append((summary, memberships))
+        return found_entries, missing_ids
 
     def create(self, name: str) -> SavedListSummary:
         list_id = str(uuid.uuid4())
@@ -456,6 +534,16 @@ class SavedListStore:
             raise DatabaseError("Could not reorder saved list.") from exc
 
 
+@dataclass(frozen=True)
+class _HydrationContext:
+    grocy_available: bool
+    stock_available: bool | None
+    products_by_id: dict[int, dict]
+    units: dict[int, str]
+    locations: dict[int, str]
+    stock_totals: dict[int, ResolvedStock]
+
+
 class SavedListService:
     """Async facade coordinating SQLite metadata persistence and read-only Grocy lookups."""
 
@@ -543,20 +631,9 @@ class SavedListService:
         store = self._store()
         return await self._run_write(store.create, name)
 
-    async def detail(self, list_id: str, *, include_stock: bool = False) -> SavedListDetail:
-        store = self._store()
-        summary, memberships = await self._run_read(store.get_raw, list_id)
-        if not memberships:
-            return SavedListDetail(
-                **summary.model_dump(),
-                grocy_available=True,
-                stock_available=True if include_stock else None,
-                items=[],
-            )
-
+    async def _load_hydration_context(self, *, include_stock: bool) -> _HydrationContext:
         stock_available: bool | None = False if include_stock else None
         stock_totals: dict[int, ResolvedStock] = {}
-
         try:
             async with self._grocy_client() as client:
                 raw_products, raw_units, raw_locations = await asyncio.gather(
@@ -592,94 +669,176 @@ class SavedListService:
                     except (HTTPException, GrocyUnavailable, ValueError, TypeError, KeyError):
                         stock_available = False
         except (HTTPException, GrocyUnavailable, ValueError, TypeError, KeyError):
-            return SavedListDetail(
-                **summary.model_dump(),
+            return _HydrationContext(
                 grocy_available=False,
                 stock_available=False if include_stock else None,
-                items=[
-                    SavedListProduct(
-                        grocy_product_id=pid,
-                        display_position=pos,
-                        added_at=added_at,
-                        status="unavailable",
-                        stock_status="unavailable" if include_stock else None,
-                        needs_attention=None,
-                    )
-                    for pid, pos, added_at in memberships
-                ],
+                products_by_id={},
+                units={},
+                locations={},
+                stock_totals={},
             )
 
-        items: list[SavedListProduct] = []
-        for pid, pos, added_at in memberships:
-            product = products_by_id.get(pid)
-            if product is None:
-                items.append(
-                    SavedListProduct(
-                        grocy_product_id=pid,
-                        display_position=pos,
-                        added_at=added_at,
-                        status="missing",
-                        stock_status="missing" if include_stock else None,
-                        needs_attention=None,
-                    )
-                )
-                continue
-            try:
-                active = done_flag(product.get("active", 1))
-            except ValueError:
-                items.append(
-                    SavedListProduct(
-                        grocy_product_id=pid,
-                        display_position=pos,
-                        added_at=added_at,
-                        status="unavailable",
-                        stock_status="unavailable" if include_stock else None,
-                        needs_attention=None,
-                    )
-                )
-                continue
-            unit_id = _safe_positive_id(product.get("qu_id_stock"))
-            location_id = _safe_positive_id(product.get("location_id"))
-            product_status = "active" if active else "inactive"
-            stock_fields: dict[str, object] = {}
-            if include_stock:
-                # Never fabricate a minimum of 0 when min_stock_amount is missing or malformed.
-                min_stock = parse_nonnegative_decimal(product.get("min_stock_amount"))
-                resolved = stock_totals.get(pid) if stock_available else None
-                current_stock = resolved.amount if resolved is not None else None
-                is_aggregated = resolved.is_aggregated if resolved is not None and current_stock is not None and active else None
-                status_val, attention = classify_stock_status(
-                    product_status=product_status,
-                    current_stock=current_stock,
-                    min_stock_amount=min_stock,
-                )
-                stock_fields = {
+        return _HydrationContext(
+            grocy_available=True,
+            stock_available=stock_available,
+            products_by_id=products_by_id,
+            units=units,
+            locations=locations,
+            stock_totals=stock_totals,
+        )
+
+    @staticmethod
+    def _hydrate_product_fields(
+        pid: int,
+        ctx: _HydrationContext,
+        *,
+        include_stock: bool,
+    ) -> dict[str, object]:
+        if not ctx.grocy_available:
+            return {
+                "status": "unavailable",
+                "stock_status": "unavailable" if include_stock else None,
+                "needs_attention": None,
+            }
+        product = ctx.products_by_id.get(pid)
+        if product is None:
+            return {
+                "status": "missing",
+                "stock_status": "missing" if include_stock else None,
+                "needs_attention": None,
+            }
+        try:
+            active = done_flag(product.get("active", 1))
+        except ValueError:
+            return {
+                "status": "unavailable",
+                "stock_status": "unavailable" if include_stock else None,
+                "needs_attention": None,
+            }
+        unit_id = _safe_positive_id(product.get("qu_id_stock"))
+        location_id = _safe_positive_id(product.get("location_id"))
+        product_status = "active" if active else "inactive"
+        fields: dict[str, object] = {
+            "status": product_status,
+            "name": product["name"],
+            "unit_id": unit_id,
+            "unit_name": ctx.units.get(unit_id) if unit_id is not None else None,
+            "location_id": location_id,
+            "location_name": ctx.locations.get(location_id) if location_id is not None else None,
+            "active": active,
+        }
+        if include_stock:
+            # Never fabricate a minimum of 0 when min_stock_amount is missing or malformed.
+            min_stock = parse_nonnegative_decimal(product.get("min_stock_amount"))
+            resolved = ctx.stock_totals.get(pid) if ctx.stock_available else None
+            current_stock = resolved.amount if resolved is not None else None
+            is_aggregated = (
+                resolved.is_aggregated
+                if resolved is not None and current_stock is not None and active
+                else None
+            )
+            status_val, attention = classify_stock_status(
+                product_status=product_status,
+                current_stock=current_stock,
+                min_stock_amount=min_stock,
+            )
+            fields.update(
+                {
                     "current_stock": float(current_stock) if current_stock is not None and active else None,
                     "min_stock_amount": float(min_stock) if min_stock is not None else None,
                     "stock_status": status_val,
                     "needs_attention": attention,
                     "is_aggregated_stock": is_aggregated,
                 }
-            items.append(
-                SavedListProduct(
-                    grocy_product_id=pid,
-                    display_position=pos,
-                    added_at=added_at,
-                    status=product_status,
-                    name=product["name"],
-                    unit_id=unit_id,
-                    unit_name=units.get(unit_id) if unit_id is not None else None,
-                    location_id=location_id,
-                    location_name=locations.get(location_id) if location_id is not None else None,
-                    active=active,
-                    **stock_fields,
-                )
             )
+        return fields
+
+    async def detail(self, list_id: str, *, include_stock: bool = False) -> SavedListDetail:
+        store = self._store()
+        summary, memberships = await self._run_read(store.get_raw, list_id)
+        if not memberships:
+            return SavedListDetail(
+                **summary.model_dump(),
+                grocy_available=True,
+                stock_available=True if include_stock else None,
+                items=[],
+            )
+
+        ctx = await self._load_hydration_context(include_stock=include_stock)
+        items = [
+            SavedListProduct(
+                grocy_product_id=pid,
+                display_position=pos,
+                added_at=added_at,
+                **self._hydrate_product_fields(pid, ctx, include_stock=include_stock),
+            )
+            for pid, pos, added_at in memberships
+        ]
         return SavedListDetail(
             **summary.model_dump(),
-            grocy_available=True,
-            stock_available=stock_available,
+            grocy_available=ctx.grocy_available,
+            stock_available=ctx.stock_available,
             items=items,
+        )
+
+    async def dashboard(self, list_ids: list[str]) -> SavedListDashboardResponse:
+        store = self._store()
+        found_entries, missing_ids = await self._run_read(store.get_many_raw, list_ids)
+        has_members = any(bool(memberships) for _, memberships in found_entries)
+        if not has_members:
+            return SavedListDashboardResponse(
+                grocy_available=True,
+                stock_available=True,
+                lists=[
+                    SavedListDashboardEntry(
+                        **summary.model_dump(),
+                        grocy_available=True,
+                        stock_available=True,
+                        items=[],
+                        attention_count=0,
+                        unavailable_count=0,
+                    )
+                    for summary, _ in found_entries
+                ],
+                missing_list_ids=missing_ids,
+            )
+
+        ctx = await self._load_hydration_context(include_stock=True)
+        # Assess each unique Grocy product once and reuse across overlapping lists.
+        assessed_cache: dict[int, dict[str, object]] = {}
+        entries: list[SavedListDashboardEntry] = []
+        for summary, memberships in found_entries:
+            items: list[SavedListProduct] = []
+            for pid, pos, added_at in memberships:
+                base = assessed_cache.get(pid)
+                if base is None:
+                    base = self._hydrate_product_fields(pid, ctx, include_stock=True)
+                    assessed_cache[pid] = base
+                items.append(
+                    SavedListProduct(
+                        grocy_product_id=pid,
+                        display_position=pos,
+                        added_at=added_at,
+                        **base,
+                    )
+                )
+            attention_count = sum(1 for item in items if item.needs_attention is True)
+            unavailable_count = sum(1 for item in items if item.stock_status == "unavailable")
+            entries.append(
+                SavedListDashboardEntry(
+                    **summary.model_dump(),
+                    grocy_available=ctx.grocy_available,
+                    stock_available=bool(ctx.stock_available),
+                    items=items,
+                    attention_count=attention_count,
+                    unavailable_count=unavailable_count,
+                )
+            )
+        return SavedListDashboardResponse(
+            grocy_available=ctx.grocy_available,
+            stock_available=bool(ctx.stock_available),
+            lists=entries,
+            missing_list_ids=missing_ids,
         )
 
     async def rename(self, list_id: str, name: str, expected_revision: int) -> SavedListSummary:

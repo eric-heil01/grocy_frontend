@@ -5,11 +5,34 @@ export type AppearanceMode = 'light' | 'dark' | 'system'
 export type TextSize = 'standard' | 'large' | 'larger'
 export type Density = 'comfortable' | 'compact'
 export type LandingRoute = '#' | '#groceries' | '#inventory' | '#meals' | '#products'
-export type DashboardSectionId = 'dinner' | 'groceries' | 'week' | 'lowstock' | 'actions'
+export type BuiltInDashboardSectionId = 'dinner' | 'groceries' | 'week' | 'lowstock' | 'actions'
+export type SavedListDashboardSectionId = `saved-list:${string}`
+export type DashboardSectionId = BuiltInDashboardSectionId | SavedListDashboardSectionId
+export type SavedListDisplayMode = 'all' | 'attention'
+
+export const SAVED_LIST_SECTION_PREFIX = 'saved-list:'
+export const MAX_SAVED_LIST_DASHBOARD_SECTIONS = 25
+
+const SAVED_LIST_SECTION_RE =
+  /^saved-list:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 
 export interface DashboardSectionPref {
   id: DashboardSectionId
   visible: boolean
+  mode?: SavedListDisplayMode
+}
+
+export function savedListSectionId(listId: string): SavedListDashboardSectionId {
+  return `${SAVED_LIST_SECTION_PREFIX}${listId.toLowerCase()}`
+}
+
+export function parseSavedListSectionId(id: string): string | null {
+  const match = SAVED_LIST_SECTION_RE.exec(id)
+  return match ? match[1].toLowerCase() : null
+}
+
+export function isBuiltInDashboardSectionId(id: string): id is BuiltInDashboardSectionId {
+  return VALID_SECTIONS.includes(id as BuiltInDashboardSectionId)
 }
 
 export interface UserPreferences {
@@ -48,18 +71,42 @@ const VALID_APPEARANCES: AppearanceMode[] = ['light', 'dark', 'system']
 const VALID_TEXT_SIZES: TextSize[] = ['standard', 'large', 'larger']
 const VALID_DENSITIES: Density[] = ['comfortable', 'compact']
 const VALID_LANDINGS: LandingRoute[] = ['#', '#groceries', '#inventory', '#meals', '#products']
-const VALID_SECTIONS: DashboardSectionId[] = ['dinner', 'groceries', 'week', 'lowstock', 'actions']
+const VALID_SECTIONS: BuiltInDashboardSectionId[] = ['dinner', 'groceries', 'week', 'lowstock', 'actions']
+const VALID_SAVED_LIST_MODES: SavedListDisplayMode[] = ['all', 'attention']
 
 export function normalizeDashboardSections(input: unknown): DashboardSectionPref[] {
-  const seen = new Set<DashboardSectionId>()
+  const seen = new Set<string>()
   const result: DashboardSectionPref[] = []
+  let savedListCount = 0
   if (Array.isArray(input)) {
     for (const item of input) {
       if (item && typeof item === 'object' && 'id' in item) {
-        const id = (item as { id: unknown }).id
-        if (typeof id === 'string' && VALID_SECTIONS.includes(id as DashboardSectionId) && !seen.has(id as DashboardSectionId)) {
-          seen.add(id as DashboardSectionId)
-          result.push({ id: id as DashboardSectionId, visible: Boolean((item as { visible?: unknown }).visible ?? true) })
+        const rawId = (item as { id: unknown }).id
+        if (typeof rawId !== 'string') continue
+        if (VALID_SECTIONS.includes(rawId as BuiltInDashboardSectionId) && !seen.has(rawId)) {
+          seen.add(rawId)
+          result.push({
+            id: rawId as BuiltInDashboardSectionId,
+            visible: Boolean((item as { visible?: unknown }).visible ?? true),
+          })
+          continue
+        }
+        const savedListUuid = parseSavedListSectionId(rawId)
+        if (savedListUuid && savedListCount < MAX_SAVED_LIST_DASHBOARD_SECTIONS) {
+          const canonicalId = savedListSectionId(savedListUuid)
+          if (!seen.has(canonicalId)) {
+            seen.add(canonicalId)
+            savedListCount += 1
+            const rawMode = (item as { mode?: unknown }).mode
+            const mode: SavedListDisplayMode = VALID_SAVED_LIST_MODES.includes(rawMode as SavedListDisplayMode)
+              ? (rawMode as SavedListDisplayMode)
+              : 'all'
+            result.push({
+              id: canonicalId,
+              visible: Boolean((item as { visible?: unknown }).visible ?? true),
+              mode,
+            })
+          }
         }
       }
     }

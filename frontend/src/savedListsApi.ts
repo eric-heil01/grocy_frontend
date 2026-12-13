@@ -36,6 +36,20 @@ export interface SavedListDetail extends SavedListSummary {
   items: SavedListProduct[]
 }
 
+export interface SavedListDashboardEntry extends SavedListDetail {
+  attention_count: number
+  unavailable_count: number
+}
+
+export interface SavedListDashboardResponse {
+  grocy_available: boolean
+  stock_available: boolean
+  lists: SavedListDashboardEntry[]
+  missing_list_ids: string[]
+}
+
+export const MAX_DASHBOARD_LISTS = 25
+
 export interface SavedListDeleteResult {
   ok: boolean
   id: string
@@ -156,6 +170,29 @@ function isSavedListDetail(value: unknown): value is SavedListDetail {
     Array.isArray(record.items) &&
     record.items.every(isSavedListProduct) &&
     record.items.length === value.item_count
+  )
+}
+
+function isSavedListDashboardEntry(value: unknown): value is SavedListDashboardEntry {
+  if (!isSavedListDetail(value)) return false
+  const record = value as unknown as Record<string, unknown>
+  return (
+    typeof record.stock_available === 'boolean' &&
+    isNonNegativeSafeInt(record.attention_count) &&
+    isNonNegativeSafeInt(record.unavailable_count)
+  )
+}
+
+function isSavedListDashboardResponse(value: unknown): value is SavedListDashboardResponse {
+  if (!value || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.grocy_available === 'boolean' &&
+    typeof record.stock_available === 'boolean' &&
+    Array.isArray(record.lists) &&
+    record.lists.every(isSavedListDashboardEntry) &&
+    Array.isArray(record.missing_list_ids) &&
+    record.missing_list_ids.every(isUuid)
   )
 }
 
@@ -385,5 +422,25 @@ export function reorderSavedListProducts(
     { method: 'PUT', body: JSON.stringify({ product_ids: productIds, expected_revision: expectedRevision }) },
     true,
     isSavedListSummary,
+  )
+}
+
+export function getSavedListDashboard(
+  listIds: string[],
+  signal?: AbortSignal,
+): Promise<SavedListDashboardResponse> {
+  const uniqueIds = [...new Set(listIds.map(id => id.toLowerCase()))]
+  if (uniqueIds.length === 0 || uniqueIds.length > MAX_DASHBOARD_LISTS || !uniqueIds.every(isUuid)) {
+    throw new SavedListError('Invalid saved-list dashboard request.', 'validation', false)
+  }
+  const params = new URLSearchParams()
+  for (const id of uniqueIds) {
+    params.append('list_ids', id)
+  }
+  return sendRequest(
+    `/dashboard?${params.toString()}`,
+    { signal },
+    false,
+    isSavedListDashboardResponse,
   )
 }

@@ -798,3 +798,98 @@ class SavedListTests(unittest.TestCase):
         parent_unavail = next(item for item in mismatched["items"] if item["grocy_product_id"] == 13)
         self.assertEqual((parent_unavail["current_stock"], parent_unavail["stock_status"]), (None, "unavailable"))
         self.assert_no_grocy_writes()
+
+    def test_dashboard_bulk_endpoint_single_hydration_overlap_order_and_missing_lists(self):
+        first = self.create_list("Morning")
+        second = self.create_list("Essentials")
+        empty = self.create_list("Empty list")
+        deleted_id = str(uuid.uuid4())
+
+        # Morning: [10 (Milk), 11 (Tea)]; Essentials: [11 (Tea), 10 (Milk)] (overlapping in opposite order).
+        self.assertEqual(self.client.post(f"/api/saved-lists/{first['id']}/products", json={"grocy_product_id": 10}).status_code, 201)
+        self.assertEqual(self.client.post(f"/api/saved-lists/{first['id']}/products", json={"grocy_product_id": 11}).status_code, 201)
+        self.assertEqual(self.client.post(f"/api/saved-lists/{second['id']}/products", json={"grocy_product_id": 11}).status_code, 201)
+        self.assertEqual(self.client.post(f"/api/saved-lists/{second['id']}/products", json={"grocy_product_id": 10}).status_code, 201)
+
+        # Unknown minimum on Milk -> current_stock preserved (3.0) with unavailable status; Tea -> out_of_stock (0).
+        self.fixture.products[0].pop("min_stock_amount", None)
+        self.fixture.requests.clear()
+
+        res = self.client.get(
+            "/api/saved-lists/dashboard",
+            params=[
+                ("list_ids", first["id"]),
+                ("list_ids", second["id"]),
+                ("list_ids", empty["id"]),
+                ("list_ids", deleted_id),
+                ("list_ids", first["id"]),  # duplicate ID deduplicated cleanly
+            ],
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.headers.get("cache-control"), "no-store")
+        body = res.json()
+        self.assertTrue(body["grocy_available"])
+        self.assertTrue(body["stock_available"])
+        self.assertEqual(body["missing_list_ids"], [deleted_id])
+        self.assertEqual([entry["id"] for entry in body["lists"]], [first["id"], second["id"], empty["id"]])
+
+        # Membership order preserved independently per list despite shared assessment cache.
+        self.assertEqual([item["grocy_product_id"] for item in body["lists"][0]["items"]], [10, 11])
+        self.assertEqual([item["grocy_product_id"] for item in body["lists"][1]["items"]], [11, 10])
+        self.assertEqual(body["lists"][0]["attention_count"], 1)
+        self.assertEqual(body["lists"][0]["unavailable_count"], 1)
+        self.assertEqual(body["lists"][1]["attention_count"], 1)
+        self.assertEqual(body["lists"][1]["unavailable_count"], 1)
+        self.assertEqual((body["lists"][2]["item_count"], body["lists"][2]["attention_count"], body["lists"][2]["unavailable_count"]), (0, 0, 0))
+
+        # Single Grocy hydration pass across all 3 lists (no per-list or per-product calls).
+        paths = [path for _, path, _ in self.fixture.requests]
+        for expected_path in ("objects/products", "objects/quantity_units", "objects/locations", "system/config", "stock", "objects/stock"):
+            self.assertEqual(paths.count(expected_path), 1, f"Expected single fetch of {expected_path}, got {paths}")
+        self.assert_no_grocy_writes()
+
+        # Requesting only empty/deleted lists skips Grocy calls completely.
+        self.fixture.requests.clear()
+        empty_only = self.client.get(
+            "/api/saved-lists/dashboard",
+            params=[("list_ids", empty["id"]), ("list_ids", deleted_id)],
+        )
+        self.assertEqual(empty_only.status_code, 200)
+        self.assertEqual(self.fixture.requests, [])
+
+    def test_dashboard_bulk_validation_and_failure_isolation(self):
+        created = self.create_list("Isolated")
+        self.assertEqual(self.client.post(f"/api/saved-lists/{created['id']}/products", json={"grocy_product_id": 10}).status_code, 201)
+
+        # Invalid UUID, empty list_ids, and > 25 list_ids rejected with 422 + no-store.
+        bad_uuid = self.client.get("/api/saved-lists/dashboard", params=[("list_ids", "not-a-uuid")])
+        self.assertEqual(bad_uuid.status_code, 422)
+        self.assertEqual(bad_uuid.headers.get("cache-control"), "no-store")
+        self.assertEqual(self.client.get("/api/saved-lists/dashboard").status_code, 422)
+        too_many = self.client.get(
+            "/api/saved-lists/dashboard",
+            params=[("list_ids", str(uuid.uuid4())) for _ in range(26)],
+        )
+        self.assertEqual(too_many.status_code, 422)
+
+        # Grocy failure returns degraded 200 without fabricating zero stock.
+        self.fixture.failure = 502
+        degraded = self.client.get("/api/saved-lists/dashboard", params=[("list_ids", created["id"])])
+        self.assertEqual(degraded.status_code, 200)
+        degraded_body = degraded.json()
+        self.assertFalse(degraded_body["grocy_available"])
+        self.assertFalse(degraded_body["stock_available"])
+        self.assertEqual(degraded_body["lists"][0]["attention_count"], 0)
+        self.assertEqual(degraded_body["lists"][0]["unavailable_count"], 1)
+        self.assertIsNone(degraded_body["lists"][0]["items"][0]["current_stock"])
+        self.fixture.failure = None
+
+        # Storage failure returns 503 storage_unavailable without breaking /api/dashboard.
+        self.app.state.db_path = Path(self.tmpdir.name)  # directory path cannot be opened as SQLite DB
+        broken = self.client.get("/api/saved-lists/dashboard", params=[("list_ids", created["id"])])
+        self.assertEqual(broken.status_code, 503)
+        self.assertEqual(broken.headers.get("cache-control"), "no-store")
+        self.assertEqual(broken.json()["detail"]["code"], "storage_unavailable")
+        dash = self.client.get("/api/dashboard")
+        self.assertEqual(dash.status_code, 200)
+        self.assert_no_grocy_writes()

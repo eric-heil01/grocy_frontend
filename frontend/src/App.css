@@ -300,6 +300,63 @@ main {
   overflow-wrap: anywhere;
 }
 
+.panel-bar-title {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.saved-list-dash-summary {
+  margin: 0 0 10px;
+}
+
+.saved-list-dash-notice,
+.saved-list-dash-note {
+  font-size: 0.88rem;
+  margin: 8px 0 0;
+}
+
+.saved-list-dash-notice {
+  margin: 0 0 10px;
+}
+
+.saved-list-dash-items {
+  border-top: 1px solid var(--border-soft);
+}
+
+.saved-list-dash-row {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.saved-list-dash-row:last-child {
+  border-bottom: 0;
+}
+
+.saved-list-dash-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.saved-list-dash-item strong {
+  overflow-wrap: anywhere;
+}
+
+.saved-list-dash-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-left: auto;
+}
+
 .panel-foot-actions {
   margin-top: 16px;
 }

@@ -4,6 +4,7 @@ import unicodedata
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MAX_SAFE_INT = 9_007_199_254_740_991  # JavaScript Number.MAX_SAFE_INTEGER (2**53 - 1), fits SQLite INTEGER.
+MAX_DASHBOARD_LISTS = 25
 
 ListName = Annotated[str, Field(min_length=1, max_length=100)]
 ProductId = Annotated[int, Field(gt=0, le=MAX_SAFE_INT, strict=True)]
@@ -95,6 +96,18 @@ class SavedListDetail(SavedListSummary):
     grocy_available: bool
     stock_available: bool | None = None
     items: list[SavedListProduct]
+
+
+class SavedListDashboardEntry(SavedListDetail):
+    attention_count: int
+    unavailable_count: int
+
+
+class SavedListDashboardResponse(BaseModel):
+    grocy_available: bool
+    stock_available: bool
+    lists: list[SavedListDashboardEntry]
+    missing_list_ids: list[str]
 
 
 class SavedListDeleteResult(BaseModel):

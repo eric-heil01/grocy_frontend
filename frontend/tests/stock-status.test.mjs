@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   classifyStockStatus,
   isAttentionStatus,
+  partitionSavedListDashboardItems,
   reconcileInventoryMember,
   stockStatusLabel,
 } from '../src/stockStatus.ts'
@@ -194,4 +195,24 @@ test('reconcileInventoryMember enforces exact zero, unit_id consistency, unknown
   assert.equal(linkedWithOwn.isAggregated, true)
   assert.equal(linkedWithOwn.displayAmount, 5)
   assert.equal(linkedWithOwn.showOwnBatches, true)
+})
+
+test('partitionSavedListDashboardItems preserves order and separates unassessed and inactive/missing members', () => {
+  const items = [
+    { id: 1, status: 'active', stock_status: 'in_stock', needs_attention: false },
+    { id: 2, status: 'active', stock_status: 'out_of_stock', needs_attention: true },
+    { id: 3, status: 'active', stock_status: 'unavailable', needs_attention: null },
+    { id: 4, status: 'inactive', stock_status: 'inactive', needs_attention: null },
+    { id: 5, status: 'missing', stock_status: 'missing', needs_attention: null },
+    { id: 6, status: 'active', stock_status: 'running_low', needs_attention: true },
+    { id: 7, status: 'unavailable', stock_status: 'unavailable', needs_attention: null },
+  ]
+  const result = partitionSavedListDashboardItems(items)
+  assert.deepEqual(
+    result.attentionItems.map(item => item.id),
+    [2, 6],
+  )
+  assert.equal(result.confirmedInStockCount, 1)
+  assert.equal(result.unassessedCount, 2)
+  assert.equal(result.inactiveOrMissingCount, 2)
 })
