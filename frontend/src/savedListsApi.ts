@@ -50,6 +50,115 @@ export interface SavedListDashboardResponse {
 }
 
 export const MAX_DASHBOARD_LISTS = 25
+export const EXPORT_FORMAT = 'pantrybox.saved-lists'
+export const EXPORT_SCHEMA_VERSION = 1
+export const MAX_EXPORT_LISTS = 200
+export const MAX_IMPORT_BYTES = 524_288
+
+export interface ExportedSavedListItem {
+  position: number
+  grocy_product_id: number
+  product_name: string | null
+  stock_unit_id: number | null
+  stock_unit_name: string | null
+}
+
+export interface ExportedSavedList {
+  id: string
+  name: string
+  items: ExportedSavedListItem[]
+}
+
+export interface SavedListExportDocument {
+  format: string
+  schema_version: number
+  exported_at: string
+  grocy_metadata_complete: boolean
+  warnings: string[]
+  lists: ExportedSavedList[]
+}
+
+export type ImportMatchStatus =
+  | 'exact_match'
+  | 'name_unit_match'
+  | 'ambiguous'
+  | 'missing'
+  | 'inactive'
+  | 'grocy_unavailable'
+
+export type ImportConflictStatus = 'none' | 'id_conflict' | 'name_conflict' | 'id_and_name_conflict'
+export type ImportListAction = 'create' | 'create_copy' | 'skip'
+export type ImportItemAction = 'map' | 'skip'
+
+export interface ProductMatchCandidate {
+  product_id: number
+  name: string
+  unit_id: number | null
+  unit_name: string | null
+  active: boolean
+}
+
+export interface ImportPreviewItem {
+  source_position: number
+  source_grocy_product_id: number
+  source_product_name: string | null
+  source_stock_unit_id: number | null
+  source_stock_unit_name: string | null
+  match_status: ImportMatchStatus
+  proposed_product_id: number | null
+  proposed_product_name: string | null
+  proposed_unit_id: number | null
+  proposed_unit_name: string | null
+  requires_manual_resolution: boolean
+  note: string
+  candidates: ProductMatchCandidate[]
+}
+
+export interface ImportPreviewList {
+  source_id: string
+  source_name: string
+  conflict_status: ImportConflictStatus
+  existing_list_id: string | null
+  existing_list_name: string | null
+  suggested_action: ImportListAction
+  suggested_name: string
+  items: ImportPreviewItem[]
+}
+
+export interface SavedListImportPreview {
+  format: string
+  schema_version: number
+  exported_at: string
+  grocy_available: boolean
+  preview_fingerprint: string
+  warnings: string[]
+  lists: ImportPreviewList[]
+}
+
+export interface ImportPlanItem {
+  source_position: number
+  source_grocy_product_id: number
+  action: ImportItemAction
+  destination_product_id: number | null
+}
+
+export interface ImportPlanList {
+  source_id: string
+  action: ImportListAction
+  target_name: string
+  items: ImportPlanItem[]
+}
+
+export interface SavedListImportConfirmRequest {
+  preview_fingerprint: string
+  lists: ImportPlanList[]
+}
+
+export interface SavedListImportResult {
+  created_lists: SavedListSummary[]
+  skipped_list_count: number
+  skipped_item_count: number
+}
 
 export interface SavedListDeleteResult {
   ok: boolean
@@ -60,6 +169,12 @@ export type SavedListErrorCode =
   | 'validation'
   | 'duplicate'
   | 'stale'
+  | 'stale_preview'
+  | 'conflict'
+  | 'duplicate_in_import'
+  | 'duplicate_destination_product'
+  | 'nothing_to_import'
+  | 'payload_too_large'
   | 'not_found'
   | 'product_not_found'
   | 'membership_not_found'
@@ -285,6 +400,34 @@ async function mapError(
         false,
       )
     }
+    if (code === 'stale_preview') {
+      throw new SavedListError(
+        'Household saved lists or Grocy products changed since preview. Refresh the preview and review again before confirming.',
+        'stale_preview',
+        false,
+      )
+    }
+    if (code === 'conflict') {
+      throw new SavedListError(
+        'One or more imported lists conflict with an existing saved list name or identifier. Rename as a copy or skip them.',
+        'conflict',
+        false,
+      )
+    }
+    if (code === 'duplicate_in_import') {
+      throw new SavedListError(
+        'Two imported lists cannot share the same name. Give each list a distinct name before confirming.',
+        'duplicate_in_import',
+        false,
+      )
+    }
+  }
+  if (response.status === 413 && code === 'payload_too_large') {
+    throw new SavedListError(
+      'This import file exceeds the 512 KiB size limit.',
+      'payload_too_large',
+      false,
+    )
   }
   if (response.status === 404) {
     if (code === 'product_not_found') {
@@ -311,7 +454,17 @@ async function mapError(
     if (code === 'inactive_product') {
       throw new SavedListError('Inactive products cannot be added to a saved list.', 'inactive_product', false)
     }
-    throw new SavedListError('Check the saved-list name, selected product, or item order and try again.', 'validation', false)
+    if (code === 'duplicate_destination_product') {
+      throw new SavedListError(
+        'Multiple items in the same list map to the same destination product. Skip or remap duplicates before confirming.',
+        'duplicate_destination_product',
+        false,
+      )
+    }
+    if (code === 'nothing_to_import') {
+      throw new SavedListError('Select at least one saved list to import.', 'nothing_to_import', false)
+    }
+    throw new SavedListError('Check the saved-list input or import file format and try again.', 'validation', false)
   }
 
   throw new SavedListError(
@@ -462,6 +615,220 @@ export function reorderSavedListProducts(
     { method: 'PUT', body: JSON.stringify({ product_ids: productIds, expected_revision: expectedRevision }) },
     true,
     isSavedListSummary,
+  )
+}
+
+const VALID_MATCH_STATUSES: ImportMatchStatus[] = [
+  'exact_match',
+  'name_unit_match',
+  'ambiguous',
+  'missing',
+  'inactive',
+  'grocy_unavailable',
+]
+const VALID_CONFLICT_STATUSES: ImportConflictStatus[] = [
+  'none',
+  'id_conflict',
+  'name_conflict',
+  'id_and_name_conflict',
+]
+const VALID_LIST_ACTIONS: ImportListAction[] = ['create', 'create_copy', 'skip']
+const HEX64_RE = /^[0-9a-f]{64}$/
+
+function isExportedSavedListItem(value: unknown): value is ExportedSavedListItem {
+  if (!value || typeof value !== 'object') return false
+  const r = value as Record<string, unknown>
+  return (
+    isNonNegativeSafeInt(r.position) &&
+    isPositiveSafeInt(r.grocy_product_id) &&
+    isNullableString(r.product_name) &&
+    isNullablePositiveSafeInt(r.stock_unit_id) &&
+    isNullableString(r.stock_unit_name)
+  )
+}
+
+function isExportedSavedList(value: unknown): value is ExportedSavedList {
+  if (!value || typeof value !== 'object') return false
+  const r = value as Record<string, unknown>
+  return (
+    isUuid(r.id) &&
+    typeof r.name === 'string' &&
+    r.name.length > 0 &&
+    Array.isArray(r.items) &&
+    r.items.every(isExportedSavedListItem)
+  )
+}
+
+function isSavedListExportDocument(value: unknown): value is SavedListExportDocument {
+  if (!value || typeof value !== 'object') return false
+  const r = value as Record<string, unknown>
+  return (
+    r.format === EXPORT_FORMAT &&
+    r.schema_version === EXPORT_SCHEMA_VERSION &&
+    typeof r.exported_at === 'string' &&
+    typeof r.grocy_metadata_complete === 'boolean' &&
+    Array.isArray(r.warnings) &&
+    r.warnings.every(w => typeof w === 'string') &&
+    Array.isArray(r.lists) &&
+    r.lists.every(isExportedSavedList)
+  )
+}
+
+function isProductMatchCandidate(value: unknown): value is ProductMatchCandidate {
+  if (!value || typeof value !== 'object') return false
+  const r = value as Record<string, unknown>
+  return (
+    isPositiveSafeInt(r.product_id) &&
+    typeof r.name === 'string' &&
+    isNullablePositiveSafeInt(r.unit_id) &&
+    isNullableString(r.unit_name) &&
+    typeof r.active === 'boolean'
+  )
+}
+
+function isImportPreviewItem(value: unknown): value is ImportPreviewItem {
+  if (!value || typeof value !== 'object') return false
+  const r = value as Record<string, unknown>
+  return (
+    isNonNegativeSafeInt(r.source_position) &&
+    isPositiveSafeInt(r.source_grocy_product_id) &&
+    isNullableString(r.source_product_name) &&
+    isNullablePositiveSafeInt(r.source_stock_unit_id) &&
+    isNullableString(r.source_stock_unit_name) &&
+    typeof r.match_status === 'string' &&
+    VALID_MATCH_STATUSES.includes(r.match_status as ImportMatchStatus) &&
+    isNullablePositiveSafeInt(r.proposed_product_id) &&
+    isNullableString(r.proposed_product_name) &&
+    isNullablePositiveSafeInt(r.proposed_unit_id) &&
+    isNullableString(r.proposed_unit_name) &&
+    typeof r.requires_manual_resolution === 'boolean' &&
+    typeof r.note === 'string' &&
+    Array.isArray(r.candidates) &&
+    r.candidates.every(isProductMatchCandidate)
+  )
+}
+
+function isImportPreviewList(value: unknown): value is ImportPreviewList {
+  if (!value || typeof value !== 'object') return false
+  const r = value as Record<string, unknown>
+  return (
+    isUuid(r.source_id) &&
+    typeof r.source_name === 'string' &&
+    typeof r.conflict_status === 'string' &&
+    VALID_CONFLICT_STATUSES.includes(r.conflict_status as ImportConflictStatus) &&
+    (r.existing_list_id === null || isUuid(r.existing_list_id)) &&
+    isNullableString(r.existing_list_name) &&
+    typeof r.suggested_action === 'string' &&
+    VALID_LIST_ACTIONS.includes(r.suggested_action as ImportListAction) &&
+    typeof r.suggested_name === 'string' &&
+    Array.isArray(r.items) &&
+    r.items.every(isImportPreviewItem)
+  )
+}
+
+function isSavedListImportPreview(value: unknown): value is SavedListImportPreview {
+  if (!value || typeof value !== 'object') return false
+  const r = value as Record<string, unknown>
+  return (
+    r.format === EXPORT_FORMAT &&
+    r.schema_version === EXPORT_SCHEMA_VERSION &&
+    typeof r.exported_at === 'string' &&
+    typeof r.grocy_available === 'boolean' &&
+    typeof r.preview_fingerprint === 'string' &&
+    HEX64_RE.test(r.preview_fingerprint) &&
+    Array.isArray(r.warnings) &&
+    r.warnings.every(w => typeof w === 'string') &&
+    Array.isArray(r.lists) &&
+    r.lists.every(isImportPreviewList)
+  )
+}
+
+function isSavedListImportResult(value: unknown): value is SavedListImportResult {
+  if (!value || typeof value !== 'object') return false
+  const r = value as Record<string, unknown>
+  return (
+    Array.isArray(r.created_lists) &&
+    r.created_lists.every(isSavedListSummary) &&
+    isNonNegativeSafeInt(r.skipped_list_count) &&
+    isNonNegativeSafeInt(r.skipped_item_count)
+  )
+}
+
+export async function exportSavedLists(
+  listIds?: string[],
+  signal?: AbortSignal,
+): Promise<{ document: SavedListExportDocument; filename: string }> {
+  let query = ''
+  if (listIds !== undefined) {
+    const uniqueIds = [...new Set(listIds.map(id => id.toLowerCase()))]
+    if (uniqueIds.length === 0 || uniqueIds.length > MAX_EXPORT_LISTS || !uniqueIds.every(isUuid)) {
+      throw new SavedListError('Select valid saved lists to export.', 'validation', false)
+    }
+    const params = new URLSearchParams()
+    for (const id of uniqueIds) params.append('list_ids', id)
+    query = `?${params.toString()}`
+  }
+
+  let response: Response
+  try {
+    response = await fetch(`/api/saved-lists/export${query}`, {
+      signal,
+      headers: { Accept: 'application/json' },
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    throw new SavedListError('Saved lists could not be exported right now. Try again.', 'uncertain', false)
+  }
+  if (!response.ok) return mapError(response, false)
+  const data = await response.json().catch(() => null)
+  if (!isSavedListExportDocument(data)) {
+    throw new SavedListError('Export returned an unexpected format.', 'uncertain', false)
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const match = /filename="([a-zA-Z0-9._-]+)"/.exec(disposition)
+  const fallbackStamp = data.exported_at.replace(/[-:]/g, '').split('.')[0].replace(/Z$/, '')
+  const filename = match ? match[1] : `pantrybox-saved-lists-${fallbackStamp}Z.json`
+  return { document: data, filename }
+}
+
+export function previewSavedListImport(
+  rawJsonText: string,
+  signal?: AbortSignal,
+): Promise<SavedListImportPreview> {
+  const bytes = new TextEncoder().encode(rawJsonText).length
+  if (bytes === 0) {
+    throw new SavedListError('Choose a non-empty JSON export file.', 'validation', false)
+  }
+  if (bytes > MAX_IMPORT_BYTES) {
+    throw new SavedListError('This import file exceeds the 512 KiB size limit.', 'payload_too_large', false)
+  }
+  return sendRequest(
+    '/import/preview',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: rawJsonText,
+      signal,
+    },
+    false,
+    isSavedListImportPreview,
+  )
+}
+
+export function confirmSavedListImport(
+  plan: SavedListImportConfirmRequest,
+): Promise<SavedListImportResult> {
+  if (!HEX64_RE.test(plan.preview_fingerprint) || plan.lists.length === 0) {
+    throw new SavedListError('Preview the import file before confirming.', 'validation', false)
+  }
+  return sendRequest(
+    '/import/confirm',
+    {
+      method: 'POST',
+      body: JSON.stringify(plan),
+    },
+    true,
+    isSavedListImportResult,
   )
 }
 

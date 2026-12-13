@@ -3,6 +3,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi.responses import JSONResponse
 
 from app.saved_list_models import (
     MAX_DASHBOARD_LISTS,
@@ -16,7 +17,15 @@ from app.saved_list_models import (
     SavedListReorder,
     SavedListSummary,
 )
-from app.saved_lists import SavedListService
+from app.saved_list_portability import (
+    MAX_EXPORT_LISTS,
+    MAX_IMPORT_BYTES,
+    SavedListExportDocument,
+    SavedListImportConfirmRequest,
+    SavedListImportPreview,
+    SavedListImportResult,
+)
+from app.saved_lists import SavedListService, fail
 
 
 def no_store(response: Response):
@@ -58,6 +67,47 @@ async def get_saved_lists_dashboard(
     service: Service,
 ):
     return await service.dashboard([str(uid) for uid in list_ids])
+
+
+@router.get("/export", response_model=SavedListExportDocument)
+async def export_saved_lists(
+    service: Service,
+    list_ids: Annotated[list[UUID] | None, Query(min_length=1, max_length=MAX_EXPORT_LISTS)] = None,
+):
+    selected = [str(uid) for uid in list_ids] if list_ids is not None else None
+    doc, filename = await service.export_lists(selected)
+    return JSONResponse(
+        content=doc.model_dump(mode="json"),
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
+
+
+@router.post("/import/preview", response_model=SavedListImportPreview)
+async def preview_saved_list_import(request: Request, service: Service):
+    # Read bounded chunks so an oversized payload cannot exhaust memory before rejection.
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_IMPORT_BYTES:
+            fail(
+                "payload_too_large",
+                f"Import file exceeds the {MAX_IMPORT_BYTES // 1024} KiB limit.",
+                413,
+            )
+        chunks.append(chunk)
+    return await service.preview_import(b"".join(chunks))
+
+
+@router.post("/import/confirm", response_model=SavedListImportResult, status_code=201)
+async def confirm_saved_list_import(
+    entry: SavedListImportConfirmRequest,
+    service: Service,
+):
+    return await service.confirm_import(entry)
 
 
 @router.get("/{list_id}", response_model=SavedListDetail)

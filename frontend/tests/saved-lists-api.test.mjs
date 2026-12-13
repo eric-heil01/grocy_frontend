@@ -2,12 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   addSavedListProduct,
+  confirmSavedListImport,
   createSavedList,
   deleteSavedList,
+  exportSavedLists,
   getSavedListDashboard,
   getSavedListDetail,
   getSavedLists,
   normalizeSavedListName,
+  previewSavedListImport,
   removeSavedListProduct,
   renameSavedList,
   reorderSavedListProducts,
@@ -297,4 +300,128 @@ test('getSavedListDashboard sends deduplicated list_ids, validates responses str
     getSavedListDashboard([LIST_ID]),
     error => error instanceof SavedListError && error.code === 'storage_unavailable',
   )
+})
+
+test('exportSavedLists, previewSavedListImport, and confirmSavedListImport validate contracts and never auto-retry writes', async t => {
+  const EXPORT_DOC = {
+    format: 'pantrybox.saved-lists',
+    schema_version: 1,
+    exported_at: '2026-12-12T18:55:00Z',
+    grocy_metadata_complete: true,
+    warnings: [],
+    lists: [
+      {
+        id: LIST_ID,
+        name: 'Household essentials',
+        items: [{ position: 0, grocy_product_id: 10, product_name: 'Milk', stock_unit_id: 5, stock_unit_name: 'bottle' }],
+      },
+    ],
+  }
+  const PREVIEW = {
+    format: 'pantrybox.saved-lists',
+    schema_version: 1,
+    exported_at: '2026-12-12T18:55:00Z',
+    grocy_available: true,
+    preview_fingerprint: 'a'.repeat(64),
+    warnings: [],
+    lists: [
+      {
+        source_id: LIST_ID,
+        source_name: 'Household essentials',
+        conflict_status: 'none',
+        existing_list_id: null,
+        existing_list_name: null,
+        suggested_action: 'create',
+        suggested_name: 'Household essentials',
+        items: [
+          {
+            source_position: 0,
+            source_grocy_product_id: 10,
+            source_product_name: 'Milk',
+            source_stock_unit_id: 5,
+            source_stock_unit_name: 'bottle',
+            match_status: 'exact_match',
+            proposed_product_id: 10,
+            proposed_product_name: 'Milk',
+            proposed_unit_id: 5,
+            proposed_unit_name: 'bottle',
+            requires_manual_resolution: false,
+            note: 'Matches.',
+            candidates: [{ product_id: 10, name: 'Milk', unit_id: 5, unit_name: 'bottle', active: true }],
+          },
+        ],
+      },
+    ],
+  }
+
+  const calls = []
+  const queue = [
+    new Response(JSON.stringify(EXPORT_DOC), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Disposition': 'attachment; filename="pantrybox-saved-lists-20261212T185500Z.json"',
+      },
+    }),
+    Response.json(PREVIEW),
+    Response.json({ created_lists: [SUMMARY], skipped_list_count: 0, skipped_item_count: 0 }, { status: 201 }),
+  ]
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, options])
+    return queue.shift()
+  })
+
+  const exported = await exportSavedLists([LIST_ID])
+  assert.equal(calls[0][0], `/api/saved-lists/export?list_ids=${LIST_ID}`)
+  assert.equal(exported.filename, 'pantrybox-saved-lists-20261212T185500Z.json')
+  assert.equal(exported.document.lists[0].id, LIST_ID)
+
+  const previewed = await previewSavedListImport(JSON.stringify(EXPORT_DOC))
+  assert.equal(calls[1][0], '/api/saved-lists/import/preview')
+  assert.equal(previewed.preview_fingerprint, 'a'.repeat(64))
+
+  const confirmed = await confirmSavedListImport({
+    preview_fingerprint: 'a'.repeat(64),
+    lists: [
+      {
+        source_id: LIST_ID,
+        action: 'create',
+        target_name: 'Household essentials',
+        items: [{ source_position: 0, source_grocy_product_id: 10, action: 'map', destination_product_id: 10 }],
+      },
+    ],
+  })
+  assert.equal(calls[2][0], '/api/saved-lists/import/confirm')
+  assert.equal(confirmed.created_lists[0].id, LIST_ID)
+
+  // Client rejects oversized import without hitting the network.
+  const before = fetchMock.mock.callCount()
+  assert.throws(
+    () => previewSavedListImport('x'.repeat(524_289)),
+    error => error instanceof SavedListError && error.code === 'payload_too_large',
+  )
+  assert.equal(fetchMock.mock.callCount(), before)
+
+  // Maps stale_preview and uncertain write errors without retrying.
+  fetchMock.mock.mockImplementation(async () =>
+    Response.json({ detail: { code: 'stale_preview', message: 'SECRET' } }, { status: 409 }),
+  )
+  await assert.rejects(
+    confirmSavedListImport({
+      preview_fingerprint: 'a'.repeat(64),
+      lists: [{ source_id: LIST_ID, action: 'create', target_name: 'X', items: [] }],
+    }),
+    error => error instanceof SavedListError && error.code === 'stale_preview' && !error.uncertain,
+  )
+
+  const beforeUncertain = fetchMock.mock.callCount()
+  fetchMock.mock.mockImplementation(async () => new Response('SECRET 500', { status: 500 }))
+  await assert.rejects(
+    confirmSavedListImport({
+      preview_fingerprint: 'a'.repeat(64),
+      lists: [{ source_id: LIST_ID, action: 'create', target_name: 'X', items: [] }],
+    }),
+    error => error instanceof SavedListError && error.code === 'uncertain' && error.uncertain,
+  )
+  assert.equal(fetchMock.mock.callCount(), beforeUncertain + 1)
 })

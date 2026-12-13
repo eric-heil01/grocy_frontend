@@ -893,3 +893,263 @@ class SavedListTests(unittest.TestCase):
         dash = self.client.get("/api/dashboard")
         self.assertEqual(dash.status_code, 200)
         self.assert_no_grocy_writes()
+
+    def test_export_all_selected_ordering_grocy_unavailable_and_excludes_sensitive_data(self):
+        first = self.create_list("Morning")
+        second = self.create_list("Essentials")
+        self.assertEqual(self.client.post(f"/api/saved-lists/{first['id']}/products", json={"grocy_product_id": 11}).status_code, 201)
+        self.assertEqual(self.client.post(f"/api/saved-lists/{first['id']}/products", json={"grocy_product_id": 10}).status_code, 201)
+        self.assertEqual(self.client.post(f"/api/saved-lists/{second['id']}/products", json={"grocy_product_id": 10}).status_code, 201)
+
+        # All-lists export
+        res = self.client.get("/api/saved-lists/export")
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.headers.get("cache-control"), "no-store")
+        self.assertRegex(
+            res.headers.get("content-disposition", ""),
+            r'^attachment; filename="pantrybox-saved-lists-\d{8}T\d{6}Z\.json"$',
+        )
+        body = res.json()
+        self.assertEqual(body["format"], "pantrybox.saved-lists")
+        self.assertEqual(body["schema_version"], 1)
+        self.assertTrue(body["grocy_metadata_complete"])
+        self.assertEqual(len(body["lists"]), 2)
+        morning = next(item for item in body["lists"] if item["id"] == first["id"])
+        self.assertEqual(
+            [(i["position"], i["grocy_product_id"], i["product_name"], i["stock_unit_name"]) for i in morning["items"]],
+            [(0, 11, "Tea", "bottle"), (1, 10, "Milk", "bottle")],
+        )
+        # Sensitive config and unrelated domain data must never appear in exported JSON.
+        raw_text = res.text.lower()
+        for forbidden in ("grocy_api_key", "http://mock", "trmnl", "current_stock", "shopping_list", "recipes", "preferences"):
+            self.assertNotIn(forbidden, raw_text)
+
+        # Selected-lists export preserves requested list subset and rejects missing ID with 404.
+        selected = self.client.get("/api/saved-lists/export", params=[("list_ids", first["id"])])
+        self.assertEqual(selected.status_code, 200)
+        self.assertEqual([item["id"] for item in selected.json()["lists"]], [first["id"]])
+        self.assertEqual(
+            self.client.get("/api/saved-lists/export", params=[("list_ids", str(uuid.uuid4()))]).status_code,
+            404,
+        )
+
+        # Grocy unavailable permits metadata-only export with explicit warning and no fabricated names.
+        self.fixture.failure = 502
+        offline = self.client.get("/api/saved-lists/export")
+        self.assertEqual(offline.status_code, 200)
+        offline_body = offline.json()
+        self.assertFalse(offline_body["grocy_metadata_complete"])
+        self.assertTrue(any("Grocy was unavailable" in w for w in offline_body["warnings"]))
+        offline_morning = next(item for item in offline_body["lists"] if item["id"] == first["id"])
+        self.assertIsNone(offline_morning["items"][0]["product_name"])
+        self.assertIsNone(offline_morning["items"][0]["stock_unit_name"])
+        self.fixture.failure = None
+        self.assert_no_grocy_writes()
+
+    def test_import_preview_validation_limits_and_safe_product_matching(self):
+        # Invalid JSON, unsupported version, oversized payload (> 512 KiB), duplicate list/product, bad positions.
+        self.assertEqual(
+            self.client.post("/api/saved-lists/import/preview", content=b"{not-json").status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/saved-lists/import/preview",
+                json={"format": "pantrybox.saved-lists", "schema_version": 99, "exported_at": "2026-01-01T00:00:00Z", "lists": []},
+            ).status_code,
+            422,
+        )
+        oversized = self.client.post("/api/saved-lists/import/preview", content=b" " * (524_288 + 10))
+        self.assertEqual(oversized.status_code, 413)
+        self.assertEqual(oversized.json()["detail"]["code"], "payload_too_large")
+
+        too_many_lists = {
+            "format": "pantrybox.saved-lists",
+            "schema_version": 1,
+            "exported_at": "2026-01-01T00:00:00Z",
+            "lists": [{"id": str(uuid.uuid4()), "name": f"List {i}", "items": []} for i in range(51)],
+        }
+        self.assertEqual(self.client.post("/api/saved-lists/import/preview", json=too_many_lists).status_code, 422)
+
+        # Add duplicate-named active products and a different-unit product to test matching rules thoroughly.
+        self.fixture.products.extend([
+            {"id": "20", "name": "Oats", "qu_id_stock": "5", "qu_id_purchase": "5", "location_id": "2", "min_stock_amount": "0", "default_best_before_days": "0", "active": "1"},
+            {"id": "21", "name": "Oats ", "qu_id_stock": "6", "qu_id_purchase": "6", "location_id": "2", "min_stock_amount": "0", "default_best_before_days": "0", "active": "1"},
+            {"id": "22", "name": "Sugar", "qu_id_stock": "6", "qu_id_purchase": "6", "location_id": "2", "min_stock_amount": "0", "default_best_before_days": "0", "active": "1"},
+        ])
+
+        doc = {
+            "format": "pantrybox.saved-lists",
+            "schema_version": 1,
+            "exported_at": "2026-01-01T00:00:00Z",
+            "grocy_metadata_complete": True,
+            "warnings": [],
+            "lists": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "name": "Cross-install",
+                    "items": [
+                        # 0: Exact match (ID 10, Milk, bottle)
+                        {"position": 0, "grocy_product_id": 10, "product_name": "Milk", "stock_unit_id": 5, "stock_unit_name": "bottle"},
+                        # 1: Different ID (#999) -> unique name+unit match to Tea (#11, bottle)
+                        {"position": 1, "grocy_product_id": 999, "product_name": "tea", "stock_unit_id": 99, "stock_unit_name": "Bottle"},
+                        # 2: Conflicting numeric ID (#10 is Milk in dest, Coffee in source) -> missing, never trusted by ID alone!
+                        {"position": 2, "grocy_product_id": 10, "product_name": "Coffee", "stock_unit_id": 5, "stock_unit_name": "bottle"},
+                        # 3: Ambiguous multiple destination products named Oats
+                        {"position": 3, "grocy_product_id": 500, "product_name": "Oats", "stock_unit_id": 5, "stock_unit_name": "bottle"},
+                        # 4: Same name (Sugar) + matching numeric stock_unit_id (6) but DIFFERENT unit name -> ambiguous!
+                        {"position": 4, "grocy_product_id": 22, "product_name": "Sugar", "stock_unit_id": 6, "stock_unit_name": "kg"},
+                        # 5: Inactive product match
+                        {"position": 5, "grocy_product_id": 12, "product_name": "Inactive product", "stock_unit_id": 5, "stock_unit_name": "bottle"},
+                    ],
+                }
+            ],
+        }
+        # Note: item 0 and item 2 share grocy_product_id 10 -> duplicate source product ID rejected!
+        self.assertEqual(self.client.post("/api/saved-lists/import/preview", json=doc).status_code, 422)
+
+        # Fix item 2 to use source ID 11 (Tea in dest, Coffee in source) to test conflicting numeric ID cleanly.
+        doc["lists"][0]["items"][2]["grocy_product_id"] = 11
+        prev_res = self.client.post("/api/saved-lists/import/preview", json=doc)
+        self.assertEqual(prev_res.status_code, 200, prev_res.text)
+        items = prev_res.json()["lists"][0]["items"]
+        self.assertEqual((items[0]["match_status"], items[0]["proposed_product_id"]), ("exact_match", 10))
+        self.assertEqual((items[1]["match_status"], items[1]["proposed_product_id"]), ("name_unit_match", 11))
+        self.assertEqual((items[2]["match_status"], items[2]["proposed_product_id"]), ("missing", None))
+        self.assertIn("Tea", items[2]["note"])
+        self.assertEqual((items[3]["match_status"], items[3]["proposed_product_id"]), ("ambiguous", None))
+        self.assertEqual(len(items[3]["candidates"]), 2)
+        self.assertEqual((items[4]["match_status"], items[4]["proposed_product_id"]), ("ambiguous", None))
+        self.assertEqual((items[5]["match_status"], items[5]["proposed_product_id"]), ("inactive", None))
+
+        # Preview must not create any lists in SQLite or mutate Grocy.
+        self.assertEqual(self.client.get("/api/saved-lists").json(), [])
+        self.assert_no_grocy_writes()
+
+    def test_import_confirm_roundtrip_conflicts_staleness_duplicates_and_atomic_rollback(self):
+        # Round trip: create -> export -> delete -> preview -> confirm restores UUID, name, and order.
+        orig = self.create_list("Roundtrip")
+        self.assertEqual(self.client.post(f"/api/saved-lists/{orig['id']}/products", json={"grocy_product_id": 11}).status_code, 201)
+        self.assertEqual(self.client.post(f"/api/saved-lists/{orig['id']}/products", json={"grocy_product_id": 10}).status_code, 201)
+        exported = self.client.get("/api/saved-lists/export").json()
+        latest = self.client.get(f"/api/saved-lists/{orig['id']}").json()
+        self.assertEqual(self.client.delete(f"/api/saved-lists/{orig['id']}?expected_revision={latest['revision']}").status_code, 200)
+
+        prev = self.client.post("/api/saved-lists/import/preview", json=exported).json()
+        self.assertEqual(prev["lists"][0]["conflict_status"], "none")
+        confirm_payload = {
+            "preview_fingerprint": prev["preview_fingerprint"],
+            "lists": [
+                {
+                    "source_id": orig["id"],
+                    "action": "create",
+                    "target_name": "Roundtrip",
+                    "items": [
+                        {"source_position": 0, "source_grocy_product_id": 11, "action": "map", "destination_product_id": 11},
+                        {"source_position": 1, "source_grocy_product_id": 10, "action": "map", "destination_product_id": 10},
+                    ],
+                }
+            ],
+        }
+        confirmed = self.client.post("/api/saved-lists/import/confirm", json=confirm_payload)
+        self.assertEqual(confirmed.status_code, 201, confirmed.text)
+        created = confirmed.json()["created_lists"][0]
+        self.assertEqual(created["id"], orig["id"])
+        self.assertEqual(created["product_ids"], [11, 10])
+        self.assertEqual(created["revision"], 1)
+
+        # Duplicate destination product within one list is rejected (never silently collapsed).
+        prev2 = self.client.post("/api/saved-lists/import/preview", json=exported).json()
+        self.assertEqual(prev2["lists"][0]["conflict_status"], "id_and_name_conflict")
+        dup_dest = self.client.post(
+            "/api/saved-lists/import/confirm",
+            json={
+                "preview_fingerprint": prev2["preview_fingerprint"],
+                "lists": [
+                    {
+                        "source_id": orig["id"],
+                        "action": "create_copy",
+                        "target_name": "Roundtrip copy",
+                        "items": [
+                            {"source_position": 0, "source_grocy_product_id": 11, "action": "map", "destination_product_id": 10},
+                            {"source_position": 1, "source_grocy_product_id": 10, "action": "map", "destination_product_id": 10},
+                        ],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(dup_dest.status_code, 422)
+        self.assertEqual(dup_dest.json()["detail"]["code"], "duplicate_destination_product")
+
+        # Atomic rollback: 2-list import where list 2 conflicts with existing list -> list 1 rolled back cleanly!
+        fresh_id = str(uuid.uuid4())
+        two_list_payload = {
+            "preview_fingerprint": prev2["preview_fingerprint"],
+            "lists": [
+                {"source_id": fresh_id, "action": "create", "target_name": "Should rollback", "items": []},
+                {"source_id": orig["id"], "action": "create", "target_name": "Distinct name", "items": []},
+            ],
+        }
+        rolled = self.client.post("/api/saved-lists/import/confirm", json=two_list_payload)
+        self.assertEqual(rolled.status_code, 409)
+        self.assertEqual(rolled.json()["detail"]["code"], "conflict")
+        self.assertEqual([l["name"] for l in self.client.get("/api/saved-lists").json()], ["Roundtrip"])
+
+        # Copy with skipped item succeeds with fresh UUID, preserving existing list intact.
+        copy_res = self.client.post(
+            "/api/saved-lists/import/confirm",
+            json={
+                "preview_fingerprint": prev2["preview_fingerprint"],
+                "lists": [
+                    {
+                        "source_id": orig["id"],
+                        "action": "create_copy",
+                        "target_name": "Roundtrip copy",
+                        "items": [
+                            {"source_position": 0, "source_grocy_product_id": 11, "action": "skip", "destination_product_id": None},
+                            {"source_position": 1, "source_grocy_product_id": 10, "action": "map", "destination_product_id": 10},
+                        ],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(copy_res.status_code, 201, copy_res.text)
+        copy_body = copy_res.json()
+        self.assertNotEqual(copy_body["created_lists"][0]["id"], orig["id"])
+        self.assertEqual(copy_body["created_lists"][0]["product_ids"], [10])
+        self.assertEqual(copy_body["skipped_item_count"], 1)
+
+        # Stale preview rejected after household state changed since prev2!
+        stale_res = self.client.post(
+            "/api/saved-lists/import/confirm",
+            json={
+                "preview_fingerprint": prev2["preview_fingerprint"],
+                "lists": [{"source_id": str(uuid.uuid4()), "action": "create", "target_name": "Late import", "items": []}],
+            },
+        )
+        self.assertEqual(stale_res.status_code, 409)
+        self.assertEqual(stale_res.json()["detail"]["code"], "stale_preview")
+
+        # Confirm with mapped items blocked when Grocy is unavailable.
+        prev3 = self.client.post("/api/saved-lists/import/preview", json=exported).json()
+        self.fixture.failure = 502
+        blocked = self.client.post(
+            "/api/saved-lists/import/confirm",
+            json={
+                "preview_fingerprint": prev3["preview_fingerprint"],
+                "lists": [
+                    {
+                        "source_id": orig["id"],
+                        "action": "create_copy",
+                        "target_name": "Offline blocked",
+                        "items": [
+                            {"source_position": 0, "source_grocy_product_id": 11, "action": "map", "destination_product_id": 11},
+                        ],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(blocked.status_code, 502)
+        self.assertEqual(blocked.json()["detail"]["code"], "grocy_unavailable")
+        self.fixture.failure = None
+        self.assert_no_grocy_writes()

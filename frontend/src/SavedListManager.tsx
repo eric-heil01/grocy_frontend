@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { ProductOption } from './api'
 import ProductPicker from './ProductPicker'
+import SavedListPortability from './SavedListPortability'
 import {
   addSavedListProduct,
   createSavedList,
@@ -208,8 +209,8 @@ export default function SavedListManager({
     return () => controller.abort()
   }, [selectedId, loadListDetail])
 
-  async function refresh() {
-    if (pending.current || productBusy) return
+  async function refresh(): Promise<boolean> {
+    if (pending.current || productBusy) return false
     pending.current = true
     const listReq = ++listRequestSeq.current
     const detailReq = ++detailRequestSeq.current
@@ -220,7 +221,7 @@ export default function SavedListManager({
     setStatus('')
     try {
       const nextLists = await getSavedLists()
-      if (!active.current || listReq !== listRequestSeq.current) return
+      if (!active.current || listReq !== listRequestSeq.current) return false
       setLists(nextLists)
       setStorageUnavailable(false)
       let nextDetail: SavedListDetail | null = null
@@ -232,7 +233,7 @@ export default function SavedListManager({
         setDetail(null)
       } else if (targetId) {
         nextDetail = await getSavedListDetail(targetId)
-        if (!active.current || detailReq !== detailRequestSeq.current) return
+        if (!active.current || detailReq !== detailRequestSeq.current) return false
         detailRef.current = nextDetail
         setDetail(nextDetail)
         setRenameValue(nextDetail.name)
@@ -246,8 +247,9 @@ export default function SavedListManager({
           ? `Saved lists refreshed. Review "${nextDetail.name}" before making another change.`
           : 'Saved lists refreshed.',
       )
+      return true
     } catch (failure) {
-      if (!active.current) return
+      if (!active.current) return false
       const message =
         failure instanceof SavedListError
           ? failure.message
@@ -257,6 +259,7 @@ export default function SavedListManager({
       }
       if (lists === null) setListsError(message)
       setError(message)
+      return false
     } finally {
       pending.current = false
       if (active.current) setBusy(false)
@@ -836,6 +839,26 @@ export default function SavedListManager({
           ) : null}
         </div>
       </div>
+
+      <SavedListPortability
+        lists={lists}
+        storageUnavailable={storageUnavailable}
+        parentBusy={busy || productBusy}
+        productRevision={productRevision}
+        onProductCreated={onProductCreated}
+        onRefreshLists={refresh}
+        onImported={async () => {
+          const nextLists = await getSavedLists()
+          if (!active.current) return
+          setLists(nextLists)
+          setListsError('')
+          setStorageUnavailable(false)
+          if (onSavedListsChanged) {
+            seenRevision.current = savedListRevision + 1
+            onSavedListsChanged()
+          }
+        }}
+      />
     </section>
   )
 }
