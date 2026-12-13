@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getRecipeDetail, getRecipeLibrary, isIngredientFree, RecipeReadError } from './api'
 import type { RecipeIngredient, RecipeOption } from './api'
+import Icon from './Icon'
+import { Badge, EmptyState, ErrorState, Fab, LoadingState, SearchField } from './components/ui'
 import './Recipes.css'
 
 function servingsLabel(servings: number | null) {
@@ -39,12 +41,17 @@ function useRecipeRead<T>(load: (signal: AbortSignal) => Promise<T>, delay = 0) 
 }
 
 function ReadFeedback({ loading, error, retry }: { loading: string; error: string; retry: () => void }) {
-  if (!error) return <p role="status" className="recipe-status muted">{loading}</p>
+  if (!error) return <LoadingState message={loading} />
   return (
-    <div role="alert" className="message error">
-      <p>{error}</p>
-      <button type="button" onClick={retry}>Try again</button>
-    </div>
+    <ErrorState
+      title="Could not load recipes"
+      message={error}
+      action={
+        <button type="button" className="primary" onClick={retry}>
+          Try again
+        </button>
+      }
+    />
   )
 }
 
@@ -53,25 +60,51 @@ function RecipeResults({ query }: { query: string }) {
   const { data, error, retry } = useRecipeRead(load, query ? 180 : 0)
   if (!data) return <ReadFeedback loading="Loading recipes..." error={error} retry={retry} />
   if (!data.length) {
-    return <p className="recipe-status muted" role="status">{query ? 'No recipes match your search.' : 'No recipes in the library yet.'}</p>
+    return (
+      <EmptyState
+        icon="recipes"
+        title={query ? 'No recipes match your search' : 'No recipes in your cookbook yet'}
+        description={
+          query
+            ? 'Try a shorter keyword or check the spelling.'
+            : 'Add your first household recipe to plan dinners and check ingredients.'
+        }
+        action={
+          !query ? (
+            <a className="panel-cta panel-cta-primary" href="#recipes/new">
+              <Icon name="plus" />
+              <span>Add recipe</span>
+            </a>
+          ) : undefined
+        }
+      />
+    )
   }
   return (
     <>
-      <p role="status" className="recipe-count mono-meta">{data.length} {data.length === 1 ? 'recipe' : 'recipes'}</p>
+      <p role="status" className="recipe-count mono-meta">
+        {data.length} {data.length === 1 ? 'recipe' : 'recipes'}
+      </p>
       <ul aria-label="Recipe results" className="library-results">
         {data.map(recipe => (
           <li key={recipe.id}>
             <a
               id={`recipe-link-${recipe.id}`}
+              className="cookbook-card"
               href={`#recipes/${recipe.id}`}
               aria-labelledby={`recipe-name-${recipe.id}`}
               aria-describedby={`recipe-servings-${recipe.id}`}
             >
-              <span>
+              <span className="cookbook-thumb" aria-hidden="true">
+                <Icon name="recipes" />
+              </span>
+              <span className="cookbook-card-copy">
                 <strong id={`recipe-name-${recipe.id}`}>{recipe.name}</strong>
                 <small id={`recipe-servings-${recipe.id}`}>{servingsLabel(recipe.base_servings)}</small>
               </span>
-              <span className="recipe-arrow" aria-hidden="true">→</span>
+              <span className="recipe-arrow" aria-hidden="true">
+                <Icon name="chevron-right" />
+              </span>
             </a>
           </li>
         ))}
@@ -86,19 +119,34 @@ export function RecipeLibrary({ revision }: { revision: number }) {
   return (
     <main tabIndex={-1} className="recipe-page">
       <div className="header-strip">
-        <div className="header-strip-text"><h1 tabIndex={-1}>Recipe library</h1></div>
+        <div className="header-strip-text">
+          <p className="mono-meta">Household cookbook</p>
+          <h1 tabIndex={-1}>Recipes</h1>
+        </div>
         <div className="header-strip-actions">
-          <a className="panel-cta" href="#meals"><span aria-hidden="true">←</span> Back to meals</a>
-          <a className="panel-cta panel-cta-primary" href="#recipes/new">New recipe</a>
+          <a className="panel-cta" href="#meals">
+            <Icon name="arrow-left" />
+            <span>Back to meals</span>
+          </a>
+          <a className="panel-cta panel-cta-primary" href="#recipes/new">
+            <Icon name="plus" />
+            <span>New recipe</span>
+          </a>
         </div>
       </div>
       <div className="recipe-search">
-        <label htmlFor="library-search">Search recipes</label>
-        <input id="library-search" type="search" autoComplete="off" value={query}
-          maxLength={100} onChange={event => setQuery(event.target.value)} />
+        <SearchField
+          id="library-search"
+          label="Search recipes"
+          value={query}
+          onChange={setQuery}
+          maxLength={100}
+          placeholder="Search pasta, curry, soup..."
+        />
       </div>
       <RecipeResults key={JSON.stringify([search, revision])} query={search} />
-      <footer>Pantrybox // Powered by Grocy</footer>
+      <Fab label="Add recipe" icon="plus" href="#recipes/new" />
+      <footer>Pantrybox · Powered by Grocy</footer>
     </main>
   )
 }
@@ -122,26 +170,69 @@ export function RecipeDetailView({ id, onPlan, onCook, fromMeals, reviewHref }: 
     <main tabIndex={-1} className="recipe-page">
       <div className="header-strip">
         <div className="header-strip-text">
+          <p className="mono-meta">Recipe</p>
           <h1 tabIndex={-1}>{recipe?.name ?? 'Recipe details'}</h1>
-          {recipe && <p className="header-strip-sub">{servingsLabel(recipe.base_servings)}</p>}
+          {recipe && (
+            <div className="recipe-detail-badges">
+              <Badge tone="accent">{servingsLabel(recipe.base_servings)}</Badge>
+              {!ingredientFree && (
+                <Badge tone="neutral">
+                  {recipe.ingredients.length} {recipe.ingredients.length === 1 ? 'ingredient' : 'ingredients'}
+                </Badge>
+              )}
+            </div>
+          )}
         </div>
         <div className="header-strip-actions">
-          <a className="panel-cta" href="#recipes"><span aria-hidden="true">←</span> Back to recipes</a>
-          {recipe && <a className="panel-cta" href={`#recipes/${id}/edit`}>Edit recipe</a>}
+          <a className="panel-cta" href="#recipes">
+            <Icon name="arrow-left" />
+            <span>Back to recipes</span>
+          </a>
+          {recipe && (
+            <a className="panel-cta" href={`#recipes/${id}/edit`}>
+              <Icon name="edit" />
+              <span>Edit recipe</span>
+            </a>
+          )}
         </div>
       </div>
-      {(recipe || fromMeals) && <div className="meal-actions recipe-plan-actions">
-        {canCook && <button type="button" onClick={onCook}>Start cooking</button>}
-        {recipe && <button className="primary" type="button" onClick={() => onPlan(recipe)}>Plan for dinner</button>}
-        {recipe && !ingredientFree && <a className="panel-cta" id={`check-ingredients-${id}`} href={reviewHref}>Check ingredients</a>}
-        {fromMeals && <a className="panel-cta" href="#meals">Back to dinners</a>}
-      </div>}
-      {!recipe ? <ReadFeedback loading="Loading recipe..." error={error} retry={retry} /> : (
+
+      {(recipe || fromMeals) && (
+        <div className="meal-actions recipe-plan-actions">
+          {canCook && (
+            <button type="button" className="primary" onClick={onCook}>
+              <Icon name="flame" />
+              <span>Start cooking</span>
+            </button>
+          )}
+          {recipe && (
+            <button className={canCook ? 'btn-soft' : 'primary'} type="button" onClick={() => onPlan(recipe)}>
+              <Icon name="calendar" />
+              <span>Plan for dinner</span>
+            </button>
+          )}
+          {recipe && !ingredientFree && (
+            <a className="panel-cta" id={`check-ingredients-${id}`} href={reviewHref}>
+              <Icon name="check" />
+              <span>Check ingredients</span>
+            </a>
+          )}
+          {fromMeals && (
+            <a className="panel-cta" href="#meals">
+              Back to dinners
+            </a>
+          )}
+        </div>
+      )}
+
+      {!recipe ? (
+        <ReadFeedback loading="Loading recipe..." error={error} retry={retry} />
+      ) : (
         <div className="recipe-detail-grid">
           <section className="panel" aria-labelledby="ingredients-heading">
             <div className="panel-bar featured">
               <h2 id="ingredients-heading">Ingredients</h2>
-              <span>{ingredientFree ? 'None added' : `${recipe.ingredients.length} listed directly`}</span>
+              <span>{ingredientFree ? 'None added' : `${recipe.ingredients.length} listed`}</span>
             </div>
             <div className="panel-body">
               {recipe.ingredients.length ? (
@@ -159,20 +250,30 @@ export function RecipeDetailView({ id, onPlan, onCook, fromMeals, reviewHref }: 
               ) : ingredientFree ? (
                 <>
                   <p className="muted">No ingredients have been added to this recipe.</p>
-                  <p className="muted">It can still be planned for dinner. Add ingredients with Edit recipe whenever you want stock and grocery checks.</p>
+                  <p className="muted" style={{ marginTop: '8px' }}>
+                    It can still be planned for dinner. Add ingredients with Edit recipe whenever you want stock and shopping checks.
+                  </p>
                 </>
-              ) : <p className="muted">No ingredients are listed directly for this recipe. Its included recipes are managed in Grocy.</p>}
+              ) : (
+                <p className="muted">No ingredients are listed directly for this recipe. Its included recipes are managed in Grocy.</p>
+              )}
             </div>
           </section>
           <section className="panel" aria-labelledby="instructions-heading">
-            <div className="panel-bar"><h2 id="instructions-heading">Instructions</h2></div>
+            <div className="panel-bar">
+              <h2 id="instructions-heading">Instructions</h2>
+            </div>
             <div className="panel-body">
-              {recipe.instructions ? <p className="recipe-instructions">{recipe.instructions}</p> : <p className="muted">No instructions provided.</p>}
+              {recipe.instructions ? (
+                <p className="recipe-instructions">{recipe.instructions}</p>
+              ) : (
+                <p className="muted">No instructions provided.</p>
+              )}
             </div>
           </section>
         </div>
       )}
-      <footer>Pantrybox // Powered by Grocy</footer>
+      <footer>Pantrybox · Powered by Grocy</footer>
     </main>
   )
 }

@@ -62,7 +62,7 @@ export function ProductCreationDialog({
       }}
     >
       <div className="dialog-bar">
-        <h2 id="creation-title">Add product</h2>
+        <h2 id="creation-title">Add food</h2>
         <button
           type="button"
           className="dialog-close"

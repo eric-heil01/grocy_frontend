@@ -14,14 +14,15 @@
 
 .picker-bin {
   margin-top: 8px;
-  border: var(--border-w) solid var(--border-strong);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .picker-state {
-  padding: 10px 12px;
+  padding: 10px 14px;
   font-size: 0.88rem;
   border-bottom: 1px solid var(--border-soft);
 }
@@ -48,8 +49,8 @@
   border-radius: 0;
   justify-content: space-between;
   text-align: left;
-  min-height: 48px;
-  padding: 8px 12px;
+  min-height: var(--touch-min);
+  padding: 10px 14px;
 }
 
 .shared-product-picker .create-product-link {
@@ -58,16 +59,14 @@
   justify-content: flex-start;
   gap: 8px;
   width: 100%;
-  min-height: 44px;
-  padding: 8px 12px;
+  min-height: var(--touch-min);
+  padding: 10px 14px;
   border: 0;
   border-radius: 0;
   background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 800;
-  font-size: 0.86rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--accent-soft-ink);
+  font-weight: 700;
+  font-size: 0.9rem;
 }
 
 .shared-product-picker .create-product-link:hover:not(:disabled) {
@@ -77,18 +76,20 @@
 
 .shared-product-picker .selected-product {
   margin-top: 10px;
-  padding: 8px 12px;
-  background: var(--bg-subtle);
-  border: 1.5px solid var(--border-strong);
+  padding: 10px 14px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-soft-border);
   border-radius: var(--radius-md);
+  color: var(--accent-soft-ink);
 }
 
 .shared-product-picker .product-created {
-  padding: 10px 12px;
+  padding: 10px 14px;
   margin-top: 10px;
-  border: 1.5px solid var(--status-ok);
+  border: 1px solid var(--status-ok-border);
+  border-left: 4px solid var(--status-ok);
   border-radius: var(--radius-md);
   background: var(--status-ok-bg);
   font-weight: 600;
-  font-size: 0.88rem;
+  font-size: 0.9rem;
 }

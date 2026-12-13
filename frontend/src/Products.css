@@ -28,44 +28,43 @@
 
 .product-form {
   padding: var(--pad-panel);
-  border: var(--border-w) solid var(--border-strong);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
   margin: 0 0 20px;
   max-width: 720px;
 }
 
 .product-help {
   color: var(--ink-muted);
-  font-size: 0.85rem;
+  font-size: 0.86rem;
   margin: 4px 0 14px;
 }
 
 .product-page details {
   margin-top: 16px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   background: var(--bg-subtle);
-  border: 1.5px solid var(--border-soft);
+  border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
 }
 
 .product-page summary {
   cursor: pointer;
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  min-height: 36px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  min-height: 40px;
   display: flex;
   align-items: center;
 }
 
 .duplicate-products {
-  padding: 12px 14px;
+  padding: 14px 16px;
   margin: 10px 0 14px;
   background: var(--status-warn-bg);
-  border: var(--border-w) solid var(--status-warn);
+  border: 1px solid var(--status-warn-border);
+  border-left: 4px solid var(--status-warn);
   border-radius: var(--radius-md);
 }
 

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatDay, getDashboard, getProductDetails } from './api'
 import type { Dashboard, MealDay, ProductOption, RecipeOption } from './api'
 import './App.css'
+import Icon from './Icon'
+import { Badge, ErrorState, LoadingState } from './components/ui'
 import Groceries from './Groceries'
 import Meals from './Meals'
 import { RecipeDetailView, RecipeLibrary } from './Recipes'
@@ -34,6 +36,48 @@ import type { DinnerHandoff, GroceryHandoff, InventoryHandoff, RecipeUse, Workfl
 import { asProductOption, ingredientReviewId, restoreDinnerHandoff, restoreDinnerReview, restoreRecipeSuggestion, reviewToken, shoppingQueueId, validAmount } from './workflows'
 import type { DinnerReview } from './workflows'
 import { saveSessionDraftNow, sessionStorageAvailable, useSessionDraft } from './sessionDraft'
+import { useRequirements } from './useRequirements'
+
+function timeGreeting(): string {
+  const hour = new Date().getHours()
+  if (hour < 12) return 'Good morning'
+  if (hour < 17) return 'Good afternoon'
+  return 'Good evening'
+}
+
+function TonightReadiness({ recipeId }: { recipeId: number }) {
+  const { data } = useRequirements(recipeId, null)
+  if (!data || data.ingredient_free) return null
+  const missing = data.ingredients.filter(row => row.state === 'missing')
+  if (missing.length > 0) {
+    return (
+      <div className="dinner-readiness">
+        <Badge tone="warn" icon="alert">
+          {missing.length} missing {missing.length === 1 ? 'ingredient' : 'ingredients'}
+        </Badge>
+        <a className="panel-cta-inline" href={`#recipes/${recipeId}/ingredients`}>
+          Check ingredients →
+        </a>
+      </div>
+    )
+  }
+  if (data.complete && data.ingredients.length > 0) {
+    return (
+      <div className="dinner-readiness">
+        <Badge tone="ok" icon="check">
+          Ready to cook
+        </Badge>
+      </div>
+    )
+  }
+  return (
+    <div className="dinner-readiness">
+      <a className="panel-cta-inline" href={`#recipes/${recipeId}/ingredients`}>
+        Check ingredients →
+      </a>
+    </div>
+  )
+}
 
 function MealNames({ day }: { day: MealDay }) {
   if (!day.available) return <span className="muted">Dinner information unavailable</span>
@@ -55,11 +99,13 @@ function DashboardHome({
   savedListSyncKey,
   onAddProduct,
   onShopFor,
+  onStartCooking,
 }: {
   active: boolean
   savedListSyncKey: number
   onAddProduct: () => void
   onShopFor: (id: number, name: string, missing: number) => void
+  onStartCooking: (recipeId: number) => void
 }) {
   const { preferences } = usePreferences()
   const [data, setData] = useState<Dashboard | null>(null)
@@ -200,11 +246,14 @@ function DashboardHome({
           .slice(1)
           .filter(day => day.available && day.planned && day.meals.length > 0)
           .slice(0, 2)
+        const primaryRecipe = data.dinner_tonight.available
+          ? data.dinner_tonight.meals.find(meal => meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0) ?? null
+          : null
         return (
           <section key="dinner" className="panel col-7 dinner" aria-labelledby="dash-dinner-heading">
             <div className="panel-bar featured">
               <h2 id="dash-dinner-heading">Dinner tonight</h2>
-              <span>THIS EVENING</span>
+              <span>{data.dinner_tonight.available && data.dinner_tonight.planned ? 'Planned' : 'Open'}</span>
             </div>
             <div className="panel-body">
               <div className="dinner-name">
@@ -214,21 +263,39 @@ function DashboardHome({
                   <MealNames day={data.dinner_tonight} />
                 )}
               </div>
+              {active && primaryRecipe?.recipe_id && <TonightReadiness recipeId={primaryRecipe.recipe_id} />}
               {nextPlanned.length > 0 && (
                 <p className="muted dinner-next">
-                  Next up:{' '}
+                  Coming up:{' '}
                   {nextPlanned
                     .map(
                       day =>
-                        `${formatDay(day.date, { weekday: 'short' })} ${day.meals.map(m => m.name).join(', ')}`
+                        `${formatDay(day.date, { weekday: 'short' })} — ${day.meals.map(m => m.name).join(', ')}`
                     )
                     .join(' · ')}
                 </p>
               )}
               <div className="panel-foot-actions">
-                <a className="panel-cta btn-ink-link" href="#meals">
-                  Plan dinners <span aria-hidden="true">→</span>
-                </a>
+                {primaryRecipe?.recipe_id ? (
+                  <>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => onStartCooking(primaryRecipe.recipe_id!)}
+                    >
+                      <Icon name="flame" />
+                      <span>Start cooking</span>
+                    </button>
+                    <a className="panel-cta" href="#meals">
+                      Plan dinners
+                    </a>
+                  </>
+                ) : (
+                  <a className="panel-cta panel-cta-primary" href="#meals">
+                    <Icon name="calendar" />
+                    <span>Plan dinner</span>
+                  </a>
+                )}
               </div>
             </div>
           </section>
@@ -237,17 +304,18 @@ function DashboardHome({
 
       case 'groceries': {
         const remaining = data.shopping_list.remaining_items ?? 0
+        const total = data.shopping_list.total_items ?? 0
         const previewItems = data.shopping_list.items
           .slice()
           .sort((a, b) => Number(a.done) - Number(b.done))
-          .slice(0, 3)
+          .slice(0, 4)
         return (
           <section key="groceries" className="panel col-5 groceries" aria-labelledby="dash-groceries-heading">
             <div className="panel-bar">
-              <span id="dash-groceries-heading">
-                Grocery list{data.shopping_list.name ? ` · ${data.shopping_list.name}` : ''}
-              </span>
-              <span>{data.shopping_list.available ? `${remaining} LEFT` : 'UNAVAILABLE'}</span>
+              <h2 id="dash-groceries-heading">
+                Shopping list{data.shopping_list.name ? ` · ${data.shopping_list.name}` : ''}
+              </h2>
+              <span>{data.shopping_list.available ? `${remaining} left` : 'Unavailable'}</span>
             </div>
             <div className="panel-body">
               {data.shopping_list.available ? (
@@ -255,7 +323,7 @@ function DashboardHome({
                   <p className="count">
                     {remaining}
                     <span>
-                      {remaining === 1 ? 'item remaining' : 'items remaining'} · {data.shopping_list.total_items} total
+                      {remaining === 1 ? 'item remaining' : 'items remaining'} · {total} total
                     </span>
                   </p>
                   {previewItems.length > 0 && (
@@ -273,11 +341,11 @@ function DashboardHome({
                   )}
                 </>
               ) : (
-                <p>Grocery information unavailable.</p>
+                <p className="muted">Shopping list information is temporarily unavailable.</p>
               )}
               <div className="panel-foot-actions">
-                <a className="panel-cta panel-cta-primary" href="#groceries">
-                  View grocery list <span aria-hidden="true">→</span>
+                <a className="panel-cta panel-cta-primary panel-cta-full" href="#groceries">
+                  Open shopping list <span aria-hidden="true">→</span>
                 </a>
               </div>
             </div>
@@ -289,8 +357,8 @@ function DashboardHome({
         return (
           <section key="week" className="panel col-6 week" aria-labelledby="dash-week-heading">
             <div className="panel-bar">
-              <span id="dash-week-heading">Upcoming dinners</span>
-              <span>NEXT 7 DAYS</span>
+              <h2 id="dash-week-heading">Upcoming meals</h2>
+              <span>Next 7 days</span>
             </div>
             <div className="panel-body">
               <ol className="days">
@@ -319,24 +387,28 @@ function DashboardHome({
         return (
           <section key="lowstock" className="panel col-6 inventory" aria-labelledby="dash-low-heading">
             <div className={`panel-bar${data.inventory.available && data.inventory.low_stock.length > 0 ? ' alert' : ''}`}>
-              <span id="dash-low-heading">Restock alert · Running low</span>
+              <h2 id="dash-low-heading">Needs attention in your pantry</h2>
               <span>
-                {data.inventory.available ? `${data.inventory.low_stock.length} ITEMS` : 'UNAVAILABLE'}
+                {data.inventory.available
+                  ? `${data.inventory.low_stock.length} ${data.inventory.low_stock.length === 1 ? 'item' : 'items'}`
+                  : 'Unavailable'}
               </span>
             </div>
             <div className="panel-body">
               {!data.inventory.available ? (
-                <p>Inventory information unavailable.</p>
+                <p className="muted">Pantry information is temporarily unavailable.</p>
               ) : data.inventory.low_stock.length === 0 ? (
-                <p className="muted">No products below their minimum stock level.</p>
+                <p className="muted">Everything is well stocked right now.</p>
               ) : (
                 <ul className="stock">
                   {data.inventory.low_stock.map(item => (
                     <li key={item.id}>
                       <strong>{item.name}</strong>
-                      <span className="stamp stamp-warn">{item.amount_missing} short</span>
-                      <button type="button" className="btn-sm" onClick={() => onShopFor(item.id, item.name, item.amount_missing)}>
-                        Add to groceries
+                      <Badge tone="warn" icon="alert">
+                        Running low · {item.amount_missing} short
+                      </Badge>
+                      <button type="button" className="btn-sm btn-soft" onClick={() => onShopFor(item.id, item.name, item.amount_missing)}>
+                        Add to shopping
                       </button>
                     </li>
                   ))}
@@ -344,7 +416,7 @@ function DashboardHome({
               )}
               <div className="panel-foot-actions">
                 <a className="panel-cta" href="#inventory">
-                  See what you have <span aria-hidden="true">→</span>
+                  Open pantry <span aria-hidden="true">→</span>
                 </a>
               </div>
             </div>
@@ -355,30 +427,35 @@ function DashboardHome({
         return (
           <section key="actions" className="panel col-6" aria-labelledby="dash-actions-heading">
             <div className="panel-bar">
-              <span id="dash-actions-heading">Quick actions</span>
-              <span>HOUSEHOLD</span>
+              <h2 id="dash-actions-heading">Quick actions</h2>
+              <span>Shortcuts</span>
             </div>
             <div className="panel-body">
               <nav className="dashboard-shortcuts" aria-label="Household shortcuts">
                 <a className="shortcut-btn" href="#groceries">
-                  Add groceries
+                  <Icon name="shopping" />
+                  <span>Shopping list</span>
                 </a>
                 <a className="shortcut-btn" href="#inventory">
-                  Check inventory
+                  <Icon name="pantry" />
+                  <span>Check pantry</span>
                 </a>
                 <a className="shortcut-btn" href="#meals">
-                  Plan dinner
+                  <Icon name="meals" />
+                  <span>Plan meals</span>
                 </a>
-                <a className="shortcut-btn" href="#products">
-                  Browse products
+                <a className="shortcut-btn" href="#recipes">
+                  <Icon name="recipes" />
+                  <span>Browse recipes</span>
                 </a>
               </nav>
               <div className="quick-secondary">
                 <button type="button" className="btn-sm" onClick={onAddProduct}>
-                  + New product
+                  <Icon name="plus" />
+                  <span>Add food</span>
                 </button>
                 <a className="panel-cta-inline" href="#settings">
-                  Customize board →
+                  Customize home →
                 </a>
               </div>
             </div>
@@ -389,52 +466,60 @@ function DashboardHome({
 
   return (
     <main tabIndex={-1} className="home-page">
-      <div className="header-strip">
+      <div className="home-hero">
         <div className="header-strip-text">
-          <p className="mono-meta" title={data ? `Household timezone: ${data.timezone}` : undefined}>
-            {data
-              ? `${formatDay(data.today, { weekday: 'short', month: 'short', day: 'numeric' })} · HOUSEHOLD BOARD`
-              : 'HOUSEHOLD BOARD'}
+          <p className="home-greeting-date" title={data ? `Household timezone: ${data.timezone}` : undefined}>
+            {timeGreeting()}
+            {data ? ` · ${formatDay(data.today, { weekday: 'long', month: 'long', day: 'numeric' })}` : ''}
           </p>
           <h1 tabIndex={-1}>{preferences.householdName}</h1>
         </div>
-        <div className="header-strip-actions">
+        <div className="home-hero-actions">
           <button
             type="button"
             className="btn-sm"
             disabled={hasVisibleBuiltIn ? loading : savedListLoading}
             onClick={refresh}
           >
-            Refresh
+            <Icon name="refresh" />
+            <span>Refresh</span>
           </button>
+          <a
+            className="home-settings-gear"
+            href="#settings"
+            aria-label="Open Settings"
+            title="Settings"
+          >
+            <Icon name="settings" />
+            <span>Settings</span>
+          </a>
         </div>
       </div>
 
-      {hasVisibleBuiltIn && loading && (
-        <p role="status" className="message">
-          Loading your household...
-        </p>
-      )}
+      {hasVisibleBuiltIn && loading && <LoadingState message="Loading your household..." />}
       {hasVisibleBuiltIn && error && (
-        <div role="alert" className="message error">
-          <p>{error}</p>
-          <button type="button" onClick={retryBuiltIn}>
-            Try again
-          </button>
-        </div>
+        <ErrorState
+          title="Could not load Home"
+          message={error}
+          action={
+            <button type="button" className="primary" onClick={retryBuiltIn}>
+              Try again
+            </button>
+          }
+        />
       )}
 
       {visibleSections.length === 0 ? (
         <section className="panel">
           <div className="panel-bar">
-            <span>Dashboard customized</span>
-            <span>0 SECTIONS SHOWN</span>
+            <h2>Home sections hidden</h2>
+            <span>0 shown</span>
           </div>
           <div className="panel-body">
-            <p>All dashboard sections are currently hidden.</p>
+            <p className="muted">All Home sections are currently hidden on this device.</p>
             <div className="panel-foot-actions">
               <a className="panel-cta panel-cta-primary" href="#settings">
-                Open Appearance &amp; Settings →
+                Open Settings →
               </a>
             </div>
           </div>
@@ -454,13 +539,17 @@ function DashboardHome({
         </>
       )}
 
-      <footer>Pantrybox // Powered by Grocy</footer>
+      <footer>Pantrybox · Powered by Grocy</footer>
     </main>
   )
 }
 
 const QUEUES_KEY = 'recipes.shoppingQueues'
 const VALID_ROUTES = ['#groceries', '#meals', '#recipes', '#recipes/new', '#products', '#inventory', '#settings']
+const ROUTE_ALIASES: Record<string, string> = {
+  '#shopping': '#groceries',
+  '#pantry': '#inventory',
+}
 
 function recipeDetailId(hash: string): number | null {
   const match = /^#recipes\/([1-9]\d*)$/.exec(hash)
@@ -470,7 +559,9 @@ function recipeDetailId(hash: string): number | null {
 }
 
 function currentRoute(): string {
-  const hash = window.location.hash
+  const raw = window.location.hash
+  const hash = Object.hasOwn(ROUTE_ALIASES, raw) ? ROUTE_ALIASES[raw] : raw
+  if (hash !== raw) window.history.replaceState(null, '', hash)
   return isCookingRoute(hash) || shoppingQueueId(hash) !== null || VALID_ROUTES.includes(hash) || recipeDetailId(hash) !== null || editId(hash) !== null || ingredientReviewId(hash) !== null ? hash : '#'
 }
 
@@ -552,12 +643,12 @@ function AppShell() {
   useEffect(() => {
     const titles: Record<string, string> = {
       '#': 'Home',
-      '#groceries': 'Groceries',
+      '#groceries': 'Shopping',
       '#meals': 'Meals',
-      '#recipes': 'Recipe library',
-      '#recipes/new': 'New recipe',
-      '#products': 'Products',
-      '#inventory': 'Inventory',
+      '#recipes': 'Recipes',
+      '#recipes/new': 'Add recipe',
+      '#products': 'Food catalog',
+      '#inventory': 'Pantry',
       '#settings': 'Settings',
     }
     document.title = `${isCookingRoute(page) ? 'Cooking mode' : shoppingQueueId(page) ? 'Shopping queue' : ingredientReviewId(page) ? 'Check ingredients' : editId(page) !== null ? 'Edit recipe' : detailId !== null ? 'Recipe details' : titles[page] ?? 'Home'} | Pantrybox`
@@ -639,7 +730,7 @@ function AppShell() {
   }
 
   return (
-    <>
+    <div className="app-shell">
       <AppHeader
         page={page}
         onAdd={() => {
@@ -647,6 +738,7 @@ function AppShell() {
           setCreating(true)
         }}
       />
+      <div className="app-content">
       <div className={`app-notice${notice ? ' has-notice' : ''}`} role="status">
         {notice}
       </div>
@@ -656,6 +748,7 @@ function AppShell() {
             active={page === '#'}
             savedListSyncKey={savedListRevision + productRevision + inventoryRevision}
             onShopFor={(id, name, missing) => void handleLowStock(id, name, missing)}
+            onStartCooking={recipeId => startCooking(recipeId, null, '#', null)}
             onAddProduct={() => {
               setNotice('')
               setCreating(true)
@@ -820,13 +913,14 @@ function AppShell() {
             setCreating(false)
             setNotice(
               created
-                ? `Product saved: ${product.name}. Ready to use when you need it.`
+                ? `Food saved: ${product.name}. Ready to use when you need it.`
                 : `${product.name} already exists and is ready to use.`
             )
           }}
         />
       )}
-    </>
+      </div>
+    </div>
   )
 }
 

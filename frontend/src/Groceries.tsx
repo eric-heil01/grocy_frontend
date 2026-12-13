@@ -3,6 +3,8 @@ import type { FormEvent, RefObject } from 'react'
 import { addGroceryItem, getGroceryEntries, getGroceryLists, getProductDetails, removeGroceryItem, updateGroceryItem } from './api'
 import type { GroceryCreate, GroceryEntries, GroceryItem, GroceryLists, ProductOption } from './api'
 import './Groceries.css'
+import Icon from './Icon'
+import { Badge, EmptyState, Fab, QuantityStepper, SearchField, Toast } from './components/ui'
 import ProductPicker from './ProductPicker'
 import StockMeasurementInput, { useStockMeasurement } from './StockMeasurementInput'
 import { restoreStockMeasurement } from './stockMeasurementDraft'
@@ -51,6 +53,7 @@ type AddItemProps = {
   onProductBusy: (busy: boolean) => void
   disabled: boolean
   searchInputRef: RefObject<HTMLInputElement | null>
+  sectionRef: RefObject<HTMLElement | null>
   onAdd: (entry: GroceryCreate, reset: () => void) => Promise<void>
 }
 
@@ -65,6 +68,7 @@ function AddItem({
   measurementRevision,
   onProductCreated,
   searchInputRef,
+  sectionRef,
 }: AddItemProps) {
   const [mode, setMode] = useState<'product' | 'text'>(initialDraft?.mode ?? 'product')
   const [query, setQuery] = useState(initialDraft?.query ?? '')
@@ -121,18 +125,18 @@ function AddItem({
   }
 
   return (
-    <section className="panel add-item" aria-labelledby="add-heading">
+    <section ref={sectionRef} className="panel add-item" aria-labelledby="add-heading">
       <div className="panel-bar">
-        <span id="add-heading">Add an item</span>
+        <h2 id="add-heading">Add an item</h2>
         <span>{listName}</span>
       </div>
       <div className="panel-body">
         <form onSubmit={submit}>
           <fieldset disabled={disabled}>
-            <legend className="sr-only">New grocery item</legend>
+            <legend className="sr-only">New shopping item</legend>
             <div className="seg-box entry-mode" role="group" aria-label="Item type">
               <button type="button" aria-pressed={mode === 'product'} onClick={() => setMode('product')}>
-                Existing product
+                Pantry food
               </button>
               <button
                 type="button"
@@ -142,7 +146,7 @@ function AddItem({
                   setMeasurementDraft(null)
                 }}
               >
-                Free-text item
+                Quick note
               </button>
             </div>
             {mode === 'product' && (
@@ -172,24 +176,17 @@ function AddItem({
               />
             )}
             <div className="add-fields">
-              <label>
-                <span>
-                  Quantity
-                  {product && mode === 'product' && (
-                    <small>in {measurement.selected?.name ?? product.unit_name ?? 'stock units'}</small>
-                  )}
-                </span>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  min="0.000000001"
-                  max="1000000000"
-                  step="any"
-                  required
-                  value={amount}
-                  onChange={event => setAmount(event.target.value)}
-                />
-              </label>
+              <QuantityStepper
+                label="Quantity"
+                unitHint={
+                  product && mode === 'product'
+                    ? `in ${measurement.selected?.name ?? product.unit_name ?? 'stock units'}`
+                    : undefined
+                }
+                value={amount}
+                onChange={setAmount}
+                disabled={disabled}
+              />
               <label>
                 <span>{mode === 'text' ? 'Item name / note' : 'Note (optional)'}</span>
                 <input
@@ -202,7 +199,7 @@ function AddItem({
               </label>
             </div>
             {mode === 'product' && query.trim() && !product && (
-              <p className="muted add-hint">Select a product from the search results above, or create a new one.</p>
+              <p className="muted add-hint">Pick a food from the results above, or add a new food.</p>
             )}
             <button
               ref={addButton}
@@ -210,7 +207,8 @@ function AddItem({
               disabled={mode === 'product' ? !product || !product.unit_id || !measurement.ready : !note.trim()}
               type="submit"
             >
-              Add to list
+              <Icon name="plus" />
+              <span>Add to list</span>
             </button>
           </fieldset>
         </form>
@@ -223,11 +221,13 @@ function ItemRow({
   item,
   disabled,
   mutate,
+  onToggleDone,
   onPutAway,
 }: {
   item: GroceryItem
   disabled: boolean
   mutate: Mutation
+  onToggleDone: (item: GroceryItem, nextDone: boolean) => void
   onPutAway?: (product: ProductOption, amount: number) => void
 }) {
   const editKey = `groceries.edit.${item.list_id}.${item.id}`
@@ -256,13 +256,7 @@ function ItemRow({
             checked={item.done}
             disabled={disabled}
             aria-label={`Mark ${item.name} ${item.done ? 'incomplete' : 'complete'}`}
-            onChange={event => {
-              const done = event.target.checked
-              void mutate(
-                () => updateGroceryItem(item.list_id, item.id, { done }),
-                done ? 'Item completed.' : 'Item marked outstanding.'
-              )
-            }}
+            onChange={event => onToggleDone(item, event.target.checked)}
           />
         </label>
         <div className="grocery-description">
@@ -279,13 +273,13 @@ function ItemRow({
               ) : (
                 <>
                   {item.amount ?? 'Quantity unavailable'}{' '}
-                  {item.unit_name ?? (item.product_id ? '(stock unit unavailable)' : '')}
+                  {item.unit_name ?? (item.product_id ? '(measurement unavailable)' : '')}
                 </>
               )}
             </span>
           </div>
           {item.note && item.note !== item.name && <small>{item.note}</small>}
-          {!item.product_id && <small className="mono-meta">Quick note</small>}
+          {!item.product_id && <small className="grocery-note-tag">Quick note</small>}
         </div>
         <button
           type="button"
@@ -307,11 +301,11 @@ function ItemRow({
       {canPutAway && !editing && (
         <div className="putaway-strip">
           <span>
-            <strong>Unpacking?</strong> Pre-fill Inventory with {item.amount ?? 1} {item.unit_name} of {item.name}.
+            <strong>Putting groceries away?</strong> Review adding {item.amount ?? 1} {item.unit_name} of {item.name} to Pantry.
           </span>
           <button
             type="button"
-            className="btn-sm primary"
+            className="btn-sm btn-soft"
             disabled={disabled}
             onClick={() =>
               onPutAway!(
@@ -347,19 +341,13 @@ function ItemRow({
           <fieldset disabled={disabled}>
             <legend>Edit {item.name}</legend>
             <div className="add-fields">
-              <label>
-                <span>Quantity {item.unit_name ? `(${item.unit_name})` : '(stock units)'}</span>
-                <input
-                  type="number"
-                  min="0.000000001"
-                  max="1000000000"
-                  step="any"
-                  inputMode="decimal"
-                  required
-                  value={amount}
-                  onChange={event => setAmount(event.target.value)}
-                />
-              </label>
+              <QuantityStepper
+                label="Quantity"
+                unitHint={item.unit_name ? `(${item.unit_name})` : '(stock units)'}
+                value={amount}
+                onChange={setAmount}
+                disabled={disabled}
+              />
               <label>
                 <span>{item.product_id ? 'Note' : 'Item name / note'}</span>
                 <input
@@ -436,8 +424,12 @@ export default function Groceries({
     typeof value === 'string' && (['#', '#groceries', '#products', '#inventory'].includes(value) || ingredientReviewId(value) || shoppingQueueId(value))
       ? value as WorkflowOrigin : null)
   const [draftEpoch, setDraftEpoch] = useState(0)
+  const [listFilter, setListFilter] = useState('')
+  const [showCompleted, setShowCompleted] = useState(true)
+  const [undoAction, setUndoAction] = useState<{ listId: number; itemId: number; name: string; previousDone: boolean } | null>(null)
   const lastPrefillId = useRef<number | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const addSectionRef = useRef<HTMLElement>(null)
 
   const cacheDraft = useCallback(
     (draft: GroceryDraft) => {
@@ -466,8 +458,6 @@ export default function Groceries({
         setDrafts(previous => {
           const original = previous[selected]
           if (original?.product?.id !== selectedProductId) return previous
-          // Keep the reviewed unit with its amount. The write precondition
-          // rejects it if Grocy has since changed the product's stock unit.
           if (current.unit_id !== original.product.unit_id) return previous
           const updated = current.active && current.unit_id
             ? { id: current.id, name: current.name, unit_id: current.unit_id, unit_name: current.unit_name }
@@ -477,7 +467,7 @@ export default function Groceries({
         })
       })
       .catch(() => {
-        if (!controller.signal.aborted) setStatus('Check this product selection before adding. Product details could not be verified.')
+        if (!controller.signal.aborted) setStatus('Check this food selection before adding. Details could not be verified.')
       })
     return () => controller.abort()
   }, [selected, selectedProductId, setDrafts])
@@ -563,7 +553,6 @@ export default function Groceries({
   useEffect(() => {
     if (listRevision === seenListRevision.current || mutationLock.current) return
     seenListRevision.current = listRevision
-    // Re-read in the background; this never clears a pending recovery warning.
     setReload(n => n + 1)
   }, [listRevision])
 
@@ -574,6 +563,7 @@ export default function Groceries({
     setError('')
     setEntries(null)
     setStatus('')
+    setUndoAction(null)
     if (!catalog || !entries) {
       setCatalog(null)
       setCatalogAttempt(n => n + 1)
@@ -589,6 +579,7 @@ export default function Groceries({
     setBusy(true)
     setError('')
     setStatus('')
+    setUndoAction(null)
     let saved = false
     try {
       await operation()
@@ -612,9 +603,44 @@ export default function Groceries({
     }
   }
 
+  function toggleItemDone(item: GroceryItem, nextDone: boolean) {
+    const previousDone = item.done
+    void mutate(
+      () => updateGroceryItem(item.list_id, item.id, { done: nextDone }),
+      nextDone ? `Checked off ${item.name}.` : `Moved ${item.name} back to your list.`,
+      () => {
+        setUndoAction({ listId: item.list_id, itemId: item.id, name: item.name, previousDone })
+        if (nextDone) setShowCompleted(true)
+      },
+    )
+  }
+
+  function focusAddForm() {
+    addSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    searchInputRef.current?.focus()
+  }
+
+  const filterLower = listFilter.trim().toLocaleLowerCase()
+  const matchesFilter = (item: GroceryItem) => {
+    if (!filterLower) return true
+    return (
+      item.name.toLocaleLowerCase().includes(filterLower) ||
+      (item.note ?? '').toLocaleLowerCase().includes(filterLower)
+    )
+  }
+
   const remainingItems = entries ? entries.items.filter(item => !item.done) : []
   const completedItems = entries ? entries.items.filter(item => item.done) : []
+  const visibleRemaining = remainingItems.filter(matchesFilter)
+  const visibleCompleted = completedItems.filter(matchesFilter)
+  const remainingCatalog = visibleRemaining.filter(item => item.product_id !== null)
+  const remainingNotes = visibleRemaining.filter(item => item.product_id === null)
+  const splitRemainingGroups = remainingCatalog.length > 0 && remainingNotes.length > 0
+
   const existingProduct = remainingItems.filter(item => item.product_id === selectedProductId && selectedProductId !== null)
+  const progressPct = entries && entries.total_items > 0
+    ? Math.round((completedItems.length / entries.total_items) * 100)
+    : 0
 
   return (
     <main tabIndex={-1} className="grocery-page">
@@ -622,10 +648,10 @@ export default function Groceries({
         <div className="header-strip-text">
           <p className="mono-meta">
             {entries
-              ? `ACTIVE LIST: ${entries.name} · ${entries.remaining_items} REMAINING`
-              : 'SHOPPING TICKET'}
+              ? `${entries.name} · ${entries.remaining_items} left to buy`
+              : 'Shopping'}
           </p>
-          <h1 tabIndex={-1}>Your grocery list.</h1>
+          <h1 tabIndex={-1}>Shopping list</h1>
         </div>
         <div className="header-strip-actions">
           {catalog && catalog.lists.length > 0 && (
@@ -636,8 +662,6 @@ export default function Groceries({
                 value={selected ?? ''}
                 disabled={busy || productBusy || needsRefresh}
                 onChange={event => {
-                  // A suggested product belongs to the destination list the user
-                  // ultimately chooses. Never overwrite that list's existing draft.
                   if (activeHandoff) {
                     setPendingPrefill(activeHandoff)
                     setActiveHandoff(null)
@@ -647,7 +671,8 @@ export default function Groceries({
                   setLoading(true)
                   setError('')
                   setStatus('')
-                  // A prior uncertain write must still be reconciled explicitly.
+                  setUndoAction(null)
+                  setListFilter('')
                 }}
               >
                 {catalog.lists.map(list => (
@@ -659,14 +684,15 @@ export default function Groceries({
             </label>
           )}
           <button type="button" className="btn-sm" disabled={loading || busy || productBusy} onClick={refresh}>
-            Refresh
+            <Icon name="refresh" />
+            <span>Refresh</span>
           </button>
         </div>
       </div>
 
       {pendingPrefill && (
-        <aside className="message" aria-label="Incoming grocery product">
-          <p>You have an unfinished grocery item. Replace its inputs with <strong>{pendingPrefill.product.name}</strong>?</p>
+        <aside className="message" aria-label="Incoming shopping item">
+          <p>You have an unfinished shopping item. Replace its inputs with <strong>{pendingPrefill.product.name}</strong>?</p>
           <div className="edit-actions">
             <button type="button" className="btn-sm primary" disabled={busy || loading || needsRefresh || productBusy} onClick={() => applyPrefill(pendingPrefill)}>Use {pendingPrefill.product.name}</button>
             <button type="button" className="btn-sm" onClick={() => setPendingPrefill(null)}>Keep current draft</button>
@@ -675,7 +701,10 @@ export default function Groceries({
       )}
       {returnOrigin && onReturn && (
         <button type="button" className="btn-sm workflow-return" onClick={() => onReturn(returnOrigin)}>
-          Return to {shoppingQueueId(returnOrigin) ? 'shopping queue' : ingredientReviewId(returnOrigin) ? 'ingredient review' : returnOrigin === '#' ? 'dashboard' : returnOrigin === '#inventory' ? 'inventory' : 'products'}
+          <Icon name="arrow-left" />
+          <span>
+            Return to {shoppingQueueId(returnOrigin) ? 'shopping queue' : ingredientReviewId(returnOrigin) ? 'ingredient review' : returnOrigin === '#' ? 'home' : returnOrigin === '#inventory' ? 'pantry' : 'food catalog'}
+          </span>
         </button>
       )}
 
@@ -688,28 +717,26 @@ export default function Groceries({
         </div>
       )}
       {needsRefresh && !error && (
-        <p className="message" role="alert">A previous grocery change needs review. Refresh the list and check its entries before adding or editing anything else.</p>
+        <p className="message" role="alert">A previous shopping change needs review. Refresh the list and check its entries before adding or editing anything else.</p>
       )}
 
       <p className="grocery-status" role="status">
-        {busy ? 'Saving and refreshing your list...' : loading ? 'Loading your groceries...' : status}
+        {busy ? 'Saving and refreshing your list...' : loading ? 'Loading your shopping list...' : status}
       </p>
-      {returnOrigin && (ingredientReviewId(returnOrigin) || shoppingQueueId(returnOrigin)) && existingProduct.length > 0 && <aside className="message" aria-label="Already on this list">
-        <strong>{existingProduct[0].name} is already on {entries?.name}.</strong>
-        <p>{existingProduct.length} open {existingProduct.length === 1 ? 'entry' : 'entries'}. Add to list creates a separate entry.</p>
-      </aside>}
+
+      {returnOrigin && (ingredientReviewId(returnOrigin) || shoppingQueueId(returnOrigin)) && existingProduct.length > 0 && (
+        <aside className="message" aria-label="Already on this list">
+          <strong>{existingProduct[0].name} is already on {entries?.name}.</strong>
+          <p>{existingProduct.length} open {existingProduct.length === 1 ? 'entry' : 'entries'}. Adding creates a separate entry.</p>
+        </aside>
+      )}
 
       {catalog?.lists.length === 0 && (
-        <section className="panel">
-          <div className="panel-bar">
-            <span>Shopping lists</span>
-            <span>NONE FOUND</span>
-          </div>
-          <div className="panel-body">
-            <h2>No shopping lists yet</h2>
-            <p className="muted">Create a shopping list in Grocy to get started.</p>
-          </div>
-        </section>
+        <EmptyState
+          icon="shopping"
+          title="No shopping lists yet"
+          description="Create a shopping list in Grocy to start building your household checklist."
+        />
       )}
 
       {selected !== null && (
@@ -724,6 +751,7 @@ export default function Groceries({
             initialDraft={drafts[selected]}
             onDraftChange={cacheDraft}
             searchInputRef={searchInputRef}
+            sectionRef={addSectionRef}
             disabled={busy || loading || needsRefresh || !entries}
             onAdd={(entry, reset) => mutate(() => addGroceryItem(selected, entry), 'Item added.', () => { setActiveHandoff(null); reset() })}
           />
@@ -734,85 +762,190 @@ export default function Groceries({
             aria-busy={busy || loading}
           >
             <div className="panel-bar featured">
-              <span id="items-heading">{entries?.name ?? 'Grocery items'}</span>
+              <h2 id="items-heading">{entries?.name ?? 'Shopping items'}</h2>
               <span>
-                {entries ? `${entries.remaining_items} TO BUY / ${completedItems.length} CHECKED` : 'LOADING'}
+                {entries ? `${entries.remaining_items} to buy · ${completedItems.length} checked` : 'Loading'}
               </span>
             </div>
             <div className="panel-body">
               {entries && (
                 <>
-                  <div className="ticket-summary-row">
-                    <p className="count">
-                      {entries.remaining_items}
-                      <span>
-                        {entries.remaining_items === 1 ? 'item remaining' : 'items remaining'} / {entries.total_items}{' '}
-                        total
-                      </span>
-                    </p>
-                    <button
-                      type="button"
-                      className="btn-sm mobile-jump-add"
-                      onClick={() => {
-                        searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                        searchInputRef.current?.focus()
-                      }}
-                    >
-                      + Add item
-                    </button>
+                  <div className="shopping-progress-block">
+                    <div className="ticket-summary-row">
+                      <p className="count">
+                        {entries.remaining_items}
+                        <span>
+                          {entries.remaining_items === 1 ? 'item remaining' : 'items remaining'} / {entries.total_items}{' '}
+                          total
+                        </span>
+                      </p>
+                      {entries.total_items > 0 && (
+                        <Badge tone={entries.remaining_items === 0 ? 'ok' : 'accent'}>
+                          {progressPct}% picked up
+                        </Badge>
+                      )}
+                    </div>
+                    {entries.total_items > 0 && (
+                      <div
+                        className="progress-track"
+                        role="progressbar"
+                        aria-label="Shopping progress"
+                        aria-valuemin={0}
+                        aria-valuemax={entries.total_items}
+                        aria-valuenow={completedItems.length}
+                      >
+                        <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+                      </div>
+                    )}
                   </div>
 
+                  {entries.items.length > 0 && (
+                    <div className="shopping-search-wrap">
+                      <SearchField
+                        label="Search items on this list"
+                        hideLabel
+                        value={listFilter}
+                        onChange={setListFilter}
+                        placeholder="Search items on this list..."
+                        disabled={loading}
+                      />
+                    </div>
+                  )}
+
                   {entries.items.length === 0 ? (
-                    <p className="empty muted">Your list is empty. Add your first item.</p>
+                    <EmptyState
+                      icon="shopping"
+                      title="Your list is empty"
+                      description="Add items using the form or tap Add item below."
+                    />
+                  ) : visibleRemaining.length === 0 && visibleCompleted.length === 0 ? (
+                    <p className="muted" role="status">
+                      No items match &ldquo;{listFilter.trim()}&rdquo;.
+                    </p>
                   ) : (
                     <>
-                      {remainingItems.length > 0 && (
-                        <>
-                          <p className="mono-meta ticket-section-label">Still needed</p>
-                          <ul className="grocery-entries">
-                            {remainingItems.map(item => (
-                              <ItemRow
-                                key={`${selected}-${item.id}`}
-                                item={item}
-                                disabled={busy || loading || needsRefresh || productBusy}
-                                mutate={mutate}
-                              />
-                            ))}
-                          </ul>
-                        </>
+                      {remainingItems.length === 0 && completedItems.length > 0 && !filterLower && (
+                        <div className="shopping-complete-banner" role="status">
+                          <Badge tone="ok" icon="check">All picked up</Badge>
+                          <p>
+                            Every item is checked off. Checking items off does not change pantry stock — tap{' '}
+                            <strong>Put away</strong> on any item below to review and add it to your pantry.
+                          </p>
+                        </div>
                       )}
 
-                      {completedItems.length > 0 && (
+                      {splitRemainingGroups ? (
                         <>
-                          <p className="mono-meta ticket-section-label ticket-checked-label">
-                            Checked off · Checking off does not change inventory
-                          </p>
+                          <p className="mono-meta ticket-section-label">Pantry foods ({remainingCatalog.length})</p>
                           <ul className="grocery-entries">
-                            {completedItems.map(item => (
+                            {remainingCatalog.map(item => (
                               <ItemRow
                                 key={`${selected}-${item.id}`}
                                 item={item}
                                 disabled={busy || loading || needsRefresh || productBusy}
                                 mutate={mutate}
-                                onPutAway={onPutAway}
+                                onToggleDone={toggleItemDone}
+                              />
+                            ))}
+                          </ul>
+                          <p className="mono-meta ticket-section-label">Quick notes ({remainingNotes.length})</p>
+                          <ul className="grocery-entries">
+                            {remainingNotes.map(item => (
+                              <ItemRow
+                                key={`${selected}-${item.id}`}
+                                item={item}
+                                disabled={busy || loading || needsRefresh || productBusy}
+                                mutate={mutate}
+                                onToggleDone={toggleItemDone}
                               />
                             ))}
                           </ul>
                         </>
+                      ) : visibleRemaining.length > 0 ? (
+                        <>
+                          <p className="mono-meta ticket-section-label">Still needed ({visibleRemaining.length})</p>
+                          <ul className="grocery-entries">
+                            {visibleRemaining.map(item => (
+                              <ItemRow
+                                key={`${selected}-${item.id}`}
+                                item={item}
+                                disabled={busy || loading || needsRefresh || productBusy}
+                                mutate={mutate}
+                                onToggleDone={toggleItemDone}
+                              />
+                            ))}
+                          </ul>
+                        </>
+                      ) : null}
+
+                      {visibleCompleted.length > 0 && (
+                        <div className="completed-section">
+                          <button
+                            type="button"
+                            className="completed-toggle"
+                            aria-expanded={showCompleted}
+                            onClick={() => setShowCompleted(open => !open)}
+                          >
+                            <Icon name={showCompleted ? 'chevron-down' : 'chevron-right'} />
+                            <span>
+                              Checked off ({visibleCompleted.length})
+                            </span>
+                            <small className="muted">Does not change pantry automatically</small>
+                          </button>
+                          {showCompleted && (
+                            <ul className="grocery-entries">
+                              {visibleCompleted.map(item => (
+                                <ItemRow
+                                  key={`${selected}-${item.id}`}
+                                  item={item}
+                                  disabled={busy || loading || needsRefresh || productBusy}
+                                  mutate={mutate}
+                                  onToggleDone={toggleItemDone}
+                                  onPutAway={onPutAway}
+                                />
+                              ))}
+                            </ul>
+                          )}
+                        </div>
                       )}
                     </>
                   )}
-                  <p className="muted unit-help">
-                    Product quantities are in stock units. Checking an item off does not add it to inventory.
-                  </p>
                 </>
               )}
+              <p className="muted unit-help">
+                Quantities use each food&apos;s measurement unit. Check items off as you shop; pantry stock stays unchanged until you choose Put away.
+              </p>
             </div>
           </section>
         </div>
       )}
 
-      <footer>Pantrybox // Powered by Grocy</footer>
+      {selected !== null && (
+        <Fab
+          label="Add item"
+          icon="plus"
+          disabled={busy || loading || needsRefresh}
+          onClick={focusAddForm}
+        />
+      )}
+
+      {undoAction && !needsRefresh && (
+        <Toast
+          message={undoAction.previousDone ? `Moved ${undoAction.name} back to your list.` : `Checked off ${undoAction.name}.`}
+          busy={busy}
+          onUndo={() => {
+            const target = undoAction
+            setUndoAction(null)
+            void mutate(
+              () => updateGroceryItem(target.listId, target.itemId, { done: target.previousDone }),
+              `Restored ${target.name}.`,
+            )
+          }}
+          onDismiss={() => setUndoAction(null)}
+        />
+      )}
+
+      <footer>Pantrybox · Powered by Grocy</footer>
     </main>
   )
 }

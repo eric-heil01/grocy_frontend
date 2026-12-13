@@ -1,0 +1,68 @@
+/* ==========================================================================
+   THEME: Everyday (Default Light)
+   Bg #F5F7FA · Surface #FFFFFF · Primary #315C95 · Text #26374D · Accent #DCE8F6
+   ========================================================================== */
+
+:root[data-theme="everyday"] {
+  color-scheme: light;
+
+  --bg-canvas: #F5F7FA;
+  --bg-surface: #FFFFFF;
+  --bg-surface-elevated: #FFFFFF;
+  --bg-bar: #EDF2F8;
+  --bg-subtle: #F0F4F9;
+
+  --ink: #26374D;
+  --ink-muted: #4B5E75;
+  --ink-inverse: #FFFFFF;
+
+  --border-strong: #C3D0E0;
+  --border-soft: #E1E8F0;
+
+  --accent: #315C95;
+  --accent-hover: #254877;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #DCE8F6;
+  --accent-soft-ink: #1F3F6B;
+  --accent-soft-border: #B3CBE8;
+
+  --brand-bg: #315C95;
+  --brand-ink: #FFFFFF;
+  --nav-bg: #FFFFFF;
+  --nav-active-bg: #DCE8F6;
+  --nav-active-ink: #1F3F6B;
+  --nav-active-accent: #315C95;
+
+  --bar-featured-bg: #315C95;
+  --bar-featured-ink: #FFFFFF;
+  --bar-alert-bg: #B45309;
+  --bar-alert-ink: #FFFFFF;
+
+  --loc-cold: #0369A1;
+  --loc-cold-bg: #E0F2FE;
+  --loc-dry: #475569;
+  --loc-dry-bg: #EEF2F6;
+
+  --status-ok: #166534;
+  --status-ok-bg: #DCFCE7;
+  --status-ok-border: #86EFAC;
+  --status-ok-ink: #FFFFFF;
+
+  --status-warn: #9A3412;
+  --status-warn-bg: #FFEDD5;
+  --status-warn-border: #FDBA74;
+
+  --status-danger: #B91C1C;
+  --status-danger-bg: #FEE2E2;
+  --status-danger-border: #FCA5A5;
+
+  --status-info: #1E40AF;
+  --status-info-bg: #DBEAFE;
+  --status-info-border: #93C5FD;
+
+  --disabled-bg: #E9EEF5;
+  --disabled-ink: #5A6B80;
+
+  --focus-ring: #2563EB;
+  --backdrop: rgba(15, 23, 42, 0.52);
+}

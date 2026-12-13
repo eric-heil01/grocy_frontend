@@ -1,10 +1,17 @@
-import { DEFAULT_THEME_ID, getTheme, isThemeId } from './themes.ts'
+import {
+  buildCustomTheme,
+  CUSTOM_TOKEN_KEYS,
+  DEFAULT_CUSTOM_COLORS,
+  sanitizeCustomColors,
+} from './colorContrast.ts'
+import type { CustomThemeColors } from './colorContrast.ts'
+import { DEFAULT_THEME_ID, getTheme, migrateThemeId } from './themes.ts'
 import type { ThemeId } from './themes.ts'
 
 export type AppearanceMode = 'light' | 'dark' | 'system'
 export type TextSize = 'standard' | 'large' | 'larger'
 export type Density = 'comfortable' | 'compact'
-export type LandingRoute = '#' | '#groceries' | '#inventory' | '#meals' | '#products'
+export type LandingRoute = '#' | '#groceries' | '#inventory' | '#meals' | '#recipes' | '#products'
 export type BuiltInDashboardSectionId = 'dinner' | 'groceries' | 'week' | 'lowstock' | 'actions'
 export type SavedListDashboardSectionId = `saved-list:${string}`
 export type DashboardSectionId = BuiltInDashboardSectionId | SavedListDashboardSectionId
@@ -36,8 +43,9 @@ export function isBuiltInDashboardSectionId(id: string): id is BuiltInDashboardS
 }
 
 export interface UserPreferences {
-  version: 1
+  version: 2
   theme: ThemeId
+  customTheme: CustomThemeColors
   appearance: AppearanceMode
   textSize: TextSize
   density: Density
@@ -51,15 +59,16 @@ export const STORAGE_KEY = 'pantrybox.preferences.v1'
 export const DEFAULT_DASHBOARD_SECTIONS: DashboardSectionPref[] = [
   { id: 'dinner', visible: true },
   { id: 'groceries', visible: true },
-  { id: 'week', visible: true },
   { id: 'lowstock', visible: true },
+  { id: 'week', visible: true },
   { id: 'actions', visible: true },
 ]
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
-  version: 1,
+  version: 2,
   theme: DEFAULT_THEME_ID,
-  appearance: 'system',
+  customTheme: { ...DEFAULT_CUSTOM_COLORS },
+  appearance: 'light',
   textSize: 'standard',
   density: 'comfortable',
   householdName: 'My Household',
@@ -70,7 +79,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
 const VALID_APPEARANCES: AppearanceMode[] = ['light', 'dark', 'system']
 const VALID_TEXT_SIZES: TextSize[] = ['standard', 'large', 'larger']
 const VALID_DENSITIES: Density[] = ['comfortable', 'compact']
-const VALID_LANDINGS: LandingRoute[] = ['#', '#groceries', '#inventory', '#meals', '#products']
+const VALID_LANDINGS: LandingRoute[] = ['#', '#groceries', '#inventory', '#meals', '#recipes', '#products']
 const VALID_SECTIONS: BuiltInDashboardSectionId[] = ['dinner', 'groceries', 'week', 'lowstock', 'actions']
 const VALID_SAVED_LIST_MODES: SavedListDisplayMode[] = ['all', 'attention']
 
@@ -116,13 +125,35 @@ export function normalizeDashboardSections(input: unknown): DashboardSectionPref
 }
 
 export function normalizePreferences(raw: unknown): UserPreferences {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_PREFERENCES, dashboardSections: DEFAULT_DASHBOARD_SECTIONS.map(s => ({ ...s })) }
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...DEFAULT_PREFERENCES,
+      customTheme: { ...DEFAULT_CUSTOM_COLORS },
+      dashboardSections: DEFAULT_DASHBOARD_SECTIONS.map(s => ({ ...s })),
+    }
+  }
   const data = raw as Record<string, unknown>
   const name = typeof data.householdName === 'string' ? data.householdName.trim().slice(0, 60) : ''
+  const rawTheme = data.theme
+  let theme = migrateThemeId(rawTheme)
+  // Migrate v1 users who explicitly chose dark appearance with a legacy light theme into Midnight.
+  if (
+    data.version === 1 &&
+    (rawTheme === 'slate-cobalt' || rawTheme === 'graphite-copper') &&
+    data.appearance === 'dark'
+  ) {
+    theme = 'midnight'
+  }
+  const customTheme = sanitizeCustomColors(data.customTheme)
+  const appearance = VALID_APPEARANCES.includes(data.appearance as AppearanceMode)
+    ? (data.appearance as AppearanceMode)
+    : DEFAULT_PREFERENCES.appearance
+
   return {
-    version: 1,
-    theme: isThemeId(data.theme) ? data.theme : DEFAULT_PREFERENCES.theme,
-    appearance: VALID_APPEARANCES.includes(data.appearance as AppearanceMode) ? (data.appearance as AppearanceMode) : DEFAULT_PREFERENCES.appearance,
+    version: 2,
+    theme,
+    customTheme,
+    appearance,
     textSize: VALID_TEXT_SIZES.includes(data.textSize as TextSize) ? (data.textSize as TextSize) : DEFAULT_PREFERENCES.textSize,
     density: VALID_DENSITIES.includes(data.density as Density) ? (data.density as Density) : DEFAULT_PREFERENCES.density,
     householdName: name || DEFAULT_PREFERENCES.householdName,
@@ -131,11 +162,16 @@ export function normalizePreferences(raw: unknown): UserPreferences {
   }
 }
 
-export function resolveEffectiveAppearance(theme: ThemeId, appearance: AppearanceMode, systemPrefersDark: boolean): 'light' | 'dark' {
-  if (getTheme(theme).defaultDark) return 'dark'
-  if (appearance === 'dark') return 'dark'
-  if (appearance === 'light') return 'light'
-  return systemPrefersDark ? 'dark' : 'light'
+export function resolveEffectiveAppearance(
+  theme: ThemeId,
+  _appearance: AppearanceMode = 'light',
+  _systemPrefersDark = false,
+  customTheme?: CustomThemeColors,
+): 'light' | 'dark' {
+  if (theme === 'custom') {
+    return buildCustomTheme(customTheme ?? DEFAULT_CUSTOM_COLORS).isDark ? 'dark' : 'light'
+  }
+  return getTheme(theme).defaultDark ? 'dark' : 'light'
 }
 
 export function loadPreferences(storage?: Pick<Storage, 'getItem'>): UserPreferences {
@@ -160,15 +196,35 @@ export function savePreferences(prefs: UserPreferences, storage?: Pick<Storage, 
 
 export function applyPreferencesToDocument(prefs: UserPreferences, systemPrefersDark: boolean): void {
   if (typeof document === 'undefined') return
-  const effective = resolveEffectiveAppearance(prefs.theme, prefs.appearance, systemPrefersDark)
+  const effective = resolveEffectiveAppearance(
+    prefs.theme,
+    prefs.appearance,
+    systemPrefersDark,
+    prefs.customTheme,
+  )
   const root = document.documentElement
   root.dataset.theme = prefs.theme
   root.dataset.appearance = effective
   root.dataset.textSize = prefs.textSize
   root.dataset.density = prefs.density
+
+  if (prefs.theme === 'custom') {
+    const built = buildCustomTheme(prefs.customTheme)
+    for (const key of CUSTOM_TOKEN_KEYS) {
+      const value = built.tokens[key]
+      if (value) root.style.setProperty(key, value)
+    }
+  } else {
+    for (const key of CUSTOM_TOKEN_KEYS) {
+      root.style.removeProperty(key)
+    }
+  }
+
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
   if (meta) {
-    const def = getTheme(prefs.theme)
-    meta.content = effective === 'dark' ? def.themeColor.dark : def.themeColor.light
+    meta.content =
+      prefs.theme === 'custom'
+        ? buildCustomTheme(prefs.customTheme).tokens['--bg-canvas']
+        : getTheme(prefs.theme).themeColor
   }
 }

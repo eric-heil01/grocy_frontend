@@ -3,6 +3,8 @@ import type { FormEvent } from 'react'
 import { addMeal, formatDay, getMeals, removeMeal, searchRecipes, shiftDate, updateMeal } from './api'
 import type { MealChanges, MealWeek, PlannedMeal, RecipeOption } from './api'
 import './Meals.css'
+import Icon from './Icon'
+import { Badge, Fab, QuantityStepper } from './components/ui'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import { restoreDinnerHandoff, reviewToken } from './workflows'
@@ -124,18 +126,16 @@ function DinnerForm({
             <span className="mono-meta">Dinner date</span>
             <input data-dinner-focus autoFocus type="date" value={day} onChange={e => change({ day: e.target.value })} required />
           </label>
-          {kind === 'recipe' && <label>
-            <span className="mono-meta">Servings</span>
-            <input
-              type="number"
-              min="0.001"
-              max="1000000000"
-              step="any"
+          {kind === 'recipe' && (
+            <QuantityStepper
+              label="Servings"
               value={servings}
-              onChange={e => change({ servings: e.target.value })}
-              required
+              min={0.001}
+              max={1_000_000_000}
+              onChange={next => change({ servings: next })}
+              disabled={disabled}
             />
-          </label>}
+          )}
         </div>
         {kind === 'note' && <>
           <label>
@@ -398,15 +398,24 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
           <p className="mono-meta" title={week ? `Household timezone: ${week.timezone}` : undefined}>
             {week
               ? `${formatDay(week.start, { month: 'short', day: 'numeric' })} – ${formatDay(week.days[6].date, { month: 'short', day: 'numeric', year: 'numeric' })}`
-              : '7-DAY DINNER PLANNER'}
+              : 'Weekly meal planner'}
           </p>
-          <h1 tabIndex={-1}>Plan your dinners.</h1>
+          <h1 tabIndex={-1}>Meal planner</h1>
         </div>
         <div className="header-strip-actions">
-          <a id="browse-recipes" className="panel-cta" href="#recipes">Browse recipes</a>
-          {returnTo && <a className="panel-cta return-to-recipe" href={returnTo.origin} onClick={() => { if (incoming) onHandled() }}>Return to {returnTo.recipeName}</a>}
+          <a id="browse-recipes" className="panel-cta" href="#recipes">
+            <Icon name="recipes" />
+            <span>Browse recipes</span>
+          </a>
+          {returnTo && (
+            <a className="panel-cta return-to-recipe" href={returnTo.origin} onClick={() => { if (incoming) onHandled() }}>
+              <Icon name="arrow-left" />
+              <span>Return to {returnTo.recipeName}</span>
+            </a>
+          )}
           <button type="button" className="btn-sm" disabled={busy} onClick={() => changeWeek(week?.start)}>
-            Refresh dinners
+            <Icon name="refresh" />
+            <span>Refresh</span>
           </button>
         </div>
       </div>
@@ -468,29 +477,33 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
             {week.days.map(day => {
               const isToday = day.date === week.today
               return (
-                <section className="panel meal-day" key={day.date} aria-label={day.date}>
+                <section className={`panel meal-day${isToday ? ' is-today-card' : ''}`} key={day.date} aria-label={day.date}>
                   <div className={`panel-bar${isToday ? ' featured' : ''}`}>
                     <h2>
                       <time dateTime={day.date}>
                         {formatDay(day.date, { weekday: 'long', month: 'short', day: 'numeric' })}
-                        {isToday ? ' · Today' : ''}
                       </time>
                     </h2>
-                    <span>{isToday ? 'TODAY' : `${day.meals.length} PLANNED`}</span>
+                    {isToday ? (
+                      <Badge tone="accent">Today</Badge>
+                    ) : (
+                      <span>{day.meals.length === 0 ? 'Open' : `${day.meals.length} planned`}</span>
+                    )}
                   </div>
                   <div className="panel-body">
                     {day.meals.length === 0 ? (
                       <div className="meal-empty-row">
-                        <p className="muted">Nothing planned.</p>
+                        <p className="muted">Nothing planned yet.</p>
                         <button
                           type="button"
-                          className="btn-sm"
+                          className="btn-sm btn-soft"
                           disabled={disabled}
                           onClick={() => {
                             selectEditor(day.date, null)
                           }}
                         >
-                          Add dinner
+                          <Icon name="plus" />
+                          <span>Add dinner</span>
                         </button>
                       </div>
                     ) : (
@@ -617,7 +630,19 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
         </>
       )}
 
-      <footer>Pantrybox // Powered by Grocy</footer>
+      {week && !editor && (
+        <Fab
+          label="Plan meal"
+          icon="plus"
+          disabled={disabled}
+          onClick={() => {
+            const targetDay = week.days.find(d => d.date === week.today)?.date ?? week.days[0]?.date
+            if (targetDay) selectEditor(targetDay, null)
+          }}
+        />
+      )}
+
+      <footer>Pantrybox · Powered by Grocy</footer>
     </main>
   )
 }

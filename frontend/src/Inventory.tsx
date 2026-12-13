@@ -2,6 +2,8 @@
 import type { FormEvent } from 'react'
 import { addStock, consumeStock, formatDay, getInventory, getStockDetails, InventoryRequestError } from './api'
 import type { InventoryOverview, ProductOption, StockAdd, StockConsume, StockDetails, StockEntry } from './api'
+import Icon from './Icon'
+import { Badge, EmptyState, Fab, QuantityStepper, SearchField } from './components/ui'
 import ProductPicker from './ProductPicker'
 import { getSavedListDetail, getSavedLists, SavedListError } from './savedListsApi'
 import type { SavedListDetail, SavedListSummary } from './savedListsApi'
@@ -73,6 +75,8 @@ export default function Inventory({
   const [inventory, setInventory] = useState<InventoryOverview | null>(null)
   const [mode, setMode] = useSessionDraft<'browse' | 'add' | 'consume'>('inventory.mode', 'browse', value => value === 'add' || value === 'consume' ? value : 'browse')
   const [search, setSearch] = useState('')
+  const [selectedLocation, setSelectedLocation] = useState('')
+  const [lowOnly, setLowOnly] = useState(false)
   const [savedLists, setSavedLists] = useState<SavedListSummary[] | null>(null)
   const [savedListsUnavailable, setSavedListsUnavailable] = useState(false)
   const [selectedListId, setSelectedListId] = useState('')
@@ -453,9 +457,15 @@ export default function Inventory({
   const stockedById = new Map((inventory?.products ?? []).map(item => [item.id, item]))
   const searchLower = search.trim().toLocaleLowerCase()
   const products =
-    inventory?.products.filter(item =>
-      item.name.toLocaleLowerCase().includes(searchLower)
-    ) ?? []
+    inventory?.products.filter(item => {
+      if (!item.name.toLocaleLowerCase().includes(searchLower)) return false
+      if (lowOnly && !item.running_low) return false
+      if (selectedLocation) {
+        const places = item.entries.map(e => e.location_name ?? 'Location unavailable')
+        if (!places.includes(selectedLocation)) return false
+      }
+      return true
+    }) ?? []
   const filteredSavedItems =
     filteredDetail && filteredDetail.id === selectedListId
       ? filteredDetail.items.filter(item => {
@@ -486,26 +496,34 @@ export default function Inventory({
         <div className="header-strip-text">
           <p className="mono-meta">
             {inventory
-              ? `${inventory.products.length} STOCKED ${inventory.products.length === 1 ? 'PRODUCT' : 'PRODUCTS'} · ${lowCount} RUNNING LOW`
-              : 'PANTRY INVENTORY'}
+              ? `${inventory.products.length} ${inventory.products.length === 1 ? 'food' : 'foods'} in pantry · ${lowCount} running low`
+              : 'Pantry'}
           </p>
-          <h1 tabIndex={-1}>Your inventory.</h1>
+          <h1 tabIndex={-1}>Pantry</h1>
         </div>
         <div className="header-strip-actions">
+          <a className="panel-cta" href="#products">
+            <Icon name="products" />
+            <span>Food catalog</span>
+          </a>
           <button type="button" className="btn-sm" disabled={busy || productBusy} onClick={() => void refresh()}>
-            Refresh inventory
+            <Icon name="refresh" />
+            <span>Refresh</span>
           </button>
         </div>
       </div>
 
       {returnOrigin && onReturn && (
         <button type="button" className="btn-sm workflow-return" onClick={() => onReturn(returnOrigin)}>
-          Return to {cookingRecipeId(returnOrigin) !== null ? 'cooking' : returnOrigin === '#groceries' ? 'groceries' : returnOrigin === '#' ? 'dashboard' : 'products'}
+          <Icon name="arrow-left" />
+          <span>
+            Return to {cookingRecipeId(returnOrigin) !== null ? 'cooking' : returnOrigin === '#groceries' ? 'shopping' : returnOrigin === '#' ? 'home' : 'food catalog'}
+          </span>
         </button>
       )}
 
       <div className="inv-toolbar">
-        <nav className="seg-box inventory-actions" aria-label="Inventory activities">
+        <nav className="seg-box inventory-actions" aria-label="Pantry activities">
           <button
             type="button"
             aria-pressed={mode === 'browse'}
@@ -520,7 +538,7 @@ export default function Inventory({
             onClick={() => open('add')}
             disabled={busy || productBusy}
           >
-            I bought some
+            Bought some
           </button>
           <button
             type="button"
@@ -528,7 +546,7 @@ export default function Inventory({
             onClick={() => open('consume')}
             disabled={busy || productBusy}
           >
-            I used some
+            Used some
           </button>
         </nav>
       </div>
@@ -586,9 +604,9 @@ export default function Inventory({
         >
           <div className="panel-bar featured">
             <h2 ref={formHeading} tabIndex={-1}>
-              {mode === 'add' ? 'I bought some' : 'I used some'}
+              {mode === 'add' ? 'Bought some' : 'Used some'}
             </h2>
-            <span>{mode === 'add' ? 'RECORD PURCHASE' : 'RECORD USE'}</span>
+            <span>{mode === 'add' ? 'Add to pantry' : 'Record use'}</span>
           </div>
           <div className="panel-body">
             {!review ? (
@@ -722,28 +740,21 @@ export default function Inventory({
                             />
                           )}
 
-                          <label>
-                            <span className="mono-meta">
-                              {mode === 'add' ? 'Quantity bought' : 'Quantity used'} ({measurement.selected?.name ?? details.product.unit_name})
-                            </span>
-                            <input
-                              ref={amountInput}
-                              type="number"
-                              inputMode="decimal"
-                              required
-                              min="0.000000001"
-                              max={mode === 'consume' && !measurementDraft ? (selectedBatch?.amount ?? 1000000000) : 1000000000}
-                              step="any"
-                              value={amount}
-                              onChange={event => setAmount(event.target.value)}
-                            />
-                          </label>
+                          <QuantityStepper
+                            label={mode === 'add' ? 'Quantity bought' : 'Quantity used'}
+                            unitHint={`(${measurement.selected?.name ?? details.product.unit_name ?? 'units'})`}
+                            value={amount}
+                            onChange={setAmount}
+                            max={mode === 'consume' && !measurementDraft ? (selectedBatch?.amount ?? 1000000000) : 1000000000}
+                            disabled={disabled}
+                            inputRef={amountInput}
+                          />
 
                           {mode === 'add' && (
                             <>
                               {details.track_locations ? (
                                 <label>
-                                  <span className="mono-meta">Where will you keep it?</span>
+                                  <span className="mono-meta">Where it&apos;s stored</span>
                                   <select
                                     value={location}
                                     required
@@ -759,9 +770,9 @@ export default function Inventory({
                                 </label>
                               ) : (
                                 <p className="muted">
-                                  Usual location:{' '}
+                                  Where it&apos;s stored:{' '}
                                   {details.locations.find(l => String(l.id) === location)?.name ??
-                                    'Set up a location in Grocy'}
+                                    'Set up a storage place in Grocy'}
                                 </p>
                               )}
 
@@ -889,30 +900,31 @@ export default function Inventory({
       <section className="inventory-overview" aria-label="What you have">
         <div className="overview-toolbar">
           <div className="overview-controls">
-            <label className="overview-search">
-              <span className="mono-meta">Search inventory</span>
-              <input
-                type="search"
+            <div className="overview-search">
+              <SearchField
+                label="Search pantry"
                 value={search}
+                onChange={setSearch}
+                placeholder="Search milk, pasta, eggs..."
                 maxLength={200}
-                onChange={event => setSearch(event.target.value)}
-                placeholder="Find something at home"
               />
-            </label>
+            </div>
             {savedLists && (savedLists.length > 0 || selectedListId) && (
               <label className="overview-filter">
-                <span className="mono-meta">Filter by saved list</span>
+                <span className="mono-meta">Saved list</span>
                 <select
                   value={selectedListId}
                   onChange={event => {
                     const nextId = event.target.value
                     setSelectedListId(nextId)
+                    setSelectedLocation('')
+                    setLowOnly(false)
                     setFilteredDetail(null)
                     setListDetailError('')
                     setSavedListNotice('')
                   }}
                 >
-                  <option value="">All products</option>
+                  <option value="">All foods</option>
                   {savedLists.map(list => (
                     <option key={list.id} value={list.id}>
                       {list.name} ({list.item_count})
@@ -922,14 +934,40 @@ export default function Inventory({
               </label>
             )}
           </div>
-          {!selectedListId && locationCounts.size > 0 && (
-            <div className="filter-legend" aria-label="Stock locations summary">
+          {!selectedListId && (locationCounts.size > 0 || lowCount > 0) && (
+            <div className="ui-chips filter-legend" role="group" aria-label="Filter by storage place or status">
+              <button
+                type="button"
+                className="ui-chip"
+                aria-pressed={!selectedLocation && !lowOnly}
+                onClick={() => {
+                  setSelectedLocation('')
+                  setLowOnly(false)
+                }}
+              >
+                All ({inventory?.products.length ?? 0})
+              </button>
               {[...locationCounts.entries()].map(([place, count]) => (
-                <span key={place} className={`stamp ${isColdLocation(place) ? 'stamp-cold' : 'stamp-dry'}`}>
+                <button
+                  key={place}
+                  type="button"
+                  className="ui-chip"
+                  aria-pressed={selectedLocation === place}
+                  onClick={() => setSelectedLocation(current => (current === place ? '' : place))}
+                >
                   {place} ({count})
-                </span>
+                </button>
               ))}
-              {lowCount > 0 && <span className="stamp stamp-warn">Low Stock ({lowCount})</span>}
+              {lowCount > 0 && (
+                <button
+                  type="button"
+                  className="ui-chip"
+                  aria-pressed={lowOnly}
+                  onClick={() => setLowOnly(current => !current)}
+                >
+                  Running low ({lowCount})
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1287,21 +1325,38 @@ export default function Inventory({
             </>
           ) : null
         ) : !busy && inventory && !inventory.products.length ? (
-          <section className="panel empty-panel">
-            <div className="panel-bar">
-              <span>Pantry status</span>
-              <span>0 ITEMS</span>
-            </div>
-            <div className="panel-body empty">
-              <h2>Your pantry is empty.</h2>
-              <p className="muted">Add something you have at home.</p>
+          <EmptyState
+            icon="pantry"
+            title="Your pantry is empty"
+            description="Record foods you have at home so you can track quantities, storage places, and expiry dates."
+            action={
               <button type="button" className="primary" onClick={() => open('add')}>
-                I bought some
+                <Icon name="plus" />
+                <span>Add food to pantry</span>
               </button>
-            </div>
-          </section>
+            }
+          />
         ) : inventory && !products.length ? (
-          <p className="muted">No matching products in your inventory.</p>
+          <EmptyState
+            icon="search"
+            title="No matching foods"
+            description="Try a different search term or clear your storage filter."
+            action={
+              (search || selectedLocation || lowOnly) ? (
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => {
+                    setSearch('')
+                    setSelectedLocation('')
+                    setLowOnly(false)
+                  }}
+                >
+                  Show all foods
+                </button>
+              ) : undefined
+            }
+          />
         ) : (
           <ul className="inventory-cards">
             {products.map(item => {
@@ -1316,14 +1371,18 @@ export default function Inventory({
                         <h2>{item.name}</h2>
                         <div className="stock-stamps">
                           {places.map(place => (
-                            <span
+                            <Badge
                               key={place}
-                              className={`stamp ${isColdLocation(place) ? 'stamp-cold' : 'stamp-dry'}`}
+                              tone={isColdLocation(place) ? 'cold' : 'dry'}
                             >
                               {place}
-                            </span>
+                            </Badge>
                           ))}
-                          {item.running_low && <span className="stamp stamp-warn">Running low</span>}
+                          {item.running_low && (
+                            <Badge tone="warn" icon="alert">
+                              Running low
+                            </Badge>
+                          )}
                         </div>
                       </div>
                       <p className="stock-total">
@@ -1382,13 +1441,13 @@ export default function Inventory({
                       }}
                       aria-label={`Use some ${item.name}`}
                     >
-                      I used some
+                      Used some
                     </button>
                     {onShopFor && item.unit_id && !item.manage_reason && (
                       <button type="button" className="btn-sm" disabled={busy || productBusy}
                         onClick={() => onShopFor({ id: item.id, name: item.name, unit_id: item.unit_id, unit_name: item.unit_name })}
-                        aria-label={`Add ${item.name} to groceries`}>
-                        Add to groceries
+                        aria-label={`Add ${item.name} to shopping`}>
+                        Add to shopping
                       </button>
                     )}
                   </div>
@@ -1399,7 +1458,16 @@ export default function Inventory({
         )}
       </section>
 
-      <footer>Pantrybox // Powered by Grocy</footer>
+      {mode === 'browse' && (
+        <Fab
+          label="Add food"
+          icon="plus"
+          disabled={busy || productBusy}
+          onClick={() => open('add')}
+        />
+      )}
+
+      <footer>Pantrybox · Powered by Grocy</footer>
     </main>
   )
 }

@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="en" data-theme="slate-cobalt" data-appearance="light" data-text-size="standard" data-density="comfortable">
+<html lang="en" data-theme="everyday" data-appearance="light" data-text-size="standard" data-density="comfortable">
   <head>
     <meta charset="UTF-8" />
-    <meta name="theme-color" content="#edf1f5" />
+    <meta name="theme-color" content="#F5F7FA" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Pantrybox | Home</title>
     <script>
@@ -10,16 +10,20 @@
         try {
           var raw = localStorage.getItem('pantrybox.preferences.v1');
           var prefs = raw ? JSON.parse(raw) : {};
-          var themes = ['slate-cobalt', 'graphite-copper', 'midnight-pantry'];
-          var theme = themes.indexOf(prefs.theme) >= 0 ? prefs.theme : 'slate-cobalt';
-          var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var appearance = theme === 'midnight-pantry' ? 'dark'
-            : prefs.appearance === 'dark' ? 'dark'
-            : prefs.appearance === 'light' ? 'light'
-            : (sysDark ? 'dark' : 'light');
+          var legacy = { 'slate-cobalt': 'everyday', 'graphite-copper': 'cookbook', 'midnight-pantry': 'midnight' };
+          var themes = ['everyday', 'family-planner', 'cookbook', 'blush', 'midnight', 'custom'];
+          var rawTheme = prefs.theme;
+          var theme = themes.indexOf(rawTheme) >= 0 ? rawTheme : (legacy[rawTheme] || 'everyday');
+          if (prefs.version === 1 && (rawTheme === 'slate-cobalt' || rawTheme === 'graphite-copper') && prefs.appearance === 'dark') {
+            theme = 'midnight';
+          }
+          var appearance = theme === 'midnight' ? 'dark' : 'light';
           var root = document.documentElement;
           root.dataset.theme = theme;
           root.dataset.appearance = appearance;
+          if (theme === 'custom' && prefs.customTheme && /^#[0-9a-f]{6}$/i.test(prefs.customTheme.background || '')) {
+            root.style.setProperty('--bg-canvas', prefs.customTheme.background);
+          }
           if (prefs.textSize === 'large' || prefs.textSize === 'larger') root.dataset.textSize = prefs.textSize;
           if (prefs.density === 'compact') root.dataset.density = 'compact';
         } catch (e) {}

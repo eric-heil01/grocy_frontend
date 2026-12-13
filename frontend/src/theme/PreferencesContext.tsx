@@ -110,11 +110,17 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const resetPreferences = useCallback(() => {
     setPreferences({
       ...DEFAULT_PREFERENCES,
+      customTheme: { ...DEFAULT_PREFERENCES.customTheme },
       dashboardSections: DEFAULT_DASHBOARD_SECTIONS.map(item => ({ ...item })),
     })
   }, [])
 
-  const effectiveAppearance = resolveEffectiveAppearance(preferences.theme, preferences.appearance, systemDark)
+  const effectiveAppearance = resolveEffectiveAppearance(
+    preferences.theme,
+    preferences.appearance,
+    systemDark,
+    preferences.customTheme,
+  )
 
   const value = useMemo(
     () => ({

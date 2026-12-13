@@ -3,6 +3,7 @@ import MeasurementManager from './MeasurementManager'
 import SavedListManager from './SavedListManager'
 import { getSavedLists } from './savedListsApi'
 import type { SavedListSummary } from './savedListsApi'
+import { buildCustomTheme, DEFAULT_CUSTOM_COLORS } from './theme/colorContrast'
 import { THEMES } from './theme/themes'
 import {
   isBuiltInDashboardSectionId,
@@ -10,7 +11,6 @@ import {
   parseSavedListSectionId,
 } from './theme/preferences'
 import type {
-  AppearanceMode,
   BuiltInDashboardSectionId,
   Density,
   LandingRoute,
@@ -22,11 +22,11 @@ import { usePreferences } from './theme/usePreferences'
 import './Settings.css'
 
 const SECTION_META: Record<BuiltInDashboardSectionId, { title: string; description: string }> = {
-  dinner: { title: "Tonight's dinner", description: 'Featured supper board and upcoming preview' },
+  dinner: { title: "Tonight's dinner", description: 'Featured dinner card with cooking readiness and upcoming preview' },
   groceries: { title: 'Shopping list', description: 'Remaining item count and top items to pick up' },
-  week: { title: 'Upcoming dinners', description: 'Today and the next six days at a glance' },
-  lowstock: { title: 'Restock alerts', description: 'Items below their minimum cupboard level' },
-  actions: { title: 'Quick actions', description: 'Direct shortcuts to add groceries, log stock, or customize' },
+  week: { title: 'Upcoming meals', description: 'Today and the next six days at a glance' },
+  lowstock: { title: 'Needs attention in your pantry', description: 'Foods running low or out of stock' },
+  actions: { title: 'Quick actions', description: 'Direct shortcuts to shopping, pantry, meals, and recipes' },
 }
 
 export default function Settings({
@@ -95,11 +95,6 @@ export default function Settings({
   const savedListById = new Map((savedLists ?? []).map(item => [item.id, item]))
   const addableLists = (savedLists ?? []).filter(item => !configuredSavedListIds.has(item.id))
 
-  const appearances: { value: AppearanceMode; label: string }[] = [
-    { value: 'light', label: 'Light' },
-    { value: 'dark', label: 'Dark' },
-    { value: 'system', label: 'System' },
-  ]
   const textSizes: { value: TextSize; label: string }[] = [
     { value: 'standard', label: 'Standard' },
     { value: 'large', label: 'Large' },
@@ -110,21 +105,30 @@ export default function Settings({
     { value: 'compact', label: 'Compact' },
   ]
   const landings: { value: LandingRoute; label: string }[] = [
-    { value: '#', label: 'Home (Dashboard)' },
-    { value: '#groceries', label: 'Groceries' },
-    { value: '#inventory', label: 'Inventory' },
+    { value: '#', label: 'Home' },
+    { value: '#groceries', label: 'Shopping' },
+    { value: '#inventory', label: 'Pantry' },
     { value: '#meals', label: 'Meals' },
-    { value: '#products', label: 'Products' },
+    { value: '#recipes', label: 'Recipes' },
+    { value: '#products', label: 'Food catalog' },
   ]
+  const customPreview = buildCustomTheme(preferences.customTheme)
+
+  function updateCustomColor(field: 'accent' | 'background' | 'surface', value: string) {
+    updatePreferences({
+      theme: 'custom',
+      customTheme: { ...preferences.customTheme, [field]: value },
+    })
+  }
 
   return (
     <main tabIndex={-1} className="settings-page">
       <div className="header-strip">
         <div className="header-strip-text">
-          <p className="mono-meta">LOCAL APPEARANCE &amp; HOUSEHOLD LAYOUT</p>
-          <h1 tabIndex={-1}>Appearance &amp; Settings</h1>
+          <p className="mono-meta">Preferences &amp; household setup</p>
+          <h1 tabIndex={-1}>Settings</h1>
           <p className="header-strip-sub">
-            Personalize this device or manage shared household measurements and saved lists.
+            Personalize your theme and Home screen on this device, or manage shared household measurements and saved lists.
           </p>
         </div>
         <div className="header-strip-actions">
@@ -137,12 +141,12 @@ export default function Settings({
       <div className="settings-stack">
         <section className="panel" aria-labelledby="settings-theme-heading">
           <div className="panel-bar featured">
-            <span id="settings-theme-heading">01 // Theme &amp; Readability</span>
-            <span>ACTIVE: {effectiveAppearance.toUpperCase()}</span>
+            <h2 id="settings-theme-heading">Appearance</h2>
+            <span>{effectiveAppearance === 'dark' ? 'Dark' : 'Light'}</span>
           </div>
           <div className="panel-body">
-            <p className="mono-meta settings-sublabel">Color palette</p>
-            <div className="theme-picker-grid" role="radiogroup" aria-label="Color palette">
+            <p className="mono-meta settings-sublabel">Theme</p>
+            <div className="theme-picker-grid" role="radiogroup" aria-label="Theme">
               {THEMES.map(theme => {
                 const selected = preferences.theme === theme.id
                 return (
@@ -156,14 +160,28 @@ export default function Settings({
                   >
                     <span
                       className="theme-swatch-bar"
-                      style={{ background: theme.swatches.canvas, borderColor: theme.swatches.border }}
+                      style={{
+                        background: theme.swatches.background,
+                        borderColor: theme.swatches.accent,
+                      }}
                     >
-                      <span className="swatch-dots" aria-hidden="true">
-                        <span className="swatch-dot" style={{ background: theme.swatches.accent }} />
-                        <span className="swatch-dot" style={{ background: theme.swatches.border }} />
-                        <span className="swatch-dot" style={{ background: theme.swatches.warn }} />
+                      <span
+                        className="theme-preview-card"
+                        style={{
+                          background: theme.swatches.surface,
+                          color: theme.swatches.text,
+                        }}
+                      >
+                        <span
+                          className="theme-preview-pill"
+                          style={{ background: theme.swatches.accent }}
+                        />
+                        <span
+                          className="theme-preview-btn"
+                          style={{ background: theme.swatches.primary }}
+                        />
                       </span>
-                      <span className="swatch-mode" style={{ color: theme.swatches.ink }}>
+                      <span className="swatch-mode" style={{ color: theme.swatches.text }}>
                         {theme.modeBadge}
                       </span>
                     </span>
@@ -174,31 +192,117 @@ export default function Settings({
                   </button>
                 )
               })}
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={preferences.theme === 'custom'}
+                className={`theme-tile${preferences.theme === 'custom' ? ' is-selected' : ''}`}
+                onClick={() => updatePreferences({ theme: 'custom' })}
+              >
+                <span
+                  className="theme-swatch-bar"
+                  style={{
+                    background: customPreview.tokens['--bg-canvas'],
+                    borderColor: customPreview.tokens['--accent-soft'],
+                  }}
+                >
+                  <span
+                    className="theme-preview-card"
+                    style={{
+                      background: customPreview.tokens['--bg-surface'],
+                      color: customPreview.tokens['--ink'],
+                    }}
+                  >
+                    <span
+                      className="theme-preview-pill"
+                      style={{ background: customPreview.tokens['--accent-soft'] }}
+                    />
+                    <span
+                      className="theme-preview-btn"
+                      style={{ background: customPreview.tokens['--accent'] }}
+                    />
+                  </span>
+                  <span className="swatch-mode" style={{ color: customPreview.tokens['--ink'] }}>
+                    Custom
+                  </span>
+                </span>
+                <span className="theme-tile-copy">
+                  <strong>Custom theme</strong>
+                  <small>Pick your own accent, background, and card colors with automatic readability checks.</small>
+                </span>
+              </button>
             </div>
 
-            <div className="pref-two-col">
-              <div className="pref-group">
-                <span className="mono-meta" id="appearance-label">
-                  Appearance mode
-                </span>
-                <div className="seg-box" role="group" aria-labelledby="appearance-label">
-                  {appearances.map(option => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      aria-pressed={preferences.appearance === option.value}
-                      disabled={preferences.theme === 'midnight-pantry' && option.value === 'light'}
-                      onClick={() => updatePreferences({ appearance: option.value })}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
+            {preferences.theme === 'custom' && (
+              <div className="custom-theme-builder" aria-label="Custom theme colors">
+                <div className="custom-theme-head">
+                  <div>
+                    <h3>Customize your colors</h3>
+                    <small>Text, borders, and focus colors adjust automatically to keep every screen easy to read.</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() =>
+                      updatePreferences({
+                        theme: 'custom',
+                        customTheme: { ...DEFAULT_CUSTOM_COLORS },
+                      })
+                    }
+                  >
+                    Reset custom colors
+                  </button>
                 </div>
-                {preferences.theme === 'midnight-pantry' && (
-                  <small>Midnight Pantry is a dedicated dark theme. Choose Slate &amp; Cobalt or Graphite &amp; Copper for light mode.</small>
+                <div className="custom-color-grid">
+                  <label className="color-picker-field">
+                    <span className="mono-meta">Accent color</span>
+                    <span className="color-picker-control">
+                      <input
+                        type="color"
+                        aria-label="Accent color"
+                        value={preferences.customTheme.accent}
+                        onChange={event => updateCustomColor('accent', event.target.value)}
+                      />
+                      <span className="mono-qty">{preferences.customTheme.accent}</span>
+                    </span>
+                  </label>
+                  <label className="color-picker-field">
+                    <span className="mono-meta">Background color</span>
+                    <span className="color-picker-control">
+                      <input
+                        type="color"
+                        aria-label="Background color"
+                        value={preferences.customTheme.background}
+                        onChange={event => updateCustomColor('background', event.target.value)}
+                      />
+                      <span className="mono-qty">{preferences.customTheme.background}</span>
+                    </span>
+                  </label>
+                  <label className="color-picker-field">
+                    <span className="mono-meta">Card surface color</span>
+                    <span className="color-picker-control">
+                      <input
+                        type="color"
+                        aria-label="Card surface color"
+                        value={preferences.customTheme.surface}
+                        onChange={event => updateCustomColor('surface', event.target.value)}
+                      />
+                      <span className="mono-qty">{preferences.customTheme.surface}</span>
+                    </span>
+                  </label>
+                </div>
+                {customPreview.warnings.length > 0 && (
+                  <aside className="message" role="status" aria-label="Contrast adjustment notice">
+                    {customPreview.warnings.map(warning => (
+                      <p key={warning}>{warning}</p>
+                    ))}
+                  </aside>
                 )}
               </div>
+            )}
 
+            <div className="pref-two-col">
               <div className="pref-group">
                 <span className="mono-meta" id="text-size-label">
                   Text size
@@ -236,7 +340,7 @@ export default function Settings({
               </div>
 
               <label className="pref-group">
-                <span className="mono-meta">Preferred landing screen</span>
+                <span className="mono-meta">Start screen</span>
                 <select
                   value={preferences.landingScreen}
                   onChange={event => updatePreferences({ landingScreen: event.target.value as LandingRoute })}
@@ -254,8 +358,8 @@ export default function Settings({
 
         <section className="panel" aria-labelledby="settings-household-heading">
           <div className="panel-bar">
-            <span id="settings-household-heading">02 // Household &amp; Dashboard Layout</span>
-            <span>THIS DEVICE ONLY</span>
+            <h2 id="settings-household-heading">Household preferences</h2>
+            <span>This device</span>
           </div>
           <div className="panel-body">
             <label className="pref-group household-name-field">
@@ -509,24 +613,31 @@ export default function Settings({
         </section>
         <section className="panel" aria-labelledby="settings-measurements-heading">
           <div className="panel-bar">
-            <span id="settings-measurements-heading">Household measurements</span>
-            <span>SHARED HOUSEHOLD</span>
+            <h2 id="settings-measurements-heading">Pantry preferences &amp; measurements</h2>
+            <span>Shared household</span>
           </div>
           <div className="panel-body">
-            <button type="button" className="btn-sm" aria-expanded={showMeasurements}
-              onClick={() => setShowMeasurements(open => !open)}>Manage measurements</button>
+            <p className="muted saved-lists-intro">
+              Manage your household food catalog and shared measurement units used across shopping, pantry, and recipes.
+            </p>
+            <div className="settings-inline-actions">
+              <a className="panel-cta" href="#products">
+                Open food catalog →
+              </a>
+              <button type="button" className="btn-sm" aria-expanded={showMeasurements}
+                onClick={() => setShowMeasurements(open => !open)}>Manage measurements</button>
+            </div>
             {showMeasurements && <MeasurementManager />}
           </div>
         </section>
         <section ref={savedListsSectionRef} className="panel" aria-labelledby="settings-saved-lists-heading">
           <div className="panel-bar">
-            <span id="settings-saved-lists-heading">Household saved lists</span>
-            <span>SHARED HOUSEHOLD</span>
+            <h2 id="settings-saved-lists-heading">Saved lists &amp; backups</h2>
+            <span>Shared household</span>
           </div>
           <div className="panel-body">
             <p className="muted saved-lists-intro">
-              Saved lists are reusable product collections shared across your household. They are separate from grocery
-              lists and from this device&apos;s appearance and dashboard preferences.
+              Saved lists are reusable food collections shared across your household, with reviewed JSON export and import. They are separate from shopping lists and device appearance settings.
             </p>
             <button
               type="button"
@@ -546,9 +657,20 @@ export default function Settings({
             )}
           </div>
         </section>
+        <section className="panel" aria-labelledby="settings-about-heading">
+          <div className="panel-bar">
+            <h2 id="settings-about-heading">About Pantrybox</h2>
+            <span>Household companion</span>
+          </div>
+          <div className="panel-body">
+            <p className="muted">
+              Pantrybox connects to your household Grocy server for shopping lists, pantry stock, meal plans, and recipes. Appearance themes, custom colors, text size, spacing, and Home layout are saved only on this device and never modify Grocy records or TRMNL displays.
+            </p>
+          </div>
+        </section>
       </div>
 
-      <footer>Pantrybox // Powered by Grocy</footer>
+      <footer>Pantrybox · Powered by Grocy</footer>
     </main>
   )
 }

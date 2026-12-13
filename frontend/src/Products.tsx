@@ -647,18 +647,21 @@ export default function Products({
     <main tabIndex={-1} className="product-page">
       <div className="header-strip">
         <div className="header-strip-text">
-          <p className="mono-meta">HOUSEHOLD CATALOG · {catalog.length} DEFINITIONS</p>
-          <h1 tabIndex={-1}>Your products.</h1>
-          <p className="header-strip-sub">Save the things your household uses, and where you keep them.</p>
+          <p className="mono-meta">Household catalog · {catalog.length} foods</p>
+          <h1 tabIndex={-1}>Food catalog</h1>
+          <p className="header-strip-sub">Manage the foods your household uses, their measurements, and where you normally store them.</p>
         </div>
         <div className="header-strip-actions">
+          <a className="panel-cta" href="#inventory">
+            ← Back to pantry
+          </a>
           <button type="button" className="btn-sm" disabled={busy} onClick={() => void load(true, true)}>
-            Refresh products
+            Refresh
           </button>
         </div>
       </div>
       {content}
-      <footer>Pantrybox // Powered by Grocy</footer>
+      <footer>Pantrybox · Powered by Grocy</footer>
     </main>
   )
 }

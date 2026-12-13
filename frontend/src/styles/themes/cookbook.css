@@ -1,0 +1,68 @@
+/* ==========================================================================
+   THEME: Cookbook (Light)
+   Bg #FAF6F2 · Surface #FFFFFF · Primary #A24E34 · Text #37332F · Accent #F2DCD0
+   ========================================================================== */
+
+:root[data-theme="cookbook"] {
+  color-scheme: light;
+
+  --bg-canvas: #FAF6F2;
+  --bg-surface: #FFFFFF;
+  --bg-surface-elevated: #FFFFFF;
+  --bg-bar: #F3ECE5;
+  --bg-subtle: #F7F1EB;
+
+  --ink: #37332F;
+  --ink-muted: #5F5852;
+  --ink-inverse: #FFFFFF;
+
+  --border-strong: #D9CCC0;
+  --border-soft: #ECE3DA;
+
+  --accent: #A24E34;
+  --accent-hover: #873E28;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #F2DCD0;
+  --accent-soft-ink: #6F2E1A;
+  --accent-soft-border: #DFBBA8;
+
+  --brand-bg: #A24E34;
+  --brand-ink: #FFFFFF;
+  --nav-bg: #FFFFFF;
+  --nav-active-bg: #F2DCD0;
+  --nav-active-ink: #6F2E1A;
+  --nav-active-accent: #A24E34;
+
+  --bar-featured-bg: #A24E34;
+  --bar-featured-ink: #FFFFFF;
+  --bar-alert-bg: #9A3412;
+  --bar-alert-ink: #FFFFFF;
+
+  --loc-cold: #0369A1;
+  --loc-cold-bg: #E0F2FE;
+  --loc-dry: #574F49;
+  --loc-dry-bg: #F3ECE5;
+
+  --status-ok: #166534;
+  --status-ok-bg: #DCFCE7;
+  --status-ok-border: #86EFAC;
+  --status-ok-ink: #FFFFFF;
+
+  --status-warn: #9A3412;
+  --status-warn-bg: #FFEDD5;
+  --status-warn-border: #FDBA74;
+
+  --status-danger: #B91C1C;
+  --status-danger-bg: #FEE2E2;
+  --status-danger-border: #FCA5A5;
+
+  --status-info: #1E40AF;
+  --status-info-bg: #DBEAFE;
+  --status-info-border: #93C5FD;
+
+  --disabled-bg: #F0EAE3;
+  --disabled-ink: #69615A;
+
+  --focus-ring: #A24E34;
+  --backdrop: rgba(42, 32, 24, 0.54);
+}

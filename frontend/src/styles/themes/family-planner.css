@@ -1,0 +1,68 @@
+/* ==========================================================================
+   THEME: Family Planner (Light)
+   Bg #F5F2FA · Surface #FFFFFF · Primary #7564A5 · Text #3C344A · Accent #E8DFF6
+   ========================================================================== */
+
+:root[data-theme="family-planner"] {
+  color-scheme: light;
+
+  --bg-canvas: #F5F2FA;
+  --bg-surface: #FFFFFF;
+  --bg-surface-elevated: #FFFFFF;
+  --bg-bar: #EFEAF7;
+  --bg-subtle: #F3EFFA;
+
+  --ink: #3C344A;
+  --ink-muted: #5C526E;
+  --ink-inverse: #FFFFFF;
+
+  --border-strong: #CEC4E0;
+  --border-soft: #E6E0F2;
+
+  --accent: #6A589C;
+  --accent-hover: #564683;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #E8DFF6;
+  --accent-soft-ink: #43346D;
+  --accent-soft-border: #CBBCE8;
+
+  --brand-bg: #6A589C;
+  --brand-ink: #FFFFFF;
+  --nav-bg: #FFFFFF;
+  --nav-active-bg: #E8DFF6;
+  --nav-active-ink: #43346D;
+  --nav-active-accent: #6A589C;
+
+  --bar-featured-bg: #6A589C;
+  --bar-featured-ink: #FFFFFF;
+  --bar-alert-bg: #B45309;
+  --bar-alert-ink: #FFFFFF;
+
+  --loc-cold: #0369A1;
+  --loc-cold-bg: #E0F2FE;
+  --loc-dry: #5B526E;
+  --loc-dry-bg: #EFEAF7;
+
+  --status-ok: #166534;
+  --status-ok-bg: #DCFCE7;
+  --status-ok-border: #86EFAC;
+  --status-ok-ink: #FFFFFF;
+
+  --status-warn: #9A3412;
+  --status-warn-bg: #FFEDD5;
+  --status-warn-border: #FDBA74;
+
+  --status-danger: #B91C1C;
+  --status-danger-bg: #FEE2E2;
+  --status-danger-border: #FCA5A5;
+
+  --status-info: #4338CA;
+  --status-info-bg: #E0E7FF;
+  --status-info-border: #A5B4FC;
+
+  --disabled-bg: #EDE8F5;
+  --disabled-ink: #645A75;
+
+  --focus-ring: #6A589C;
+  --backdrop: rgba(30, 24, 44, 0.54);
+}
