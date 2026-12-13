@@ -474,7 +474,7 @@ export default function Products({
                       disabled={disabled}
                       onClick={() => onInventoryAction(detail, 'add')}
                     >
-                      I bought some
+                      Bought some
                     </button>
                     <button
                       type="button"
@@ -482,7 +482,7 @@ export default function Products({
                       disabled={disabled}
                       onClick={() => onInventoryAction(detail, 'consume')}
                     >
-                      I used some
+                      Used some
                     </button>
                   </>
                 )}
@@ -531,9 +531,12 @@ export default function Products({
                 />
               </label>
               {savedLists && (savedLists.length > 0 || selectedListId) && (
-                <label className="catalog-filter">
-                  <span className="mono-meta">Filter by saved list</span>
+                <div className="catalog-filter">
+                  <label htmlFor="catalog-saved-list-filter" className="mono-meta">
+                    Filter by saved list
+                  </label>
                   <select
+                    id="catalog-saved-list-filter"
                     value={selectedListId}
                     onChange={event => {
                       setSelectedListId(event.target.value)
@@ -547,7 +550,7 @@ export default function Products({
                       </option>
                     ))}
                   </select>
-                </label>
+                </div>
               )}
             </div>
             {savedListsUnavailable && (

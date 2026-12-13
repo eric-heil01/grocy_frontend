@@ -21,7 +21,7 @@ test('Dashboard: saved-list sections are disabled by default and issue zero save
 
   await page.goto('/#')
   await expect(page.getByRole('region', { name: 'Dinner tonight', exact: true })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Restock alert · Running low', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Needs attention in your pantry', exact: true })).toBeVisible()
   expect(bulkRequests).toEqual([])
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
   expect((await state(page)).requests.filter(([method]: string[]) => method !== 'GET')).toEqual([])
@@ -46,7 +46,7 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
         key,
         JSON.stringify({
           version: 1,
-          theme: 'slate-cobalt',
+          theme: 'everyday',
           appearance: 'light',
           textSize: 'standard',
           density: 'comfortable',
@@ -73,8 +73,11 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
   )
 
   const bulkCalls: string[] = []
-  page.on('request', req => {
-    if (req.url().includes('/api/saved-lists/dashboard')) bulkCalls.push(req.url())
+  const perListCalls: string[] = []
+  page.on('response', res => {
+    const url = res.url()
+    if (url.includes('/api/saved-lists/dashboard')) bulkCalls.push(url)
+    else if (/\/api\/saved-lists\/[0-9a-f-]+/i.test(url)) perListCalls.push(url)
   })
 
   await page.goto('/#')
@@ -90,6 +93,7 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
   await expect(emptySection).toBeVisible()
   await expect(deletedSection).toBeVisible()
   expect(bulkCalls.length).toBe(1)
+  expect(perListCalls).toEqual([])
 
   // All-items mode preserves membership order [Milk, Tea] and stays read-only.
   const morningRows = morningSection.locator('.saved-list-dash-row')
@@ -254,7 +258,7 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
   // 5. Refresh after relevant mutations: rename Morning in Settings & buy Tea in Inventory.
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Manage saved lists', exact: true }).click()
-  const manager = page.getByRole('region', { name: 'Household saved lists', exact: true })
+  const manager = page.getByRole('region', { name: 'Saved lists & backups', exact: true })
   await manager.getByRole('button', { name: 'Morning', exact: false }).click()
   const renameForm = manager.getByRole('form', { name: 'Rename saved list', exact: true })
   await renameForm.getByLabel('Saved list name', { exact: true }).fill('Breakfast staples')
@@ -262,14 +266,15 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
   await expect(manager).toContainText('Renamed saved list to "Breakfast staples".')
 
   // Purchase 2 bottles of Tea in Inventory so Pantry watch becomes fully stocked.
-  await page.getByRole('link', { name: 'Inventory', exact: true }).click()
-  await page.getByRole('button', { name: 'I bought some', exact: true }).click()
-  await page.getByLabel('Find a product', { exact: true }).fill('Tea')
-  await page.getByRole('list', { name: 'Product results' }).getByRole('button', { name: 'Tea', exact: false }).click()
-  await page.getByLabel(/^Quantity bought/).fill('2')
-  await page.getByLabel('This has no expiry date', { exact: true }).check()
-  await page.getByRole('button', { name: 'Review addition', exact: true }).click()
-  await page.getByRole('button', { name: 'Confirm addition', exact: true }).click()
+  await page.getByRole('link', { name: 'Pantry', exact: true }).click()
+  const pantryMain = page.getByRole('main')
+  await pantryMain.getByRole('button', { name: 'Bought some', exact: true }).click()
+  await pantryMain.getByLabel('Find a product', { exact: true }).fill('Tea')
+  await pantryMain.getByRole('list', { name: 'Product results' }).getByRole('button', { name: 'Tea', exact: false }).click()
+  await pantryMain.getByLabel(/^Quantity bought/).fill('2')
+  await pantryMain.getByLabel('This has no expiry date', { exact: true }).check()
+  await pantryMain.getByRole('button', { name: 'Review addition', exact: true }).click()
+  await pantryMain.getByRole('button', { name: 'Confirm addition', exact: true }).click()
   await expect(page.locator('.inventory-status')).toContainText('Added 2 bottle of Tea.')
 
   // Return to Home: renamed list and updated stock status appear automatically.
@@ -284,12 +289,12 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
 
 test('Settings dashboard customization: adds, reorders, toggles, sets display modes, persists across reload, isolates devices, handles unavailability/deletion/limits without mutating saved lists or Grocy', async ({ page, browser, request }) => {
   await page.goto('/#settings')
-  const layoutPanel = page.getByRole('region', { name: /Household & Dashboard Layout/i })
+  const layoutPanel = page.getByRole('region', { name: /Household preferences/i })
 
   // 1. Contextual workflow when no saved lists exist: Create a saved list opens SavedListManager.
   await expect(layoutPanel).toContainText('No household saved lists exist yet.')
   await layoutPanel.getByRole('button', { name: 'Create a saved list', exact: true }).click()
-  const manager = page.getByRole('region', { name: 'Household saved lists', exact: true })
+  const manager = page.getByRole('region', { name: 'Saved lists & backups', exact: true })
   await expect(manager).toBeVisible()
 
   // Create Morning and Baking in SavedListManager -> available immediately without auto-enabling.

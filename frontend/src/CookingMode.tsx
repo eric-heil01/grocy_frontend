@@ -173,7 +173,7 @@ export default function CookingMode({ session, update, onQueue, onRecordUse, foc
                         <span className="cooking-step-num" aria-hidden="true">
                           {index + 1}
                         </span>
-                        <span className="recipe-instructions">{text}</span>
+                        <span className="cooking-step-text">{text}</span>
                       </button>
                     </li>
                   ))}
@@ -269,8 +269,9 @@ export default function CookingMode({ session, update, onQueue, onRecordUse, foc
                         </label>
                         {row.state === 'manual' ? (
                           <div className="cooking-ingredient-meta">
-                            <Badge tone="warn">Manual review</Badge>
-                            <p className="muted">{row.reason} No inventory quantity is suggested.</p>
+                            <p className="cooking-manual-note">
+                              <strong>Manual review.</strong> {row.reason} No inventory quantity is suggested.
+                            </p>
                           </div>
                         ) : (
                           <div className="cooking-ingredient-meta">
@@ -284,6 +285,9 @@ export default function CookingMode({ session, update, onQueue, onRecordUse, foc
                               <Badge tone={row.state === 'enough' ? 'ok' : 'warn'}>
                                 {row.state === 'enough' ? 'Enough in stock' : `Missing ${row.shortage} ${row.unit_name}`}
                               </Badge>
+                              <span className="muted" aria-hidden="true">
+                                {' '}·{' '}
+                              </span>
                               <span className="muted">
                                 In stock: {row.stock} {row.unit_name}
                               </span>

@@ -2,13 +2,12 @@ import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 async function openProducts(page: Page) {
-  await page.goto('/')
-  await page.getByRole('link', { name: 'Products', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Your products.' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Add product', exact: true })).toBeEnabled()
+  await page.goto('/#products')
+  await expect(page.getByRole('heading', { name: 'Food catalog', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New food', exact: true })).toBeEnabled()
 }
 async function fillNew(page: Page, name = 'Coffee') {
-  await page.getByRole('button', { name: 'Add product', exact: true }).click()
+  await page.getByRole('button', { name: 'New food', exact: true }).click()
   await page.getByLabel('What is it called?').fill(name)
   await page.getByLabel('How do you count or measure it?').selectOption('5')
   await page.getByLabel('Where do you normally keep it?').selectOption('2')
@@ -18,7 +17,7 @@ const browse = (page: Page) => page.getByRole('region', { name: 'Browse products
 
 async function showSaved(page: Page, name: string) {
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.locator('.app-notice')).toContainText(`Product saved: ${name}`)
+  await expect(page.locator('.app-notice')).toContainText(`Food saved: ${name}`)
   await browse(page).getByRole('button', { name, exact: false }).click()
   await expect(details(page)).toContainText(name)
 }
@@ -45,7 +44,7 @@ test('browses searches opens and edits a product with unchanged units and unrela
   await expect(details(page)).toContainText('Whole milk')
   await expect(details(page)).toContainText('Cupboard')
   await page.reload()
-  await expect(page.getByRole('button', { name: 'Add product', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'New food', exact: true })).toBeEnabled()
   await browse(page).getByRole('button', { name: 'Whole milk', exact: false }).click()
   await expect(details(page)).toContainText('Low-supply reminder: 2.5 bottle')
   const state = await (await page.request.get('/_test/state')).json()
@@ -133,7 +132,7 @@ for (const mode of ['write','reload']) {
     await expect(page.getByRole('button', { name: 'Save product', exact: true })).toBeDisabled()
     await page.getByRole('dialog').getByRole('button', { name: 'Refresh products', exact: true }).click()
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await expect(page.getByRole('button', { name: 'Add product', exact: true })).toBeEnabled()
+    await expect(page.getByRole('button', { name: 'New food', exact: true })).toBeEnabled()
     const state = await (await page.request.get('/_test/state')).json()
     expect(state.products).toHaveLength(mode === 'reload' ? 4 : 3)
     expect(state.requests.filter(([method]: string[]) => method === 'POST')).toHaveLength(mode === 'reload' ? 1 : 0)
@@ -167,13 +166,13 @@ test('rejects stale edits without overwriting external changes', async ({ page }
   await page.getByLabel('What is it called?').fill('My changed milk')
   await page.getByRole('button', { name:'Save product', exact:true }).click()
   await expect(page.getByRole('alert')).toContainText('changed since you opened it')
-  await page.getByRole('button', { name:'Refresh products', exact:true }).click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(browse(page)).toContainText('Changed elsewhere')
 })
 
 test('form labels and keyboard flow support required fields and optional settings', async ({ page }) => {
   await openProducts(page)
-  await page.getByRole('button', { name:'Add product', exact:true }).click()
+  await page.getByRole('button', { name: 'New food', exact: true }).click()
   await expect(page.getByLabel('What is it called?')).toBeFocused()
   await page.keyboard.type('Coffee')
   await page.keyboard.press('Tab')
@@ -188,7 +187,7 @@ test('form labels and keyboard flow support required fields and optional setting
 test('missing household setup explains why creation is unavailable', async ({ page }) => {
   await page.route('**/api/product-catalog/options', route => route.fulfill({ json:{ units:[],locations:[] } }))
   await openProducts(page)
-  await page.getByRole('button', { name:'Add product', exact:true }).click()
+  await page.getByRole('button', { name: 'New food', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('administrator needs to add')
   await expect(page.getByRole('button', { name:'Save product', exact:true })).toBeDisabled()
 })
@@ -206,7 +205,7 @@ test('an edit saved before a connection failure stays locked until refreshed', a
   await page.getByRole('button', { name:'Save product', exact:true }).click()
   await expect(page.getByRole('alert')).toContainText('Saving is paused')
   await expect(page.getByRole('button', { name:'Save product', exact:true })).toBeDisabled()
-  await page.getByRole('button', { name:'Refresh products', exact:true }).click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(browse(page)).toContainText('Whole milk')
   const state = await (await page.request.get('/_test/state')).json()
   expect(state.requests.filter(([method]: string[]) => method === 'PUT')).toHaveLength(1)
@@ -215,10 +214,10 @@ test('an edit saved before a connection failure stays locked until refreshed', a
 test('global creation is visible on every major screen and Escape restores focus', async ({ page }) => {
   for (const hash of ['', '#groceries', '#meals', '#products', '#inventory']) {
     await page.goto(`/${hash}`)
-    const add = page.getByRole('button', { name: 'Add product', exact: true })
+    const add = page.getByRole('button', { name: 'New food', exact: true })
     await expect(add).toBeVisible()
     await add.click()
-    const dialog = page.getByRole('dialog', { name: 'Add product' })
+    const dialog = page.getByRole('dialog', { name: 'Add food' })
     await expect(dialog.getByLabel('What is it called?')).toBeFocused()
     await expect(dialog.getByRole('region', { name: 'Browse products' })).toHaveCount(0)
     for (let index = 0; index < 12; index++) {

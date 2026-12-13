@@ -53,14 +53,14 @@ test('Products: filters by saved list + search, manages overlapping memberships,
   // Shared sync: Settings sees Baking supplies immediately on navigation.
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Manage saved lists', exact: true }).click()
-  await expect(page.getByRole('region', { name: 'Household saved lists', exact: true })).toContainText('Baking supplies')
+  await expect(page.getByRole('region', { name: 'Saved lists & backups', exact: true })).toContainText('Baking supplies')
 
   // Deleted selected list returns to All products cleanly on refresh.
-  await page.getByRole('link', { name: 'Products', exact: true }).click()
+  await page.goto('/#products')
   await browse(page).getByLabel('Filter by saved list', { exact: true }).selectOption(morning.id)
   const latestMorning = await (await request.get(`/api/saved-lists/${morning.id}`)).json()
   expect((await request.delete(`/api/saved-lists/${morning.id}?expected_revision=${latestMorning.revision}`)).ok()).toBeTruthy()
-  await page.getByRole('button', { name: 'Refresh products', exact: true }).click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(browse(page)).toContainText('That saved list was removed. Showing all products.')
   await expect(browse(page).getByLabel('Filter by saved list', { exact: true })).toHaveValue('')
 
@@ -76,7 +76,7 @@ test('Inventory: filters by saved list including zero-min out-of-stock items, pr
 
   await page.goto('/#inventory')
   // Start an unfinished purchase draft to verify filtering does not overwrite it.
-  await page.getByRole('button', { name: 'I bought some', exact: true }).click()
+  await page.getByRole('button', { name: 'Bought some', exact: true }).click()
   await page.getByLabel('Find a product', { exact: true }).fill('Milk')
   await page.getByRole('list', { name: 'Product results' }).getByRole('button', { name: 'Milk', exact: false }).click()
   await page.getByLabel(/^Quantity bought/).fill('4')
@@ -92,10 +92,10 @@ test('Inventory: filters by saved list including zero-min out-of-stock items, pr
   await expect(page.getByLabel(/^Quantity bought/)).toHaveValue('4')
 
   // Combine search + saved-list filter.
-  await inventoryOverview(page).getByLabel('Search inventory', { exact: true }).fill('Tea')
+  await inventoryOverview(page).getByLabel('Search pantry', { exact: true }).fill('Tea')
   await expect(inventoryOverview(page).locator('.inventory-cards > li')).toHaveCount(1)
   await expect(inventoryOverview(page)).toContainText('Tea')
-  await inventoryOverview(page).getByLabel('Search inventory', { exact: true }).fill('')
+  await inventoryOverview(page).getByLabel('Search pantry', { exact: true }).fill('')
 
   // Unavailable stock must display Stock unavailable, never 0.
   await page.route(`**/api/saved-lists/${essentials.id}?include_stock=true`, async route => {
@@ -110,7 +110,7 @@ test('Inventory: filters by saved list including zero-min out-of-stock items, pr
     }))
     await route.fulfill({ response, json: data })
   })
-  await page.getByRole('button', { name: 'Refresh inventory', exact: true }).click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(inventoryOverview(page)).toContainText('Stock information is temporarily unavailable.')
   await expect(inventoryOverview(page)).toContainText('Stock unavailable')
   await expect(inventoryOverview(page)).not.toContainText('0 bottle')
@@ -193,7 +193,7 @@ test('Inventory: reconciles contradictory snapshots, preserves known stock when 
 
   // Existing inventory workflow remains usable for verified own stock.
   await milkCard.getByRole('button', { name: 'Use some Milk', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'I used some', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Used some', exact: true })).toBeVisible()
 
   await page.unroute(`**/api/saved-lists/${essentials.id}?include_stock=true`)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()

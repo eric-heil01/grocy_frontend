@@ -21,7 +21,7 @@ test('browse from an unfinished dinner, search, read ingredients and return to t
   await dinner.getByLabel('Servings').fill('3.5')
 
   await page.getByRole('link', { name: 'Browse recipes' }).press('Enter')
-  await expect(page.getByRole('heading', { name: 'Recipe library' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Recipes', exact: true })).toBeVisible()
   await expect(recipeLink(page, 'Pasta')).toBeVisible()
   await expect(recipeLink(page, 'Curry')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Internal plan' })).toHaveCount(0)
@@ -129,7 +129,7 @@ test('shows readable fallbacks for incomplete rows and renders instruction marku
   await expect(ingredients).not.toContainText('pack')
 })
 
-for (const theme of ['slate-cobalt', 'graphite-copper', 'midnight-pantry']) {
+for (const theme of ['everyday', 'cookbook', 'midnight']) {
   test(`recipe list and details fit the viewport with larger text in ${theme}`, async ({ page }, testInfo) => {
     await page.addInitScript(({ key, theme }) => {
       localStorage.setItem(key, JSON.stringify({ theme, textSize: 'larger' }))
@@ -142,7 +142,7 @@ for (const theme of ['slate-cobalt', 'graphite-copper', 'midnight-pantry']) {
       await expect(page.locator('html')).toHaveAttribute('data-text-size', 'larger')
       await expect(recipeLink(page, 'Pasta')).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-      const capture = (width === 320 && theme === 'midnight-pantry') || (width === 1280 && theme === 'slate-cobalt')
+      const capture = (width === 320 && theme === 'midnight') || (width === 1280 && theme === 'everyday')
       if (capture) await page.screenshot({ path: testInfo.outputPath(`list-${width}.png`), fullPage: true })
       await recipeLink(page, 'Pasta').click()
       await expect(page.getByRole('region', { name: 'Ingredients' })).toContainText('Milk')

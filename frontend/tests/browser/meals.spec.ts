@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 
 async function open(page: Page) {
   await page.goto('/')
-  await page.getByRole('link', { name: 'Plan dinners', exact: true }).click()
+  await page.getByRole('link', { name: 'Plan dinner', exact: true }).click()
   await expect(page.locator('.meal-day')).toHaveCount(7)
   await expect(page.getByRole('button', { name: 'Add dinner' }).first()).toBeEnabled()
 }
@@ -78,7 +78,7 @@ for (const mode of ['write', 'reload']) {
     await expect(page.getByRole('alert')).toContainText('Editing is paused')
     await expect(page.getByRole('button', { name: 'Add dinner' }).first()).toBeDisabled()
     await expect(page.getByRole('button', { name: 'Next week' })).toBeDisabled()
-    await page.getByRole('button', { name: 'Refresh dinners' }).click()
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Add dinner' }).first()).toBeEnabled()
     await expect(page.locator('.planned-meal')).toHaveCount(mode === 'reload' ? 1 : 0)
     const state = await (await page.request.get('/_test/state')).json()
@@ -125,7 +125,7 @@ for (const action of ['edit', 'delete']) {
     await expect(page.getByRole('alert')).toContainText('Editing is paused')
     await expect(page.getByRole('alert')).not.toContainText('SECRET')
     await expect(page.getByRole('button', { name: 'Add dinner' }).first()).toBeDisabled()
-    await page.getByRole('button', { name: 'Refresh dinners' }).click()
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Add dinner' }).first()).toBeEnabled()
     if (action === 'edit') await expect(page.locator('.planned-meal')).toContainText('5 servings')
     else await expect(page.locator('.planned-meal')).toHaveCount(0)

@@ -188,8 +188,23 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   font-size: 0.92rem;
+}
+
+.cooking-step-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cooking-manual-note {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--status-warn-bg);
+  border: 1px solid var(--status-warn-border);
+  border-left: 3px solid var(--status-warn);
+  color: var(--ink);
+  font-size: 0.9rem;
 }
 
 .cooking-position-note {

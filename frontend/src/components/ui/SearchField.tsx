@@ -25,10 +25,11 @@ export function SearchField({
 }) {
   const autoId = useId()
   const inputId = id ?? autoId
+  const labelId = `${inputId}-label`
 
   return (
     <div className="ui-search">
-      <label className={hideLabel ? 'sr-only' : 'ui-search-label'} htmlFor={inputId}>
+      <label id={labelId} className={hideLabel ? 'sr-only' : 'ui-search-label'} htmlFor={inputId}>
         {label}
       </label>
       <div className="ui-search-box">
@@ -49,7 +50,8 @@ export function SearchField({
           <button
             type="button"
             className="ui-search-clear"
-            aria-label={`Clear ${label.toLowerCase()}`}
+            aria-label="Clear"
+            aria-describedby={labelId}
             onClick={() => onChange('')}
           >
             <Icon name="close" />

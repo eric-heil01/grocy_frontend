@@ -118,7 +118,7 @@ test('a restored quantity edit stays visible if the product now requires special
   expect(await writes(page)).toEqual([])
 })
 
-for (const theme of ['slate-cobalt','graphite-copper','midnight-pantry']) {
+for (const theme of ['everyday', 'cookbook', 'midnight']) {
   test(`edit controls fit with larger text in ${theme}`, async ({page}, info) => {
     await page.addInitScript(({key, theme}) => localStorage.setItem(key, JSON.stringify({theme, textSize:'larger'})), {key:STORAGE_KEY, theme})
     for (const width of info.project.name === 'mobile-chromium' ? [320,390] : [768,1280]) {

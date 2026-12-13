@@ -62,7 +62,7 @@ export default function AppHeader({ page, onAdd }: { page: string; onAdd: () => 
         <div className="sidebar-footer">
           <button type="button" className="sidebar-add-btn btn-soft" onClick={onAdd}>
             <Icon name="plus" />
-            <span>Add food</span>
+            <span>New food</span>
           </button>
           <a
             className={`sidebar-util-link${page === '#products' ? ' is-active' : ''}`}
@@ -99,7 +99,7 @@ export default function AppHeader({ page, onAdd }: { page: string; onAdd: () => 
           <div className="header-actions">
             <button type="button" className="header-add-btn btn-soft" onClick={onAdd}>
               <Icon name="plus" />
-              <span>Add food</span>
+              <span>New food</span>
             </button>
             <a
               className={`settings-link${page === '#settings' ? ' is-active' : ''}`}

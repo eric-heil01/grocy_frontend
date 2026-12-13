@@ -34,6 +34,7 @@ export function QuantityStepper({
 }) {
   const autoId = useId()
   const inputId = id ?? autoId
+  const labelId = `${inputId}-label`
   const numeric = Number(value)
   const validNum = Number.isFinite(numeric)
 
@@ -47,7 +48,7 @@ export function QuantityStepper({
 
   return (
     <div className="ui-stepper">
-      <label className="ui-stepper-label" htmlFor={inputId}>
+      <label id={labelId} className="ui-stepper-label" htmlFor={inputId}>
         {label}
         {unitHint ? <small className="muted"> {unitHint}</small> : null}
       </label>
@@ -55,7 +56,8 @@ export function QuantityStepper({
         <button
           type="button"
           className="ui-stepper-btn"
-          aria-label={`Decrease ${label}`}
+          aria-label="Decrease"
+          aria-describedby={labelId}
           disabled={disabled || (validNum && numeric <= step)}
           onClick={() => adjust(-step)}
         >
@@ -78,7 +80,8 @@ export function QuantityStepper({
         <button
           type="button"
           className="ui-stepper-btn"
-          aria-label={`Increase ${label}`}
+          aria-label="Increase"
+          aria-describedby={labelId}
           disabled={disabled || (validNum && numeric + step > max)}
           onClick={() => adjust(step)}
         >

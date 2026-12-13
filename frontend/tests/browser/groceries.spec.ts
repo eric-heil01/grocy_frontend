@@ -6,8 +6,8 @@ const row = (page: Page, name: string) => page.locator('.grocery-row').filter({ 
 
 async function openGroceries(page: Page) {
   await page.goto('/')
-  await page.getByRole('link', { name: 'View grocery list' }).click()
-  await expect(page.getByRole('heading', { name: 'Your grocery list.' })).toBeVisible()
+  await page.getByRole('link', { name: 'Open shopping list' }).click()
+  await expect(page.getByRole('heading', { name: 'Shopping list', exact: true })).toBeVisible()
   await expect(count(page)).toContainText('1item remaining / 1 total')
 }
 
@@ -59,7 +59,7 @@ test('adds a free-text item to the selected list and edits its quantity and name
   await page.getByRole('combobox', { name: 'Shopping list', exact: true }).selectOption('3')
   await expect(count(page)).toContainText('0items remaining / 1 total')
   const add = page.getByRole('region', { name: 'Add an item' })
-  await add.getByRole('button', { name: 'Free-text item' }).click()
+  await add.getByRole('button', { name: 'Quick note' }).click()
   await add.getByLabel('Item name / note').fill('Sponges')
   await add.getByLabel('Quantity').fill('2')
   await add.getByRole('button', { name: 'Add to list' }).click()
@@ -96,7 +96,7 @@ test('completes and undoes, edits only requested fields, confirms removal and di
   await expect(milk).toBeVisible()
   await milk.getByRole('button', { name: 'Remove item', exact: true }).click()
   await milk.getByRole('button', { name: 'Yes, remove' }).click()
-  await expect(page.getByText('Your list is empty. Add your first item.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Your list is empty' })).toBeVisible()
   await expect(count(page)).toContainText('0items remaining / 0 total')
   await page.reload()
   await expect(count(page)).toContainText('0items remaining / 0 total')
@@ -105,7 +105,7 @@ test('completes and undoes, edits only requested fields, confirms removal and di
 test('disables controls during a pending add and sends only one write', async ({ page }) => {
   await openGroceries(page)
   const add = page.getByRole('region', { name: 'Add an item' })
-  await add.getByRole('button', { name: 'Free-text item' }).click()
+  await add.getByRole('button', { name: 'Quick note' }).click()
   await add.getByLabel('Item name / note').fill('Pending item')
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -129,7 +129,7 @@ for (const mode of ['write', 'reload']) {
   test(`handles ${mode === 'write' ? 'a rejected write' : 'a saved write followed by reload failure'} without false success or duplicates`, async ({ page, request }) => {
     await openGroceries(page)
     const add = page.getByRole('region', { name: 'Add an item' })
-    await add.getByRole('button', { name: 'Free-text item' }).click()
+    await add.getByRole('button', { name: 'Quick note' }).click()
     await add.getByLabel('Item name / note').fill('Recovery item')
     expect((await request.post(`/_test/failure/${mode}`)).ok()).toBeTruthy()
     await add.getByRole('button', { name: 'Add to list' }).click()

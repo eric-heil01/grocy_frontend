@@ -58,7 +58,7 @@ test('saved dinner supplies its servings and survives groceries and refresh', as
   await page.goto('/#recipes/' + recipe_id + '/ingredients')
   await page.getByLabel('Servings to check').fill('17')
   await page.goto('/#groceries')
-  await page.getByRole('button', { name: 'Free-text item' }).click()
+  await page.getByRole('button', { name: 'Quick note' }).click()
   await page.getByLabel('Item name / note').fill('Sponges')
   await page.goto('/#meals')
   await page.getByRole('button', { name: 'Next week' }).click()

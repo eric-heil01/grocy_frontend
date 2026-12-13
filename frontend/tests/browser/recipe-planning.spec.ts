@@ -136,7 +136,7 @@ test('incoming recipe waits for explicit recovery after a lost save response', a
   await page.reload()
   await expect(button(page, 'Start a separate dinner')).toBeDisabled()
   await expect(button(page, 'Save dinner')).toBeDisabled()
-  await button(page, 'Refresh dinners').click()
+  await button(page, 'Refresh').click()
   await button(page, 'Start a separate dinner').click()
   await expect(form(page)).toContainText('Selected recipe: Curry')
   await button(page, 'Cancel').click()
@@ -144,7 +144,7 @@ test('incoming recipe waits for explicit recovery after a lost save response', a
   expect(await writes(page)).toHaveLength(1)
 })
 
-for (const theme of ['slate-cobalt', 'graphite-copper', 'midnight-pantry']) {
+for (const theme of ['everyday', 'cookbook', 'midnight']) {
   test(`planning fits the viewport with larger text in ${theme}`, async ({ page }, info) => {
     await page.addInitScript(({ key, theme }) => localStorage.setItem(key, JSON.stringify({ theme, textSize: 'larger' })), { key: STORAGE_KEY, theme })
     await page.setViewportSize({ width: info.project.name.includes('mobile') ? 320 : 768, height: 900 })

@@ -132,9 +132,13 @@ summary:focus-visible,
 }
 
 h1:focus,
+h1[tabindex]:focus,
 h2:focus,
+h2[tabindex]:focus,
 h3:focus,
-main:focus {
+h3[tabindex]:focus,
+main:focus,
+main[tabindex]:focus {
   outline: none;
 }
 

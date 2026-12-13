@@ -87,6 +87,12 @@ export default function ShoppingQueueView({ queue, update, checkpoint, storage, 
     requestAnimationFrame(() => document.getElementById(id)?.focus())
   }
 
+  useEffect(() => {
+    if (pending && busy === null) {
+      document.getElementById('queue-uncertain')?.focus()
+    }
+  }, [pending, busy])
+
   function refreshAll() {
     if (lock.current) return
     setStatus('')

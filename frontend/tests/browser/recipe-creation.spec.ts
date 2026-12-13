@@ -169,7 +169,8 @@ test('saves a name-only recipe, plans it for dinner, then adds an ingredient lat
   await page.getByRole('button', { name: 'Save recipe' }).click()
   await expect(page.getByRole('heading', { name: 'Pizza night' })).toBeVisible()
   await page.getByRole('button', { name: 'Start cooking' }).click()
-  await expect(page.locator('.recipe-instructions')).toHaveText('Order by 6.\nPick up at 7.')
+  await expect(page.locator('.cooking-instructions-panel')).toContainText('Order by 6.')
+  await expect(page.locator('.cooking-instructions-panel')).toContainText('Pick up at 7.')
   await expect(page.getByText('No ingredients have been added to this recipe.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Review missing groceries' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Record use/ })).toHaveCount(0)
@@ -231,7 +232,7 @@ test('a half-filled ingredient row must be finished or removed before saving', a
   expect((await writes(page)).map(w => w[1])).toEqual(['objects/recipes'])
 })
 
-for (const theme of ['slate-cobalt', 'graphite-copper', 'midnight-pantry']) {
+for (const theme of ['everyday', 'cookbook', 'midnight']) {
   test(`new recipe fits narrow and wide screens in ${theme} with larger text`, async ({ page }, info) => {
     await page.addInitScript(({ key, theme }) => localStorage.setItem(key, JSON.stringify({ theme, textSize: 'larger' })), { key: STORAGE_KEY, theme })
     for (const width of info.project.name === 'mobile-chromium' ? [320, 390] : [768, 1280]) {

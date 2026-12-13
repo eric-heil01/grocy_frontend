@@ -32,7 +32,7 @@ test('several shortages are reviewed and added one confirmation at a time; progr
   const riceId = await rice(page)
   const id = await recipe(page, 'Queue soup', [[10, 5], [11, 2], [riceId, 1]])
   await page.goto('/#groceries')
-  await page.getByRole('button', { name: 'Free-text item' }).click()
+  await page.getByRole('button', { name: 'Quick note' }).click()
   await page.getByLabel('Item name / note').fill('Sponges')
   const stock = (await state(page)).stock
   const before = await writes(page)
@@ -217,7 +217,7 @@ test('unsupported ingredients need manual review and keep the individual grocery
     await route.fulfill({ response, json: data })
   })
   await page.goto('/#groceries')
-  await page.getByRole('button', { name: 'Free-text item' }).click()
+  await page.getByRole('button', { name: 'Quick note' }).click()
   await page.getByLabel('Item name / note').fill('Sponges')
   const before = await writes(page)
   await page.goto('/#recipes/' + id + '/ingredients')

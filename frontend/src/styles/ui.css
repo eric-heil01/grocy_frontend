@@ -88,7 +88,7 @@
   height: 18px;
 }
 
-.ui-search-input {
+.ui-search .ui-search-box input.ui-search-input[type='search'] {
   width: 100%;
   min-height: var(--control-h);
   padding: 10px 44px 10px 42px;

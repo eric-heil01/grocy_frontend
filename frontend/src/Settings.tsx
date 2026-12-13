@@ -561,9 +561,12 @@ export default function Settings({
                 <p className="muted">All household saved lists are already on this device&apos;s dashboard.</p>
               ) : (
                 <div className="dash-adder-controls">
-                  <label>
-                    <span className="mono-meta">Add a saved list to this dashboard</span>
+                  <div className="dash-adder-field">
+                    <label htmlFor="settings-add-saved-list" className="mono-meta">
+                      Add a saved list to this dashboard
+                    </label>
                     <select
+                      id="settings-add-saved-list"
                       value={selectedAddListId}
                       disabled={atSavedListLimit}
                       onChange={event => setSelectedAddListId(event.target.value)}
@@ -575,7 +578,7 @@ export default function Settings({
                         </option>
                       ))}
                     </select>
-                  </label>
+                  </div>
                   <button
                     type="button"
                     className="btn-sm primary"

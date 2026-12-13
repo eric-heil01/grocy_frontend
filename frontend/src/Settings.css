@@ -234,7 +234,8 @@
   gap: 10px;
 }
 
-.dash-adder-controls label {
+.dash-adder-controls label,
+.dash-adder-controls .dash-adder-field {
   display: grid;
   gap: 6px;
   flex: 1 1 220px;

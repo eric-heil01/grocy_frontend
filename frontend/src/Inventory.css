@@ -73,7 +73,6 @@
   flex-wrap: wrap;
   gap: 12px;
   align-items: flex-end;
-  flex: 1 1 320px;
 }
 
 .overview-controls .overview-search,
@@ -226,6 +225,13 @@
 
 .overview-search {
   max-width: 460px;
+}
+
+.overview-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 320px;
 }
 
 .inventory-cards {

@@ -38,8 +38,8 @@ test('Phase 9D: creates preset and custom measurements from Settings and inline 
   ).toHaveLength(1)
 
   // Inline measurement creation inside Add product keeps the product form draft intact.
-  await page.getByRole('link', { name: 'Products', exact: true }).click()
-  await page.getByRole('button', { name: 'Add product', exact: true }).click()
+  await page.goto('/#products')
+  await page.getByRole('button', { name: 'New food', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('What is it called?').fill('Oats')
   await dialog.getByRole('button', { name: 'Add a measurement', exact: true }).click()
@@ -89,7 +89,7 @@ test('Phase 9E1: configures purchase measurement and uses canonical stock amount
   })
 
   // Groceries: enter 2 packs -> previews 12 bottles -> saves canonical 12 with qu_id 6 -> displays both.
-  await page.getByRole('link', { name: 'Groceries', exact: true }).click()
+  await page.getByRole('link', { name: 'Shopping', exact: true }).click()
   const add = page.getByRole('region', { name: 'Add an item' })
   await add.getByLabel('Find a product').fill('Tea')
   await add.getByRole('button', { name: 'Tea bottle', exact: true }).click()
@@ -107,8 +107,8 @@ test('Phase 9E1: configures purchase measurement and uses canonical stock amount
   })
 
   // Inventory: add 2 packs (= 12 bottles), then consume 1 pack (= 6 bottles).
-  await page.getByRole('link', { name: 'Inventory', exact: true }).click()
-  await page.getByRole('button', { name: 'I bought some', exact: true }).click()
+  await page.getByRole('link', { name: 'Pantry', exact: true }).click()
+  await page.getByRole('button', { name: 'Bought some', exact: true }).click()
   const form = page.getByRole('region', { name: /^(Add what you bought|Record what you used)$/ })
   await form.getByLabel('Find a product', { exact: true }).fill('Tea')
   await form.getByRole('list', { name: 'Product results' }).getByRole('button', { name: 'Tea', exact: false }).click()
@@ -117,10 +117,10 @@ test('Phase 9E1: configures purchase measurement and uses canonical stock amount
   await form.getByLabel(/^Quantity bought/).fill('2')
   await expect(form.getByText('Inventory quantity: 12 bottle')).toBeVisible()
   await page.getByRole('button', { name: 'Back to inventory', exact: true }).click()
-  await page.getByRole('button', { name: 'I bought some', exact: true }).click()
+  await page.getByRole('button', { name: 'Bought some', exact: true }).click()
   await expect(inventoryUnit).toHaveValue('6')
   await expect(form.getByText('Inventory quantity: 12 bottle')).toBeVisible()
-  await form.getByLabel('Where will you keep it?').selectOption('2')
+  await form.getByLabel("Where it's stored").selectOption('2')
   await form.getByLabel('This has no expiry date', { exact: true }).check()
   await page.getByRole('button', { name: 'Review addition', exact: true }).click()
   const invReview = page.getByRole('region', { name: 'Review inventory change' })
@@ -129,7 +129,7 @@ test('Phase 9E1: configures purchase measurement and uses canonical stock amount
   await invReview.getByRole('button', { name: 'Confirm addition', exact: true }).click()
   await expect(page.locator('.inventory-status')).toContainText('Added 12 bottle of Tea. You now have 12 bottle.')
 
-  await page.getByRole('button', { name: 'I used some', exact: true }).click()
+  await page.getByRole('button', { name: 'Used some', exact: true }).click()
   await form.getByLabel('Which product did you use?').selectOption('11')
   await page.getByRole('radio', { name: /Cupboard/i }).check()
   await inventoryUnit.selectOption('6')

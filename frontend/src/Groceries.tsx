@@ -825,7 +825,7 @@ export default function Groceries({
                   ) : (
                     <>
                       {remainingItems.length === 0 && completedItems.length > 0 && !filterLower && (
-                        <div className="shopping-complete-banner" role="status">
+                        <div className="shopping-complete-banner">
                           <Badge tone="ok" icon="check">All picked up</Badge>
                           <p>
                             Every item is checked off. Checking items off does not change pantry stock — tap{' '}

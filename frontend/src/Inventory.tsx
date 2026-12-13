@@ -910,9 +910,12 @@ export default function Inventory({
               />
             </div>
             {savedLists && (savedLists.length > 0 || selectedListId) && (
-              <label className="overview-filter">
-                <span className="mono-meta">Saved list</span>
+              <div className="overview-filter">
+                <label htmlFor="inventory-saved-list-filter" className="mono-meta">
+                  Filter by saved list
+                </label>
                 <select
+                  id="inventory-saved-list-filter"
                   value={selectedListId}
                   onChange={event => {
                     const nextId = event.target.value
@@ -931,7 +934,7 @@ export default function Inventory({
                     </option>
                   ))}
                 </select>
-              </label>
+              </div>
             )}
           </div>
           {!selectedListId && (locationCounts.size > 0 || lowCount > 0) && (
@@ -1201,7 +1204,7 @@ export default function Inventory({
                               }}
                               aria-label={`Use some ${rawStocked.name}`}
                             >
-                              I used some
+                              Used some
                             </button>
                             {onShopFor && rawStocked.unit_id && !rawStocked.manage_reason && (
                               <button
@@ -1216,9 +1219,9 @@ export default function Inventory({
                                     unit_name: rawStocked.unit_name,
                                   })
                                 }
-                                aria-label={`Add ${rawStocked.name} to groceries`}
+                                aria-label={`Add ${rawStocked.name} to shopping`}
                               >
-                                Add to groceries
+                                Add to shopping
                               </button>
                             )}
                           </div>
@@ -1310,9 +1313,9 @@ export default function Inventory({
                                     unit_name: member.unit_name,
                                   })
                                 }
-                                aria-label={`Add ${member.name} to groceries`}
+                                aria-label={`Add ${member.name} to shopping`}
                               >
-                                Add to groceries
+                                Add to shopping
                               </button>
                             )}
                           </div>
