@@ -318,8 +318,8 @@ function isSavedListDashboardEntry(value: unknown): value is SavedListDashboardE
     if (authoritativeStockStatus(item) === 'unavailable') expectedUnavailable += 1
   }
   return (
-    value.attention_count === expectedAttention &&
-    value.unavailable_count === expectedUnavailable
+    record.attention_count === expectedAttention &&
+    record.unavailable_count === expectedUnavailable
   )
 }
 

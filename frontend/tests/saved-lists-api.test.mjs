@@ -133,16 +133,16 @@ test('saved-list client validates responses and client parameters strictly', asy
   )
 
   const beforeCalls = fetchMock.mock.callCount()
-  await assert.rejects(
-    getSavedListDetail('not-a-uuid'),
+  assert.throws(
+    () => getSavedListDetail('not-a-uuid'),
     error => error instanceof SavedListError && error.code === 'validation',
   )
-  await assert.rejects(
-    reorderSavedListProducts(LIST_ID, [10, 10], 2),
+  assert.throws(
+    () => reorderSavedListProducts(LIST_ID, [10, 10], 2),
     error => error instanceof SavedListError && error.code === 'validation',
   )
-  await assert.rejects(
-    addSavedListProduct(LIST_ID, Number.MAX_SAFE_INTEGER + 1),
+  assert.throws(
+    () => addSavedListProduct(LIST_ID, Number.MAX_SAFE_INTEGER + 1),
     error => error instanceof SavedListError && error.code === 'validation',
   )
   assert.equal(fetchMock.mock.callCount(), beforeCalls)
@@ -268,8 +268,8 @@ test('getSavedListDashboard sends deduplicated list_ids, validates responses str
 
   // Rejects invalid/empty/oversized client arguments without fetching.
   const countBefore = fetchMock.mock.callCount()
-  await assert.rejects(getSavedListDashboard([]), error => error instanceof SavedListError && error.code === 'validation')
-  await assert.rejects(getSavedListDashboard(['not-a-uuid']), error => error instanceof SavedListError && error.code === 'validation')
+  assert.throws(() => getSavedListDashboard([]), error => error instanceof SavedListError && error.code === 'validation')
+  assert.throws(() => getSavedListDashboard(['not-a-uuid']), error => error instanceof SavedListError && error.code === 'validation')
   assert.equal(fetchMock.mock.callCount(), countBefore)
 
   // Rejects inconsistent bulk responses: missing requested ID, duplicate ID, unexpected ID,
