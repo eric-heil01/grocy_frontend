@@ -3,7 +3,7 @@ import { formatDay, getDashboard, getProductDetails } from './api'
 import type { Dashboard, MealDay, ProductOption, RecipeOption } from './api'
 import './App.css'
 import Icon from './Icon'
-import { Badge, ErrorState, LoadingState } from './components/ui'
+import { Badge, CollapsibleSection, ErrorState, LoadingState } from './components/ui'
 import Groceries from './Groceries'
 import Meals from './Meals'
 import { RecipeDetailView, RecipeLibrary } from './Recipes'
@@ -249,56 +249,66 @@ function DashboardHome({
         const primaryRecipe = data.dinner_tonight.available
           ? data.dinner_tonight.meals.find(meal => meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0) ?? null
           : null
+        const dinnerSummary = !data.dinner_tonight.available
+          ? 'Dinner information unavailable'
+          : data.dinner_tonight.planned && data.dinner_tonight.meals.length > 0
+            ? data.dinner_tonight.meals.map(meal => meal.name).join(', ')
+            : 'Nothing planned for tonight'
         return (
-          <section key="dinner" className="panel col-7 dinner" aria-labelledby="dash-dinner-heading">
-            <div className="panel-bar featured">
-              <h2 id="dash-dinner-heading">Dinner tonight</h2>
-              <span>{data.dinner_tonight.available && data.dinner_tonight.planned ? 'Planned' : 'Open'}</span>
-            </div>
-            <div className="panel-body">
-              <div className="dinner-name">
-                {data.dinner_tonight.available && !data.dinner_tonight.planned ? (
-                  'Nothing planned for tonight.'
-                ) : (
-                  <MealNames day={data.dinner_tonight} />
-                )}
-              </div>
-              {active && primaryRecipe?.recipe_id && <TonightReadiness recipeId={primaryRecipe.recipe_id} />}
-              {nextPlanned.length > 0 && (
-                <p className="muted dinner-next">
-                  Coming up:{' '}
-                  {nextPlanned
-                    .map(
-                      day =>
-                        `${formatDay(day.date, { weekday: 'short' })} — ${day.meals.map(m => m.name).join(', ')}`
-                    )
-                    .join(' · ')}
-                </p>
+          <CollapsibleSection
+            key="dinner"
+            id="home.dinner"
+            headingId="dash-dinner-heading"
+            title="Dinner tonight"
+            icon="flame"
+            tone="featured"
+            className="col-7 dinner"
+            defaultExpanded={true}
+            collapsedSummary={dinnerSummary}
+            status={data.dinner_tonight.available && data.dinner_tonight.planned ? 'Planned' : 'Open'}
+          >
+            <div className="dinner-name">
+              {data.dinner_tonight.available && !data.dinner_tonight.planned ? (
+                'Nothing planned for tonight.'
+              ) : (
+                <MealNames day={data.dinner_tonight} />
               )}
-              <div className="panel-foot-actions">
-                {primaryRecipe?.recipe_id ? (
-                  <>
-                    <button
-                      type="button"
-                      className="primary"
-                      onClick={() => onStartCooking(primaryRecipe.recipe_id!)}
-                    >
-                      <Icon name="flame" />
-                      <span>Start cooking</span>
-                    </button>
-                    <a className="panel-cta" href="#meals">
-                      Plan dinners
-                    </a>
-                  </>
-                ) : (
-                  <a className="panel-cta panel-cta-primary" href="#meals">
-                    <Icon name="calendar" />
-                    <span>Plan dinner</span>
-                  </a>
-                )}
-              </div>
             </div>
-          </section>
+            {active && primaryRecipe?.recipe_id && <TonightReadiness recipeId={primaryRecipe.recipe_id} />}
+            {nextPlanned.length > 0 && (
+              <p className="muted dinner-next">
+                Coming up:{' '}
+                {nextPlanned
+                  .map(
+                    day =>
+                      `${formatDay(day.date, { weekday: 'short' })} — ${day.meals.map(m => m.name).join(', ')}`
+                  )
+                  .join(' · ')}
+              </p>
+            )}
+            <div className="panel-foot-actions">
+              {primaryRecipe?.recipe_id ? (
+                <>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => onStartCooking(primaryRecipe.recipe_id!)}
+                  >
+                    <Icon name="flame" />
+                    <span>Start cooking</span>
+                  </button>
+                  <a className="panel-cta" href="#meals">
+                    Plan dinners
+                  </a>
+                </>
+              ) : (
+                <a className="panel-cta panel-cta-primary" href="#meals">
+                  <Icon name="calendar" />
+                  <span>Plan dinner</span>
+                </a>
+              )}
+            </div>
+          </CollapsibleSection>
         )
       }
 
@@ -309,157 +319,191 @@ function DashboardHome({
           .slice()
           .sort((a, b) => Number(a.done) - Number(b.done))
           .slice(0, 4)
+        const shoppingSummary = data.shopping_list.available
+          ? `${remaining} ${remaining === 1 ? 'item' : 'items'} remaining · ${total} total`
+          : 'Shopping list temporarily unavailable'
         return (
-          <section key="groceries" className="panel col-5 groceries" aria-labelledby="dash-groceries-heading">
-            <div className="panel-bar">
-              <h2 id="dash-groceries-heading">
-                Shopping list{data.shopping_list.name ? ` · ${data.shopping_list.name}` : ''}
-              </h2>
-              <span>{data.shopping_list.available ? `${remaining} left` : 'Unavailable'}</span>
+          <CollapsibleSection
+            key="groceries"
+            id="home.groceries"
+            headingId="dash-groceries-heading"
+            title={`Shopping list${data.shopping_list.name ? ` · ${data.shopping_list.name}` : ''}`}
+            icon="shopping"
+            className="col-5 groceries"
+            defaultExpanded={true}
+            collapsedSummary={shoppingSummary}
+            status={data.shopping_list.available ? `${remaining} left` : 'Unavailable'}
+          >
+            {data.shopping_list.available ? (
+              <>
+                <p className="count">
+                  {remaining}
+                  <span>
+                    {remaining === 1 ? 'item remaining' : 'items remaining'} · {total} total
+                  </span>
+                </p>
+                {previewItems.length > 0 && (
+                  <ul className="ticket-preview">
+                    {previewItems.map(item => (
+                      <li key={item.id} className={item.done ? 'is-done' : ''}>
+                        <span>
+                          <strong>{item.name}</strong>
+                          {item.note && item.note !== item.name ? ` · ${item.note}` : ''}
+                        </span>
+                        {item.amount !== null && <span className="mono-qty">{item.amount}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <p className="muted">Shopping list information is temporarily unavailable.</p>
+            )}
+            <div className="panel-foot-actions">
+              <a className="panel-cta panel-cta-primary panel-cta-full" href="#groceries">
+                Open shopping list <span aria-hidden="true">→</span>
+              </a>
             </div>
-            <div className="panel-body">
-              {data.shopping_list.available ? (
-                <>
-                  <p className="count">
-                    {remaining}
-                    <span>
-                      {remaining === 1 ? 'item remaining' : 'items remaining'} · {total} total
-                    </span>
-                  </p>
-                  {previewItems.length > 0 && (
-                    <ul className="ticket-preview">
-                      {previewItems.map(item => (
-                        <li key={item.id} className={item.done ? 'is-done' : ''}>
-                          <span>
-                            <strong>{item.name}</strong>
-                            {item.note && item.note !== item.name ? ` · ${item.note}` : ''}
-                          </span>
-                          {item.amount !== null && <span className="mono-qty">{item.amount}</span>}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </>
-              ) : (
-                <p className="muted">Shopping list information is temporarily unavailable.</p>
-              )}
-              <div className="panel-foot-actions">
-                <a className="panel-cta panel-cta-primary panel-cta-full" href="#groceries">
-                  Open shopping list <span aria-hidden="true">→</span>
-                </a>
-              </div>
-            </div>
-          </section>
+          </CollapsibleSection>
         )
       }
 
-      case 'week':
+      case 'week': {
+        const plannedDays = data.upcoming_meals.filter(day => day.available && day.planned && day.meals.length > 0).length
+        const weekSummary =
+          plannedDays > 0
+            ? `${plannedDays} of ${data.upcoming_meals.length} days planned`
+            : 'No meals planned in the next 7 days'
         return (
-          <section key="week" className="panel col-6 week" aria-labelledby="dash-week-heading">
-            <div className="panel-bar">
-              <h2 id="dash-week-heading">Upcoming meals</h2>
-              <span>Next 7 days</span>
+          <CollapsibleSection
+            key="week"
+            id="home.week"
+            headingId="dash-week-heading"
+            title="Upcoming meals"
+            icon="calendar"
+            className="col-6 week"
+            defaultExpanded={true}
+            collapsedSummary={weekSummary}
+            status="Next 7 days"
+          >
+            <ol className="days">
+              {data.upcoming_meals.map((day, index) => (
+                <li key={day.date} className={index === 0 ? 'is-today' : ''}>
+                  <div className="day">
+                    <strong>{index === 0 ? 'Today' : formatDay(day.date, { weekday: 'short' })}</strong>
+                    <time dateTime={day.date}>{formatDay(day.date, { month: 'short', day: 'numeric' })}</time>
+                  </div>
+                  <div className="day-meals">
+                    <MealNames day={day} />
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div className="panel-foot-actions">
+              <a className="panel-cta" href="#meals">
+                Open meal planner <span aria-hidden="true">→</span>
+              </a>
             </div>
-            <div className="panel-body">
-              <ol className="days">
-                {data.upcoming_meals.map((day, index) => (
-                  <li key={day.date} className={index === 0 ? 'is-today' : ''}>
-                    <div className="day">
-                      <strong>{index === 0 ? 'Today' : formatDay(day.date, { weekday: 'short' })}</strong>
-                      <time dateTime={day.date}>{formatDay(day.date, { month: 'short', day: 'numeric' })}</time>
-                    </div>
-                    <div className="day-meals">
-                      <MealNames day={day} />
-                    </div>
+          </CollapsibleSection>
+        )
+      }
+
+      case 'lowstock': {
+        const lowCount = data.inventory.low_stock.length
+        const lowSummary = !data.inventory.available
+          ? 'Pantry information temporarily unavailable'
+          : lowCount === 0
+            ? 'Everything is well stocked right now'
+            : data.inventory.low_stock
+                .slice(0, 3)
+                .map(item => item.name)
+                .join(', ')
+        return (
+          <CollapsibleSection
+            key="lowstock"
+            id="home.lowstock"
+            headingId="dash-low-heading"
+            title="Needs attention in your pantry"
+            icon="pantry"
+            tone={data.inventory.available && lowCount > 0 ? 'alert' : 'default'}
+            className="col-6 inventory"
+            defaultExpanded={true}
+            collapsedSummary={lowSummary}
+            status={
+              data.inventory.available
+                ? `${lowCount} ${lowCount === 1 ? 'item' : 'items'}`
+                : 'Unavailable'
+            }
+          >
+            {!data.inventory.available ? (
+              <p className="muted">Pantry information is temporarily unavailable.</p>
+            ) : lowCount === 0 ? (
+              <p className="muted">Everything is well stocked right now.</p>
+            ) : (
+              <ul className="stock">
+                {data.inventory.low_stock.map(item => (
+                  <li key={item.id}>
+                    <strong>{item.name}</strong>
+                    <Badge tone="warn" icon="alert">
+                      Running low · {item.amount_missing} short
+                    </Badge>
+                    <button type="button" className="btn-sm btn-soft" onClick={() => onShopFor(item.id, item.name, item.amount_missing)}>
+                      Add to shopping
+                    </button>
                   </li>
                 ))}
-              </ol>
-              <div className="panel-foot-actions">
-                <a className="panel-cta" href="#meals">
-                  Open meal planner <span aria-hidden="true">→</span>
-                </a>
-              </div>
+              </ul>
+            )}
+            <div className="panel-foot-actions">
+              <a className="panel-cta" href="#inventory">
+                Open pantry <span aria-hidden="true">→</span>
+              </a>
             </div>
-          </section>
+          </CollapsibleSection>
         )
-
-      case 'lowstock':
-        return (
-          <section key="lowstock" className="panel col-6 inventory" aria-labelledby="dash-low-heading">
-            <div className={`panel-bar${data.inventory.available && data.inventory.low_stock.length > 0 ? ' alert' : ''}`}>
-              <h2 id="dash-low-heading">Needs attention in your pantry</h2>
-              <span>
-                {data.inventory.available
-                  ? `${data.inventory.low_stock.length} ${data.inventory.low_stock.length === 1 ? 'item' : 'items'}`
-                  : 'Unavailable'}
-              </span>
-            </div>
-            <div className="panel-body">
-              {!data.inventory.available ? (
-                <p className="muted">Pantry information is temporarily unavailable.</p>
-              ) : data.inventory.low_stock.length === 0 ? (
-                <p className="muted">Everything is well stocked right now.</p>
-              ) : (
-                <ul className="stock">
-                  {data.inventory.low_stock.map(item => (
-                    <li key={item.id}>
-                      <strong>{item.name}</strong>
-                      <Badge tone="warn" icon="alert">
-                        Running low · {item.amount_missing} short
-                      </Badge>
-                      <button type="button" className="btn-sm btn-soft" onClick={() => onShopFor(item.id, item.name, item.amount_missing)}>
-                        Add to shopping
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="panel-foot-actions">
-                <a className="panel-cta" href="#inventory">
-                  Open pantry <span aria-hidden="true">→</span>
-                </a>
-              </div>
-            </div>
-          </section>
-        )
+      }
 
       case 'actions':
         return (
-          <section key="actions" className="panel col-6" aria-labelledby="dash-actions-heading">
-            <div className="panel-bar">
-              <h2 id="dash-actions-heading">Quick actions</h2>
-              <span>Shortcuts</span>
+          <CollapsibleSection
+            key="actions"
+            id="home.actions"
+            headingId="dash-actions-heading"
+            title="Quick actions"
+            icon="home"
+            className="col-6"
+            defaultExpanded={true}
+            collapsedSummary="Shopping, Pantry, Meals, Recipes, Add food"
+            status="Shortcuts"
+          >
+            <nav className="dashboard-shortcuts" aria-label="Household shortcuts">
+              <a className="shortcut-btn" href="#groceries">
+                <Icon name="shopping" />
+                <span>Shopping list</span>
+              </a>
+              <a className="shortcut-btn" href="#inventory">
+                <Icon name="pantry" />
+                <span>Check pantry</span>
+              </a>
+              <a className="shortcut-btn" href="#meals">
+                <Icon name="meals" />
+                <span>Plan meals</span>
+              </a>
+              <a className="shortcut-btn" href="#recipes">
+                <Icon name="recipes" />
+                <span>Browse recipes</span>
+              </a>
+            </nav>
+            <div className="quick-secondary">
+              <button type="button" className="btn-sm" onClick={onAddProduct}>
+                <Icon name="plus" />
+                <span>Add food</span>
+              </button>
+              <a className="panel-cta-inline" href="#settings">
+                Customize home →
+              </a>
             </div>
-            <div className="panel-body">
-              <nav className="dashboard-shortcuts" aria-label="Household shortcuts">
-                <a className="shortcut-btn" href="#groceries">
-                  <Icon name="shopping" />
-                  <span>Shopping list</span>
-                </a>
-                <a className="shortcut-btn" href="#inventory">
-                  <Icon name="pantry" />
-                  <span>Check pantry</span>
-                </a>
-                <a className="shortcut-btn" href="#meals">
-                  <Icon name="meals" />
-                  <span>Plan meals</span>
-                </a>
-                <a className="shortcut-btn" href="#recipes">
-                  <Icon name="recipes" />
-                  <span>Browse recipes</span>
-                </a>
-              </nav>
-              <div className="quick-secondary">
-                <button type="button" className="btn-sm" onClick={onAddProduct}>
-                  <Icon name="plus" />
-                  <span>Add food</span>
-                </button>
-                <a className="panel-cta-inline" href="#settings">
-                  Customize home →
-                </a>
-              </div>
-            </div>
-          </section>
+          </CollapsibleSection>
         )
     }
   }

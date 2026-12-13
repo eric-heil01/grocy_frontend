@@ -85,12 +85,26 @@ No screen component modifications are required.
 | --- | --- | --- |
 | `Badge` | Status & storage pills (`neutral`, `accent`, `ok`, `warn`, `danger`, `cold`, `dry`) | Pair with descriptive text and optional icon; never use color alone. |
 | `BottomSheet` | Short mobile tasks (quick add, quick edit, quantity/filter selections) | Renders as a bottom sheet on `< 768px` and centered modal on desktop using native `<dialog>` with backdrop, Escape close, focus restoration, and safe-area padding. |
+| `CollapsibleSection` | Standardized expandable / collapsible section (`panel`, `subtle`, `inline` variants; `default`, `featured`, `alert` tones) | Semantic heading + full-width `<button aria-expanded aria-controls>` outside a `role="region"` content container; supports icon, count, status, collapsed summary, multi-expand, `forceExpanded` for search/errors, and optional per-device persistence (`pantrybox.sections.v1`). |
 | `ConfirmDialog` | Consequential / destructive confirmations | Use for permanent removals; never add confirmation to harmless reversible actions. |
 | `Fab` | Extended Floating Action Button (`icon` + visible label) | Positioned bottom-right above mobile bottom nav; omit on screens without a clear primary action. |
 | `QuantityStepper` | `48 × 48px` `-` / `+` steppers paired with direct decimal input | Always preserve direct keyboard numeric entry alongside stepper buttons. |
 | `SearchField` | Standardized search input with icon and clear button | Provide a clear `<label>` (visible or `hideLabel` for compact bars). |
 | `LoadingState`, `EmptyState`, `ErrorState` | Consistent screen feedback | `LoadingState` uses `role="status"`, `ErrorState` uses `role="alert"` and retry action. |
 | `Toast` | Non-blocking status & safe Undo notifications | Offer `onUndo` **only** when the action can be safely reversed without side effects (e.g., checking/unchecking a shopping item). |
+
+### Expandable Sections & Progressive Disclosure (`CollapsibleSection`)
+- **Structure & ARIA:** Wrap a full-width `<button type="button" aria-expanded aria-controls>` inside a semantic heading (`h2`–`h4`) paired with a sibling `<div role="region" hidden={!isExpanded}>`. Keeping the toggle outside `role="region"` keeps region content clean for assistive technologies and read-only assertions while native `hidden` removes collapsed descendants from tab order without unmounting or discarding drafts.
+- **Defaults by context:**
+  - **Settings:** All 5 top-level categories default to **collapsed** on first visit and display concise configuration summaries in their headers.
+  - **Home:** All built-in and dynamic UUID saved-list sections default to **expanded**; collapsing is strictly separate from hiding or removing a dashboard section.
+  - **Shopping:** Unpurchased item groups default to **expanded**; `Checked off` defaults to **collapsed**.
+  - **Pantry:** Mutually exclusive storage-location groups (preventing duplicate inventory entries when a product spans multiple locations) and saved-list groups default to **expanded**; multi-batch cards offer inline batch disclosure without hiding food names, quantities, status badges, or primary actions.
+  - **Meals:** Today defaults to **expanded**; other days default to **collapsed** with planned meal summaries. Contextual create/edit/move/return flows auto-expand the target day.
+  - **Recipes & Cooking Mode:** Essential recipe sections default to **expanded**. In Cooking Mode, active preparation instructions and safety confirmations are never hidden; `Ingredients` is independently collapsible and auto-expands for validation/read errors or Pantry return focus.
+- **Safety & Discoverability:** Multiple sections may stay expanded simultaneously. Active search matches (`forceExpanded`), constraint/form validation errors (`onInvalidCapture` / error auto-expand), and contextual workflows automatically reveal their containing sections. Collapsing never discards unfinished drafts.
+- **Persistence:** Uncontrolled expansion states persist per device in `localStorage` under the separately versioned key `pantrybox.sections.v1` (bounded, sanitized, canonical lowercase UUIDs for `home.saved-list:<uuid>`). Invalid, corrupted, or unknown-version payloads fall back cleanly without modifying Grocy or TRMNL.
+- **Touch targets & Motion:** Panel headers maintain `>= 48px` touch height; chevron rotation and background transitions are gated behind `@media (prefers-reduced-motion: no-preference)`.
 
 ---
 

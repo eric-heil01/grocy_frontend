@@ -52,6 +52,7 @@ test('Products: filters by saved list + search, manages overlapping memberships,
 
   // Shared sync: Settings sees Baking supplies immediately on navigation.
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: /Saved lists & backups/i }).click()
   await page.getByRole('button', { name: 'Manage saved lists', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Saved lists & backups', exact: true })).toContainText('Baking supplies')
 

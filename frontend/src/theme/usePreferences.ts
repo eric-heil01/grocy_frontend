@@ -11,6 +11,10 @@ export interface PreferencesContextValue {
   preferences: UserPreferences
   effectiveTheme: ThemeId
   effectiveAppearance: 'light' | 'dark'
+  sectionExpansion: Record<string, boolean>
+  getSectionExpanded: (id: string, defaultExpanded: boolean) => boolean
+  setSectionExpanded: (id: string, expanded: boolean) => void
+  resetSectionExpansion: () => void
   updatePreferences: (patch: Partial<UserPreferences>) => void
   moveDashboardSection: (id: DashboardSectionId, direction: -1 | 1) => void
   toggleDashboardSection: (id: DashboardSectionId) => void
@@ -26,4 +30,8 @@ export function usePreferences(): PreferencesContextValue {
   const ctx = useContext(PreferencesContext)
   if (!ctx) throw new Error('usePreferences must be used within PreferencesProvider')
   return ctx
+}
+
+export function useOptionalPreferences(): PreferencesContextValue | null {
+  return useContext(PreferencesContext)
 }

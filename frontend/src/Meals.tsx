@@ -4,7 +4,8 @@ import { addMeal, formatDay, getMeals, removeMeal, searchRecipes, shiftDate, upd
 import type { MealChanges, MealWeek, PlannedMeal, RecipeOption } from './api'
 import './Meals.css'
 import Icon from './Icon'
-import { Badge, Fab, QuantityStepper } from './components/ui'
+import { Badge, CollapsibleSection, Fab, QuantityStepper } from './components/ui'
+import { usePreferences } from './theme/usePreferences'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asString, clearSessionDraft, readSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 import { restoreDinnerHandoff, reviewToken } from './workflows'
@@ -225,6 +226,7 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
   onHandled: () => void
   onOpenPlannedRecipe: (context: Omit<DinnerReview, 'token'>, day: string) => void
 }) {
+  const { setSectionExpanded } = usePreferences()
   const [week, setWeek] = useState<MealWeek | null>(null)
   const [busy, setBusy] = useState(true)
   const [locked, setLocked] = useSessionDraft('meals.recovery', false, value => value === true)
@@ -251,13 +253,19 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
       let found = matchesWeek && editor?.key === task.target && editor.draft.recipe?.id === task.recipeId
       try {
         const verifySaved = task.source === 'saved' && (matchesWeek || !editor)
+        let targetDayDate: string | null = editor?.day ?? null
         if (verifySaved || (found && editor?.entry)) {
           const fresh = await getMeals(task.week, controller.signal)
           if (controller.signal.aborted) return
-          found = fresh.days.some(day => day.meals.some(meal => task.source === 'draft'
+          const matchedDay = fresh.days.find(day => day.meals.some(meal => task.source === 'draft'
             ? meal.id === editor?.entry?.id : String(meal.id) === task.target && meal.recipe_id === task.recipeId))
+          found = Boolean(matchedDay)
+          if (matchedDay) targetDayDate = matchedDay.date
           setWeek(fresh)
           setPeriod(fresh.start)
+        }
+        if (found && targetDayDate) {
+          setSectionExpanded(`meals.day.${targetDayDate}`, true)
         }
         if (!found) setNotice('The original dinner is no longer available in this view. Your current plan is preserved.')
       } catch {
@@ -273,7 +281,7 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
     }
     void restore(returning)
     return () => controller.abort()
-  }, [returning, busy, editor, week, onReturned, setPeriod])
+  }, [returning, busy, editor, week, onReturned, setPeriod, setSectionExpanded])
 
   function changeDraft(fields: Partial<DinnerDraft>) {
     setEditors(current => current.map((item, i) => i === current.length - 1
@@ -281,10 +289,17 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
   }
 
   function selectEditor(day: string, entry: PlannedMeal | null) {
+    setSectionExpanded(`meals.day.${day}`, true)
     const existing = editors.find(item => !item.origin && item.day === day && item.entry?.id === entry?.id)
     setEditors(existing ? [...editors.filter(item => item !== existing), existing] : [...editors, openEditor(day, entry)])
     setDeleting(null)
   }
+
+  useEffect(() => {
+    if (editor?.day) {
+      setSectionExpanded(`meals.day.${editor.day}`, true)
+    }
+  }, [editor?.key, editor?.day, setSectionExpanded])
 
   function finishEditor() {
     if (editor && !editor.origin) clearSessionDraft(formKey(editor.day, editor.entry))
@@ -301,12 +316,13 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
   const startIncoming = useCallback(() => {
     if (!incoming || !week || busy || locked || deleting !== null) return
     const anchor = week.days.find(day => day.date === incoming.date)?.date ?? week.start
+    setSectionExpanded(`meals.day.${anchor}`, true)
     const next = openEditor(anchor, null, incoming)
     setEditors(current => current.some(item => item.origin?.requestId === incoming.requestId) ? current : [...current, next])
     setLastOrigin(incoming)
     setNotice('')
     onHandled()
-  }, [incoming, week, busy, locked, deleting, setEditors, setLastOrigin, onHandled])
+  }, [incoming, week, busy, locked, deleting, setEditors, setLastOrigin, onHandled, setSectionExpanded])
 
   useEffect(() => {
     if (!incoming || busy) return
@@ -359,7 +375,7 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
     void load(start, true)
   }
 
-  async function mutate(operation: () => Promise<unknown>, savedForm = false) {
+  async function mutate(operation: () => Promise<unknown>, savedForm = false, expandDay?: string) {
     if (inFlight.current || locked) return
     inFlight.current = true
     saveSessionDraftNow('meals.recovery', true)
@@ -371,6 +387,7 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
       await operation()
       const next = await getMeals(week?.start)
       if (active.current) {
+        if (expandDay) setSectionExpanded(`meals.day.${expandDay}`, true)
         if (savedForm) finishEditor()
         setWeek(next)
         setLocked(false)
@@ -476,154 +493,176 @@ export default function Meals({ incoming, onHandled, onOpenPlannedRecipe, onRevi
           <div className="meal-days">
             {week.days.map(day => {
               const isToday = day.date === week.today
+              const mealSummary =
+                day.meals.length === 0
+                  ? 'Nothing planned'
+                  : day.meals.map(meal => meal.name).join(', ')
+              const hasActiveDeletion = deleting !== null && day.meals.some(meal => meal.id === deleting)
+              const hasValidationIssue = Boolean(
+                editor?.day === day.date &&
+                  editor.draft.kind === 'note' &&
+                  editor.draft.note.trim() &&
+                  noteProblem(editor.draft.note),
+              )
               return (
-                <section className={`panel meal-day${isToday ? ' is-today-card' : ''}`} key={day.date} aria-label={day.date}>
-                  <div className={`panel-bar${isToday ? ' featured' : ''}`}>
-                    <h2>
-                      <time dateTime={day.date}>
-                        {formatDay(day.date, { weekday: 'long', month: 'short', day: 'numeric' })}
-                      </time>
-                    </h2>
-                    {isToday ? (
+                <CollapsibleSection
+                  key={day.date}
+                  id={`meals.day.${day.date}`}
+                  regionLabel={day.date}
+                  className={`meal-day${isToday ? ' is-today-card' : ''}`}
+                  tone={isToday ? 'featured' : 'default'}
+                  defaultExpanded={isToday}
+                  forceExpanded={hasActiveDeletion || hasValidationIssue}
+                  title={
+                    <time dateTime={day.date}>
+                      {formatDay(day.date, { weekday: 'long', month: 'short', day: 'numeric' })}
+                    </time>
+                  }
+                  collapsedSummary={mealSummary}
+                  status={
+                    isToday ? (
                       <Badge tone="accent">Today</Badge>
                     ) : (
-                      <span>{day.meals.length === 0 ? 'Open' : `${day.meals.length} planned`}</span>
-                    )}
-                  </div>
-                  <div className="panel-body">
-                    {day.meals.length === 0 ? (
-                      <div className="meal-empty-row">
-                        <p className="muted">Nothing planned yet.</p>
-                        <button
-                          type="button"
-                          className="btn-sm btn-soft"
-                          disabled={disabled}
-                          onClick={() => {
-                            selectEditor(day.date, null)
-                          }}
-                        >
-                          <Icon name="plus" />
-                          <span>Add dinner</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <ul className="meal-entries">
-                          {day.meals.map(meal => (
-                            <li className={`planned-meal${meal.type === 'note' ? ' planned-meal-note' : ''}`} key={meal.id}>
-                              <div className="planned-meal-row">
-                                <div className="planned-meal-copy">
-                                  <strong>{meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0
-                                    ? <a id={`planned-recipe-${meal.id}`} href={`#recipes/${meal.recipe_id}`}
-                                        onClick={event => {
-                                          if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey)
-                                            onOpenPlannedRecipe({ source: 'saved', target: String(meal.id), recipeId: meal.recipe_id!,
-                                              week: week.start, servings: String(meal.recipe_servings ?? '') }, day.date)
-                                        }}>{meal.name}</a> : meal.name}</strong>
-                                  <p className="muted">
-                                    {meal.type === 'recipe'
-                                      ? `${meal.recipe_servings ?? 'Unspecified'} servings`
-                                      : meal.type === 'product'
-                                        ? 'Product · edit in Grocy'
-                                        : meal.type === 'note'
-                                          ? <span className="stamp stamp-accent dinner-note-stamp">Dinner note</span>
-                                          : 'Other entry · edit in Grocy'}
-                                  </p>
-                                </div>
+                      day.meals.length === 0 ? 'Open' : `${day.meals.length} planned`
+                    )
+                  }
+                >
+                  {day.meals.length === 0 ? (
+                    <div className="meal-empty-row">
+                      <p className="muted">Nothing planned yet.</p>
+                      <button
+                        type="button"
+                        className="btn-sm btn-soft"
+                        disabled={disabled}
+                        onClick={() => {
+                          selectEditor(day.date, null)
+                        }}
+                      >
+                        <Icon name="plus" />
+                        <span>Add dinner</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <ul className="meal-entries">
+                        {day.meals.map(meal => (
+                          <li className={`planned-meal${meal.type === 'note' ? ' planned-meal-note' : ''}`} key={meal.id}>
+                            <div className="planned-meal-row">
+                              <div className="planned-meal-copy">
+                                <strong>{meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0
+                                  ? <a id={`planned-recipe-${meal.id}`} href={`#recipes/${meal.recipe_id}`}
+                                      onClick={event => {
+                                        if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey)
+                                          onOpenPlannedRecipe({ source: 'saved', target: String(meal.id), recipeId: meal.recipe_id!,
+                                            week: week.start, servings: String(meal.recipe_servings ?? '') }, day.date)
+                                      }}>{meal.name}</a> : meal.name}</strong>
+                                <p className="muted">
+                                  {meal.type === 'recipe'
+                                    ? `${meal.recipe_servings ?? 'Unspecified'} servings`
+                                    : meal.type === 'product'
+                                      ? 'Product · edit in Grocy'
+                                      : meal.type === 'note'
+                                        ? <span className="stamp stamp-accent dinner-note-stamp">Dinner note</span>
+                                        : 'Other entry · edit in Grocy'}
+                                </p>
+                              </div>
+                              <div className="meal-actions">
+                                {meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0 && <button type="button" className="btn-sm"
+                                  id={`cook-saved-${meal.id}`} onClick={() => onReview({ source: 'saved', target: String(meal.id), recipeId: meal.recipe_id!,
+                                    week: week.start, servings: String(meal.recipe_servings ?? '') }, true)}>Start cooking</button>}
+                                {meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0 && <button type="button" className="btn-sm"
+                                  id={`review-saved-${meal.id}`} onClick={() => onReview({ source: 'saved', target: String(meal.id),
+                                    recipeId: meal.recipe_id!, week: week.start, servings: String(meal.recipe_servings ?? '') })}>Check ingredients</button>}
+                                {EDITABLE_TYPES.includes(meal.type) && (
+                                  <button
+                                    type="button"
+                                    className="btn-sm"
+                                    disabled={disabled}
+                                    onClick={() => {
+                                      selectEditor(day.date, meal)
+                                    }}
+                                    aria-label={`Edit ${meal.name}`}
+                                  >
+                                    Edit
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn-sm remove"
+                                  disabled={disabled}
+                                  onClick={() => {
+                                    if (editors.some(item => item.entry?.id === meal.id)) setNotice('Save or cancel the edit for this dinner before removing it.')
+                                    else setDeleting(meal.id)
+                                  }}
+                                  aria-label={`Remove ${meal.name}`}
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                            {deleting === meal.id && (
+                              <div className="meal-confirm">
+                                <p>
+                                  Remove {meal.name} from dinner on {day.date}?
+                                </p>
                                 <div className="meal-actions">
-                                  {meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0 && <button type="button" className="btn-sm"
-                                    id={`cook-saved-${meal.id}`} onClick={() => onReview({ source: 'saved', target: String(meal.id), recipeId: meal.recipe_id!,
-                                      week: week.start, servings: String(meal.recipe_servings ?? '') }, true)}>Start cooking</button>}
-                                  {meal.type === 'recipe' && meal.recipe_id && meal.recipe_id > 0 && <button type="button" className="btn-sm"
-                                    id={`review-saved-${meal.id}`} onClick={() => onReview({ source: 'saved', target: String(meal.id),
-                                      recipeId: meal.recipe_id!, week: week.start, servings: String(meal.recipe_servings ?? '') })}>Check ingredients</button>}
-                                  {EDITABLE_TYPES.includes(meal.type) && (
-                                    <button
-                                      type="button"
-                                      className="btn-sm"
-                                      disabled={disabled}
-                                      onClick={() => {
-                                        selectEditor(day.date, meal)
-                                      }}
-                                      aria-label={`Edit ${meal.name}`}
-                                    >
-                                      Edit
-                                    </button>
-                                  )}
                                   <button
                                     type="button"
                                     className="btn-sm remove"
                                     disabled={disabled}
-                                    onClick={() => {
-                                      if (editors.some(item => item.entry?.id === meal.id)) setNotice('Save or cancel the edit for this dinner before removing it.')
-                                      else setDeleting(meal.id)
-                                    }}
-                                    aria-label={`Remove ${meal.name}`}
+                                    onClick={() => void mutate(() => removeMeal(meal.id))}
                                   >
-                                    Remove
+                                    Confirm removal
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-sm"
+                                    disabled={disabled}
+                                    onClick={() => setDeleting(null)}
+                                  >
+                                    Cancel
                                   </button>
                                 </div>
                               </div>
-                              {deleting === meal.id && (
-                                <div className="meal-confirm">
-                                  <p>
-                                    Remove {meal.name} from dinner on {day.date}?
-                                  </p>
-                                  <div className="meal-actions">
-                                    <button
-                                      type="button"
-                                      className="btn-sm remove"
-                                      disabled={disabled}
-                                      onClick={() => void mutate(() => removeMeal(meal.id))}
-                                    >
-                                      Confirm removal
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="btn-sm"
-                                      disabled={disabled}
-                                      onClick={() => setDeleting(null)}
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                        <button
-                          type="button"
-                          className="btn-sm add-another-btn"
-                          disabled={disabled}
-                          onClick={() => {
-                            selectEditor(day.date, null)
-                          }}
-                        >
-                          Add dinner
-                        </button>
-                      </>
-                    )}
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                      <button
+                        type="button"
+                        className="btn-sm add-another-btn"
+                        disabled={disabled}
+                        onClick={() => {
+                          selectEditor(day.date, null)
+                        }}
+                      >
+                        Add dinner
+                      </button>
+                    </>
+                  )}
 
-                    {editor?.day === day.date && (
-                      <DinnerForm
-                        key={editor.key}
-                        initialDay={day.date}
-                        entry={editor.entry}
-                        draft={editor.draft}
-                        change={changeDraft}
-                        reviewId={`review-draft-${editor.key}`}
-                        checkIngredients={(recipeId, cook) => onReview({ source: 'draft', target: editor.key,
-                          week: week.start, recipeId, servings: editor.draft.servings }, cook)}
-                        disabled={disabled || !!incoming || deleting !== null}
-                        cancel={finishEditor}
-                        save={changes =>
-                          void mutate(() => (editor.entry ? updateMeal(editor.entry.id, changes) : addMeal(changes)), true)
-                        }
-                      />
-                    )}
-                  </div>
-                </section>
+                  {editor?.day === day.date && (
+                    <DinnerForm
+                      key={editor.key}
+                      initialDay={day.date}
+                      entry={editor.entry}
+                      draft={editor.draft}
+                      change={changeDraft}
+                      reviewId={`review-draft-${editor.key}`}
+                      checkIngredients={(recipeId, cook) => onReview({ source: 'draft', target: editor.key,
+                        week: week.start, recipeId, servings: editor.draft.servings }, cook)}
+                      disabled={disabled || !!incoming || deleting !== null}
+                      cancel={finishEditor}
+                      save={changes =>
+                        void mutate(
+                          () => (editor.entry ? updateMeal(editor.entry.id, changes) : addMeal(changes)),
+                          true,
+                          changes.day ?? editor.draft.day ?? day.date,
+                        )
+                      }
+                    />
+                  )}
+                </CollapsibleSection>
               )
             })}
           </div>

@@ -234,6 +234,25 @@
   max-width: 320px;
 }
 
+.pantry-groups {
+  display: grid;
+  gap: var(--gap-grid);
+}
+
+.pantry-group-section .ui-collapsible-content {
+  background: var(--bg-canvas);
+  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+}
+
+.pantry-batches-disclosure {
+  margin-top: 6px;
+}
+
+.pantry-batches-disclosure .stock-batches li:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+
 .inventory-cards {
   display: grid;
   gap: var(--gap-grid);
@@ -278,7 +297,8 @@
   flex: 1;
 }
 
-.stock-card-title h2 {
+.stock-card-title h2,
+.stock-card-title h3 {
   font-size: 1.15rem;
   font-weight: 700;
   margin-bottom: 6px;

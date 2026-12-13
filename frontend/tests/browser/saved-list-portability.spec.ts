@@ -13,6 +13,7 @@ test('Saved-list portability: exports JSON, round-trips without enabling dashboa
   expect((await request.post(`/api/saved-lists/${morning.id}/products`, { data: { grocy_product_id: 10 } })).ok()).toBeTruthy()
 
   await page.goto('/#settings')
+  await page.getByRole('button', { name: /Saved lists & backups/i }).click()
   await page.getByRole('button', { name: 'Manage saved lists', exact: true }).click()
   const portability = page.getByRole('region', { name: 'Export and import saved lists', exact: true })
   await expect(portability).toBeVisible()
@@ -44,6 +45,7 @@ test('Saved-list portability: exports JSON, round-trips without enabling dashboa
   await expect(portability).toContainText('Imported lists were not added to your dashboard automatically.')
 
   // Verify dashboard still has zero saved-list sections configured.
+  await page.getByRole('button', { name: /Household preferences/i }).click()
   const configuredSections = page.getByRole('list', { name: 'Configured dashboard sections', exact: true })
   await expect(configuredSections).not.toContainText('Morning')
 
@@ -133,6 +135,7 @@ test('Saved-list portability: stale preview, failed refresh, and destination pro
   }
 
   await page.goto('/#settings')
+  await page.getByRole('button', { name: /Saved lists & backups/i }).click()
   await page.getByRole('button', { name: 'Manage saved lists', exact: true }).click()
   const portability = page.getByRole('region', { name: 'Export and import saved lists', exact: true })
   await portability.getByLabel('Select saved-lists JSON file (max 512 KiB)', { exact: true }).setInputFiles({

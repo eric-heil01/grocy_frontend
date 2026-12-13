@@ -4,6 +4,7 @@ import { checkRecipeCreation, getProductDetails, prepareRecipe, writeNewRecipe }
 import type { CreationStatus, ProductOption } from './api'
 import RecipeQuantity from './RecipeQuantity'
 import ProductPicker from './ProductPicker'
+import { CollapsibleSection } from './components/ui'
 import { blankRecipe, blankRow, isUntouchedRow, recipeDraftKey, recipeInput, restoreRecipe, updateIngredient } from './recipeDraft'
 import type { IngredientDraft, RecipeDraft, RecipeQuotes } from './recipeDraft'
 import { clearSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
@@ -153,34 +154,53 @@ export default function RecipeEditor({ revision, onProductCreated, onSaved }: {
             <p className="recipe-help">A name is all a recipe needs. Instructions and ingredients are optional and can be added later.</p>
             <label>Preparation instructions (optional)<textarea rows={5} maxLength={20000} value={draft.instructions} onChange={e => setDraft({ ...draft, instructions: e.target.value })} /></label>
           </div>
-          <h2>Ingredients (optional)</h2>
-          <p className="recipe-help">Add ingredients if you want Pantrybox to check stock and groceries for this recipe. An empty ingredient is left out when you save.</p>
-          {draft.rows.map((row, index) => {
-            const focusKey = `recipe-amount-${row.key}`
-            return <fieldset key={row.key} className="panel recipe-fields">
-              <legend>Ingredient {index + 1}</legend>
-              {review.includes(row.key) && <p role="alert">The saved product or stock unit could not be verified. Select it again and review the quantity.</p>}
-              <ProductPicker query={row.query} product={row.product} disabled={locked} revision={revision}
-                onChange={(query, product) => change(row.key, { query, product })} onCreated={onProductCreated}
-                returnContext={{ origin: '#recipes/new', draftKey: draft.id, fieldKey: row.key, focusKey }}
-                onReturn={returned} onAfterCreate={() => document.getElementById(focusKey)?.focus()} />
-              <RecipeQuantity row={row} inputId={focusKey} revision={revision + measurementRevision} quotes={quotes} change={fields => change(row.key, fields)}/>
-              <label>Ingredient note<input maxLength={2000} value={row.note} onChange={e => change(row.key, { note: e.target.value })} /></label>
-              <div className="recipe-row-actions">
-                <button type="button" disabled={index === 0} onClick={() => move(index, -1)}>Move up</button>
-                <button type="button" disabled={index === draft.rows.length - 1} onClick={() => move(index, 1)}>Move down</button>
-                <button type="button" onClick={() => setDraft({ ...draft, rows: draft.rows.filter(r => r.key !== row.key) })}>Remove ingredient</button>
-              </div>
-            </fieldset>
-          })}
-          <div className="recipe-row-actions">
-            <button type="button" disabled={draft.rows.length >= 100} onClick={() => setDraft({ ...draft, rows: [...draft.rows, blankRow()] })}>Add ingredient</button>
-          </div>
-          <details className="recipe-options" open={draft.servings !== '1' && draft.servings !== ''}>
-            <summary>More options</summary>
+          <CollapsibleSection
+            id="recipe.editor.ingredients"
+            title="Ingredients (optional)"
+            icon="list"
+            count={draft.rows.length}
+            defaultExpanded={true}
+            persist={false}
+            forceExpanded={review.length > 0 || /ingredient/i.test(error)}
+            collapsedSummary={`${draft.rows.length} ingredient ${draft.rows.length === 1 ? 'row' : 'rows'}`}
+          >
+            <p className="recipe-help">Add ingredients if you want Pantrybox to check stock and groceries for this recipe. An empty ingredient is left out when you save.</p>
+            {draft.rows.map((row, index) => {
+              const focusKey = `recipe-amount-${row.key}`
+              return <fieldset key={row.key} className="panel recipe-fields">
+                <legend>Ingredient {index + 1}</legend>
+                {review.includes(row.key) && <p role="alert">The saved product or stock unit could not be verified. Select it again and review the quantity.</p>}
+                <ProductPicker query={row.query} product={row.product} disabled={locked} revision={revision}
+                  onChange={(query, product) => change(row.key, { query, product })} onCreated={onProductCreated}
+                  returnContext={{ origin: '#recipes/new', draftKey: draft.id, fieldKey: row.key, focusKey }}
+                  onReturn={returned} onAfterCreate={() => document.getElementById(focusKey)?.focus()} />
+                <RecipeQuantity row={row} inputId={focusKey} revision={revision + measurementRevision} quotes={quotes} change={fields => change(row.key, fields)}/>
+                <label>Ingredient note<input maxLength={2000} value={row.note} onChange={e => change(row.key, { note: e.target.value })} /></label>
+                <div className="recipe-row-actions">
+                  <button type="button" disabled={index === 0} onClick={() => move(index, -1)}>Move up</button>
+                  <button type="button" disabled={index === draft.rows.length - 1} onClick={() => move(index, 1)}>Move down</button>
+                  <button type="button" onClick={() => setDraft({ ...draft, rows: draft.rows.filter(r => r.key !== row.key) })}>Remove ingredient</button>
+                </div>
+              </fieldset>
+            })}
+            <div className="recipe-row-actions">
+              <button type="button" disabled={draft.rows.length >= 100} onClick={() => setDraft({ ...draft, rows: [...draft.rows, blankRow()] })}>Add ingredient</button>
+            </div>
+          </CollapsibleSection>
+          <CollapsibleSection
+            id="recipe.editor.options"
+            title="More options"
+            headingLevel={3}
+            variant="subtle"
+            className="recipe-options"
+            persist={false}
+            defaultExpanded={draft.servings !== '1' && draft.servings !== ''}
+            forceExpanded={/servings/i.test(error)}
+            collapsedSummary={`Base servings: ${draft.servings || '1'}`}
+          >
             <label>Base servings<input inputMode="decimal" value={draft.servings} onChange={e => setDraft({ ...draft, servings: e.target.value })} /></label>
             <p className="recipe-help">How many servings the ingredient amounts describe. Leave it at 1 unless you add quantities for more.</p>
-          </details>
+          </CollapsibleSection>
           <div className="recipe-row-actions recipe-save-actions">
             <button type="submit" className="primary">{busy ? 'Saving…' : 'Save recipe'}</button>
           </div>

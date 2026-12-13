@@ -4,7 +4,8 @@ import { addGroceryItem, getGroceryEntries, getGroceryLists, getProductDetails, 
 import type { GroceryCreate, GroceryEntries, GroceryItem, GroceryLists, ProductOption } from './api'
 import './Groceries.css'
 import Icon from './Icon'
-import { Badge, EmptyState, Fab, QuantityStepper, SearchField, Toast } from './components/ui'
+import { Badge, CollapsibleSection, EmptyState, Fab, QuantityStepper, SearchField, Toast } from './components/ui'
+import { usePreferences } from './theme/usePreferences'
 import ProductPicker from './ProductPicker'
 import StockMeasurementInput, { useStockMeasurement } from './StockMeasurementInput'
 import { restoreStockMeasurement } from './stockMeasurementDraft'
@@ -423,9 +424,9 @@ export default function Groceries({
   const [returnOrigin, setReturnOrigin] = useSessionDraft<WorkflowOrigin | null>('groceries.return', null, value =>
     typeof value === 'string' && (['#', '#groceries', '#products', '#inventory'].includes(value) || ingredientReviewId(value) || shoppingQueueId(value))
       ? value as WorkflowOrigin : null)
+  const { setSectionExpanded } = usePreferences()
   const [draftEpoch, setDraftEpoch] = useState(0)
   const [listFilter, setListFilter] = useState('')
-  const [showCompleted, setShowCompleted] = useState(true)
   const [undoAction, setUndoAction] = useState<{ listId: number; itemId: number; name: string; previousDone: boolean } | null>(null)
   const lastPrefillId = useRef<number | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -610,7 +611,7 @@ export default function Groceries({
       nextDone ? `Checked off ${item.name}.` : `Moved ${item.name} back to your list.`,
       () => {
         setUndoAction({ listId: item.list_id, itemId: item.id, name: item.name, previousDone })
-        if (nextDone) setShowCompleted(true)
+        if (nextDone) setSectionExpanded('shopping.completed', true)
       },
     )
   }
@@ -834,65 +835,95 @@ export default function Groceries({
                         </div>
                       )}
 
-                      {splitRemainingGroups ? (
-                        <>
-                          <p className="mono-meta ticket-section-label">Pantry foods ({remainingCatalog.length})</p>
-                          <ul className="grocery-entries">
-                            {remainingCatalog.map(item => (
-                              <ItemRow
-                                key={`${selected}-${item.id}`}
-                                item={item}
-                                disabled={busy || loading || needsRefresh || productBusy}
-                                mutate={mutate}
-                                onToggleDone={toggleItemDone}
-                              />
-                            ))}
-                          </ul>
-                          <p className="mono-meta ticket-section-label">Quick notes ({remainingNotes.length})</p>
-                          <ul className="grocery-entries">
-                            {remainingNotes.map(item => (
-                              <ItemRow
-                                key={`${selected}-${item.id}`}
-                                item={item}
-                                disabled={busy || loading || needsRefresh || productBusy}
-                                mutate={mutate}
-                                onToggleDone={toggleItemDone}
-                              />
-                            ))}
-                          </ul>
-                        </>
-                      ) : visibleRemaining.length > 0 ? (
-                        <>
-                          <p className="mono-meta ticket-section-label">Still needed ({visibleRemaining.length})</p>
-                          <ul className="grocery-entries">
-                            {visibleRemaining.map(item => (
-                              <ItemRow
-                                key={`${selected}-${item.id}`}
-                                item={item}
-                                disabled={busy || loading || needsRefresh || productBusy}
-                                mutate={mutate}
-                                onToggleDone={toggleItemDone}
-                              />
-                            ))}
-                          </ul>
-                        </>
-                      ) : null}
-
-                      {visibleCompleted.length > 0 && (
-                        <div className="completed-section">
-                          <button
-                            type="button"
-                            className="completed-toggle"
-                            aria-expanded={showCompleted}
-                            onClick={() => setShowCompleted(open => !open)}
+                      <div className="shopping-groups">
+                        {splitRemainingGroups ? (
+                          <>
+                            <CollapsibleSection
+                              id="shopping.remaining.products"
+                              title="Pantry foods"
+                              headingLevel={3}
+                              variant="subtle"
+                              count={remainingCatalog.length}
+                              defaultExpanded={true}
+                              forceExpanded={Boolean(filterLower && remainingCatalog.length > 0)}
+                              collapsedSummary={`${remainingCatalog.length} ${remainingCatalog.length === 1 ? 'food' : 'foods'} to pick up`}
+                              bodyClassName="shopping-group-body"
+                            >
+                              <ul className="grocery-entries">
+                                {remainingCatalog.map(item => (
+                                  <ItemRow
+                                    key={`${selected}-${item.id}`}
+                                    item={item}
+                                    disabled={busy || loading || needsRefresh || productBusy}
+                                    mutate={mutate}
+                                    onToggleDone={toggleItemDone}
+                                  />
+                                ))}
+                              </ul>
+                            </CollapsibleSection>
+                            <CollapsibleSection
+                              id="shopping.remaining.notes"
+                              title="Quick notes"
+                              headingLevel={3}
+                              variant="subtle"
+                              count={remainingNotes.length}
+                              defaultExpanded={true}
+                              forceExpanded={Boolean(filterLower && remainingNotes.length > 0)}
+                              collapsedSummary={`${remainingNotes.length} ${remainingNotes.length === 1 ? 'note' : 'notes'} to pick up`}
+                              bodyClassName="shopping-group-body"
+                            >
+                              <ul className="grocery-entries">
+                                {remainingNotes.map(item => (
+                                  <ItemRow
+                                    key={`${selected}-${item.id}`}
+                                    item={item}
+                                    disabled={busy || loading || needsRefresh || productBusy}
+                                    mutate={mutate}
+                                    onToggleDone={toggleItemDone}
+                                  />
+                                ))}
+                              </ul>
+                            </CollapsibleSection>
+                          </>
+                        ) : visibleRemaining.length > 0 ? (
+                          <CollapsibleSection
+                            id="shopping.remaining"
+                            title="Still needed"
+                            headingLevel={3}
+                            variant="subtle"
+                            count={visibleRemaining.length}
+                            defaultExpanded={true}
+                            forceExpanded={Boolean(filterLower && visibleRemaining.length > 0)}
+                            collapsedSummary={`${visibleRemaining.length} ${visibleRemaining.length === 1 ? 'item' : 'items'} left to buy`}
+                            bodyClassName="shopping-group-body"
                           >
-                            <Icon name={showCompleted ? 'chevron-down' : 'chevron-right'} />
-                            <span>
-                              Checked off ({visibleCompleted.length})
-                            </span>
-                            <small className="muted">Does not change pantry automatically</small>
-                          </button>
-                          {showCompleted && (
+                            <ul className="grocery-entries">
+                              {visibleRemaining.map(item => (
+                                <ItemRow
+                                  key={`${selected}-${item.id}`}
+                                  item={item}
+                                  disabled={busy || loading || needsRefresh || productBusy}
+                                  mutate={mutate}
+                                  onToggleDone={toggleItemDone}
+                                />
+                              ))}
+                            </ul>
+                          </CollapsibleSection>
+                        ) : null}
+
+                        {visibleCompleted.length > 0 && (
+                          <CollapsibleSection
+                            id="shopping.completed"
+                            title="Checked off"
+                            headingLevel={3}
+                            variant="subtle"
+                            className="completed-section"
+                            count={visibleCompleted.length}
+                            subtitle="Does not change pantry automatically"
+                            defaultExpanded={false}
+                            forceExpanded={Boolean(filterLower && visibleCompleted.length > 0)}
+                            bodyClassName="shopping-group-body"
+                          >
                             <ul className="grocery-entries">
                               {visibleCompleted.map(item => (
                                 <ItemRow
@@ -905,9 +936,9 @@ export default function Groceries({
                                 />
                               ))}
                             </ul>
-                          )}
-                        </div>
-                      )}
+                          </CollapsibleSection>
+                        )}
+                      </div>
                     </>
                   )}
                 </>

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { getRecipeDetail } from './api'
 import type { ProductOption, RecipeDetail } from './api'
 import Icon from './Icon'
-import { Badge } from './components/ui'
+import { Badge, CollapsibleSection } from './components/ui'
 import type { RecipeUse } from './workflows'
 import type { CookingSession } from './cookingSession'
 import { useRequirements } from './useRequirements'
@@ -185,17 +185,30 @@ export default function CookingMode({ session, update, onQueue, onRecordUse, foc
           </div>
         </section>
 
-        <section className="panel cooking-ingredients-panel" aria-labelledby="cooking-ingredients-heading">
-          <div className="panel-bar">
-            <h2 id="cooking-ingredients-heading">Ingredients</h2>
-            {!data?.ingredient_free && totalIngredients > 0 && (
-              <span>
-                {preparedCount} of {totalIngredients} ready
-              </span>
-            )}
-          </div>
-          <div className="panel-body">
-            {data?.ingredient_free ? (
+        <CollapsibleSection
+          id="cooking.ingredients"
+          headingId="cooking-ingredients-heading"
+          title="Ingredients"
+          icon="list"
+          className="cooking-ingredients-panel"
+          defaultExpanded={true}
+          forceExpanded={Boolean(!valid || error || focusProduct !== null)}
+          status={
+            !data?.ingredient_free && totalIngredients > 0
+              ? `${preparedCount} of ${totalIngredients} ready`
+              : undefined
+          }
+          collapsedSummary={
+            data?.ingredient_free
+              ? 'No ingredients added'
+              : data && !data.complete
+                ? `Ingredient check incomplete · ${preparedCount} of ${totalIngredients} ready`
+                : totalIngredients > 0
+                  ? `${preparedCount} of ${totalIngredients} prepped`
+                  : 'Tap to view ingredients'
+          }
+        >
+          {data?.ingredient_free ? (
               <p role="status">
                 <strong>No ingredients have been added to this recipe.</strong> Nothing is compared with stock, and nothing can be recorded in inventory from here.
               </p>
@@ -372,8 +385,7 @@ export default function CookingMode({ session, update, onQueue, onRecordUse, foc
                 </button>
               </div>
             )}
-          </div>
-        </section>
+        </CollapsibleSection>
       </div>
     </main>
   )

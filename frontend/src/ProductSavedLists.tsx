@@ -10,6 +10,7 @@ import {
 } from './savedListsApi'
 import type { SavedListSummary } from './savedListsApi'
 import { clearSessionDraft, readSessionDraft, saveSessionDraftNow } from './sessionDraft'
+import { CollapsibleSection } from './components/ui'
 
 const RECOVERY_KEY = 'savedLists.product.recovery'
 
@@ -176,15 +177,30 @@ export default function ProductSavedLists({
   const pendingCreated = createdList && !memberLists.some(list => list.id === createdList.id) ? createdList : null
 
   return (
-    <section className="product-saved-lists" aria-label="Product saved lists">
-      <div className="product-saved-lists-head">
-        <h3>Saved lists</h3>
-        {(locked || savedListsUnavailable) && (
+    <CollapsibleSection
+      id="products.detail.saved-lists"
+      title="Saved lists"
+      regionLabel="Product saved lists"
+      icon="list"
+      headingLevel={3}
+      variant="subtle"
+      className="product-saved-lists"
+      count={savedLists !== null ? memberLists.length : undefined}
+      defaultExpanded={true}
+      forceExpanded={Boolean(error || locked || creating || savedListsUnavailable)}
+      collapsedSummary={
+        memberLists.length > 0
+          ? memberLists.map(list => list.name).join(', ')
+          : 'Not in any saved lists yet'
+      }
+    >
+      {(locked || savedListsUnavailable) && (
+        <div className="product-saved-lists-head">
           <button type="button" className="btn-sm" disabled={busy} onClick={() => void handleRefresh()}>
             Refresh saved lists
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {locked && (
         <p role="alert" className="message error">
@@ -362,6 +378,6 @@ export default function ProductSavedLists({
           )}
         </>
       )}
-    </section>
+    </CollapsibleSection>
   )
 }

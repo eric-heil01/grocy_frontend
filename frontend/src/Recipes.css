@@ -336,21 +336,11 @@
 
 .recipe-editor .recipe-options {
   margin-top: 1rem;
-  padding: 14px 16px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-md);
-  display: grid;
-  gap: 0.8rem;
 }
 
-.recipe-editor .recipe-options summary {
-  cursor: pointer;
-  font-size: 0.9rem;
-  font-weight: 700;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
+.recipe-editor .recipe-options .ui-collapsible-content {
+  display: grid;
+  gap: 0.8rem;
 }
 
 .recipe-editor .recipe-options label {

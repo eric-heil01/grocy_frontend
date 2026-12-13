@@ -6,6 +6,7 @@ const state = async (page: Page) => (await page.request.get('/_test/state')).jso
 async function openSavedLists(page: Page) {
   await page.goto('/#settings')
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /Saved lists & backups/i }).click()
   await page.getByRole('button', { name: 'Manage saved lists', exact: true }).click()
   const manager = page.getByRole('region', { name: 'Household saved lists', exact: true })
   await expect(manager).toBeVisible()
@@ -101,11 +102,13 @@ test('handles unavailable Grocy data, stale revisions, and preserves device-spec
 
   // Update a local device preference before managing saved lists.
   await page.goto('/#settings')
+  await page.getByRole('button', { name: /Appearance/i }).click()
   await page.getByRole('radio', { name: /Cookbook/i }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'cookbook')
 
   // Simulate Grocy going offline before opening saved lists.
   expect((await request.post('/_test/failure/grocy-down')).ok()).toBeTruthy()
+  await page.getByRole('button', { name: /Saved lists & backups/i }).click()
   await page.getByRole('button', { name: 'Manage saved lists', exact: true }).click()
   const manager = page.getByRole('region', { name: 'Household saved lists', exact: true })
   await manager.getByRole('list', { name: 'Saved lists', exact: true }).getByRole('button', { name: /Weekly staples/ }).click()

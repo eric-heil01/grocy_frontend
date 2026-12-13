@@ -18,6 +18,7 @@ This document tracks the sequential consumer experience redesign and pre-deploym
 | **R8 — Settings and remaining workflows** | Categorized consumer Settings (`Appearance`, `Household preferences`, `Pantry preferences & measurements`, `Saved lists & backups`, `About Pantrybox`) and migration of Food Catalog (`Products`), `ProductPicker`, and `ProductCreationDialog` | Done |
 | **R9 — Validation and cleanup** | Backend unit tests, frontend unit tests, lint, typecheck, production build, full Playwright desktop/mobile E2E suite, responsive checks (`320px`–`1440px`), theme contrast verification, and visual screenshot inspection | Done |
 | **R10A — Pre-deployment stabilization** | Strict custom contrast guarantees (`#808080`, extreme colors, hover & border contrast), restored automatic system appearance switching, native radio-group keyboard accessibility, single-source-of-truth CSS theme tokens, and real-reload browser validation | Done |
+| **R10B — Expandable sections & progressive disclosure** | Reusable `CollapsibleSection` component, separately versioned per-device expansion persistence (`pantrybox.sections.v1`), standardized collapsible sections across Settings, Home (built-in + UUID saved-list cards), Shopping, Pantry (mutually exclusive storage groups + multi-batch details), Meals, Recipes, Cooking Mode, and forms/catalog, plus unit & desktop/mobile browser regression coverage | Done |
 
 ---
 
@@ -49,11 +50,27 @@ This document tracks the sequential consumer experience redesign and pre-deploym
   - Validated parsed built-in CSS files directly (not preview swatches) and added deterministic contrast tests for `#808080`, mid-light gray, extreme white/black, polarity conflicts, and low-contrast accents.
   - Removed `addInitScript` interference from persistence tests and verified real `page.reload()` persistence for built-in themes, custom themes, automatic system switching, v1 system migration, live `emulateMedia` changes without reload, radio-group Arrow/Tab keyboard navigation, and computed browser CSS contrast across all built-in and custom edge-case themes.
 
+### R10B — Expandable Sections and Progressive Disclosure
+- **Reusable `CollapsibleSection` primitive (`frontend/src/components/ui/CollapsibleSection.tsx`, `frontend/src/styles/ui.css`):**
+  - Supports title, optional icon, subtitle, collapsed summary, item count, status indicator, stable section ID, controlled/uncontrolled expansion, `forceExpanded` override (for active search matches or error alerts without clobbering saved preferences), multi-expand, `panel` / `subtle` / `inline` variants, and `default` / `featured` / `alert` header tones.
+  - Uses WAI-ARIA disclosure/accordion semantics: semantic heading (`h2`–`h4`) containing a full-width `<button type="button" aria-expanded aria-controls>` outside a sibling `<div role="region" hidden={!isExpanded}>`. Keeps children mounted under `hidden` so collapsing never discards local form drafts, removes hidden descendants from tab order, restores focus to the trigger if collapsed programmatically while focused inside, auto-expands on HTML5 `onInvalidCapture`, preserves `>= 48px` touch targets, and gates chevron/hover animations behind `@media (prefers-reduced-motion: no-preference)`.
+- **Separately versioned per-device persistence (`frontend/src/theme/sectionExpansion.ts`, `PreferencesContext.tsx`, `usePreferences.ts`):**
+  - Persists expansion state locally in `localStorage` under `pantrybox.sections.v1` (schema version `1`, bounded at 200 entries, boolean values only, canonical lowercase UUID normalization for `home.saved-list:<uuid>`).
+  - Safely recovers from corrupted JSON, unknown schema versions, invalid keys, and storage quota/private-mode errors without touching Grocy records, shared household data, or TRMNL configuration.
+  - Resetting defaults in Settings clears persisted section states cleanly back to defaults.
+- **Screen-by-screen progressive disclosure rollout:**
+  - **Settings (`Settings.tsx`):** All 5 major categories (`Appearance`, `Household preferences`, `Pantry preferences & measurements`, `Saved lists & backups`, `About Pantrybox`) default to collapsed on first visit with live configuration summaries, contextual auto-expand (`Create a saved list`), and forced visibility on over-limit errors.
+  - **Home (`App.tsx`, `SavedListDashboardSection.tsx`):** All built-in sections (`Dinner tonight`, `Shopping list`, `Needs attention in your pantry`, `Upcoming meals`, `Quick actions`) and dynamic UUID saved-list sections default to expanded, persist independently across reloads, remain strictly distinct from hiding/removing dashboard sections, and keep error/deleted notices visible.
+  - **Shopping (`Groceries.tsx`):** Standardized `Still needed` / `Pantry foods` / `Quick notes` (expanded by default) and `Checked off` (collapsed by default) using `CollapsibleSection`; checking off an item expands `Checked off` to expose `Put away →`; active search automatically reveals matches inside collapsed groups; primary `Add an item` form and extended `Add item` FAB remain accessible at all times.
+  - **Pantry (`Inventory.tsx`):** Groups stocked products into mutually exclusive storage-location sections (placing multi-location foods under `Multiple locations` to prevent duplicate inventory entries), wraps saved-list views cleanly, and offers inline collapsible `Batch details` on multi-batch cards while keeping food names, totals, badges, and primary actions visible; active search/filters auto-reveal collapsed groups.
+  - **Meals (`Meals.tsx`):** Individual days are independently expandable (`Today` expanded by default, other days collapsed with meal summaries); contextual create/edit/handoff/save-move/return flows auto-expand the relevant day; removal confirmations and note validation issues stay visible; collapsing preserves unfinished drafts.
+  - **Recipes, Cooking Mode, Food Catalog & remaining workflows (`Recipes.tsx`, `CookingMode.tsx`, `RecipeEditor.tsx`, `EditRecipe.tsx`, `ProductForm.tsx`, `ProductSavedLists.tsx`, `ShoppingQueue.tsx`):** Converted recipe `Ingredients`/`Instructions` and Cooking Mode `Ingredients` (never hiding active cooking instructions or safety confirmations; auto-expanding on validation/read errors or Pantry return focus); consolidated `<details>` ("More options") in `RecipeEditor`, `EditRecipe`, and `ProductForm`; made `ProductSavedLists` and `ShoppingQueue` manual-review lists expandable without wrapping individual ordinary controls.
+
 ---
 
 ## Remaining Work
 
-None for the redesign and R10A stabilization scope.
+None for the redesign, R10A stabilization, and R10B expandable-sections scope.
 
 ---
 
@@ -63,12 +80,12 @@ All automated checks below ran against the local test suite and in-memory mock F
 
 | Check | Command | Result |
 | --- | --- | --- |
-| **Frontend unit & CSS contrast tests** | `cd frontend; npm test` | **72 passed**, 0 failed |
-| **Frontend lint** | `cd frontend; npm run lint` | **0 errors** (10 pre-existing `set-state-in-effect` warnings) |
+| **Frontend unit & CSS contrast tests** | `cd frontend; npm test` | **77 passed**, 0 failed (includes 5 new `section-expansion.test.mjs` suites) |
+| **Frontend lint** | `cd frontend; npm run lint` | **0 errors** (10 pre-existing `set-state-in-effect` warnings; 0 new warnings) |
 | **Frontend typecheck** | `cd frontend; npm run typecheck` | **Passed** (`tsc -b`) |
-| **Frontend production build** | `cd frontend; npm run build` | **Passed** (`dist/assets/index-*.css` 69.45 kB, `index-*.js` 536.91 kB) |
-| **Full Playwright E2E suite (desktop + mobile Chromium)** | `cd frontend; npx playwright test --reporter=list` | **276 passed**, 0 failed (5.8m) |
-| **Backend unit tests** *(last run after R9; backend untouched in R10A)* | `cd backend; .venv/Scripts/python -m unittest discover -s tests -v` | **213 passed**, 0 failed |
+| **Frontend production build** | `cd frontend; npm run build` | **Passed** (`dist/assets/index-*.css` 74.25 kB, `index-*.js` 546.10 kB) |
+| **Full Playwright E2E suite (desktop + mobile Chromium)** | `cd frontend; npx playwright test --reporter=list` | **290 passed**, 0 failed (6.4m; includes 14 new desktop/mobile tests in `expandable-sections.spec.ts`) |
+| **Backend unit tests** *(last run after R9; backend untouched in R10A/R10B)* | `cd backend; .venv/Scripts/python -m unittest discover -s tests -v` | **213 passed**, 0 failed |
 
 ---
 
@@ -85,13 +102,14 @@ All automated checks below ran against the local test suite and in-memory mock F
 
 - **Live Grocy integration testing:** All E2E browser validation ran against the local mock FastAPI preview server; a read-only smoke test against a live/staging Grocy server should be performed prior to production rollout.
 - **Pre-existing lint warnings:** 10 pre-existing `react(set-state-in-effect)` warnings remain in unchanged hooks (0 lint errors).
-- **Bundle chunk size warning:** Vite reports the single minified JS chunk is `536.9 kB` (`148.4 kB` gzip); route-level lazy loading is an optional future optimization.
-- **Deferred features:** Bottom-sheet adoption across quick-add/edit flows, Grocy product-group aisle grouping, and recipe photography are deferred beyond R10A.
+- **Bundle chunk size warning:** Vite reports the single minified JS chunk is `546.1 kB` (`151.7 kB` gzip); route-level lazy loading is an optional future optimization.
+- **Per-device expansion scope:** Section expansion states (`pantrybox.sections.v1`) are intentionally local per browser/device (capped at 200 entries) and do not sync across devices; Meals day keys (`meals.day.<YYYY-MM-DD>`) naturally rotate out via the bounded cap as weeks pass.
+- **Deferred features:** Bottom-sheet adoption across quick-add/edit flows, Grocy product-group aisle grouping, and recipe photography remain deferred beyond R10B.
 
 ---
 
 ## Next Steps for Deployment
 
-1. Review and commit the R10A stabilization changes.
-2. Perform a non-destructive read-only smoke test against a staging or household Grocy instance (verifying live data rendering, fixed/auto theme switching, and reload persistence).
+1. Review and commit the R10B expandable-sections changes.
+2. Perform a non-destructive read-only smoke test against a staging or household Grocy instance (verifying live data rendering, expandable section persistence, fixed/auto theme switching, and reload persistence).
 3. Deploy using the repository's standard Docker Compose / frontend build workflow when authorized.

@@ -61,6 +61,7 @@ test.beforeEach(async ({ request }) => {
 test('built-in themes apply real WCAG AA CSS tokens, match preview swatches, and persist across an actual reload', async ({ page }, testInfo) => {
   await page.goto('/#settings')
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /Appearance/i }).click()
 
   const themes = [
     { label: /Everyday/i, id: 'everyday', appearance: 'light' },
@@ -107,6 +108,7 @@ test('built-in themes apply real WCAG AA CSS tokens, match preview swatches, and
 
 test('custom theme enforces contrast on #808080 gray and extreme colors and persists across an actual reload', async ({ page }) => {
   await page.goto('/#settings')
+  await page.getByRole('button', { name: /Appearance/i }).click()
   await page.getByRole('radio', { name: /Custom theme/i }).check()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'custom')
 
@@ -139,6 +141,7 @@ test('custom theme enforces contrast on #808080 gray and extreme colors and pers
 test('automatic system appearance responds live to OS changes without reload, persists preferences, and migrates v1 system prefs', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/#settings')
+  await page.getByRole('button', { name: /Appearance/i }).click()
 
   // Enable Match device (Auto) -> defaults to Everyday (light) / Midnight (dark)
   await page.getByRole('button', { name: 'Match device (Auto)', exact: true }).click()
@@ -196,6 +199,7 @@ test('automatic system appearance responds live to OS changes without reload, pe
 
 test('theme radio group supports native keyboard navigation (Arrow keys + single Tab stop) and visible focus', async ({ page }) => {
   await page.goto('/#settings')
+  await page.getByRole('button', { name: /Appearance/i }).click()
   const everyday = page.getByRole('radio', { name: /Everyday/i })
   const family = page.getByRole('radio', { name: /Family Planner/i })
   const cookbook = page.getByRole('radio', { name: /Cookbook/i })

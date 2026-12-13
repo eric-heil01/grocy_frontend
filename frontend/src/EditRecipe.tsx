@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import RecipeQuantity from './RecipeQuantity'
+import { CollapsibleSection } from './components/ui'
 import { restoreStockMeasurement } from './stockMeasurementDraft'
 import ProductPicker from './ProductPicker'
 import { blankRow, ingredientInput, isUntouchedRow, updateIngredient } from './recipeDraft'
@@ -179,37 +180,57 @@ function Form({ view, id, revision, onProductCreated, onExit }: Props & { view: 
         <label>Recipe name<input maxLength={200} value={d.name} onChange={e => set({ ...d, name:e.target.value })}/></label>
         <label>Preparation instructions (optional)<textarea rows={5} maxLength={20000} readOnly={!view.editable_instructions} value={d.instructions} onChange={e => set({ ...d, instructions:e.target.value })}/></label>
         {!view.editable_instructions && <p>These instructions have formatting. Edit them in Grocy to keep that formatting.</p>}
-      </div><h2>Ingredients (optional)</h2>
-      {!d.rows.length && <p className="recipe-help">{view.includes_recipes ? 'This recipe gets its ingredients from included recipes managed in Grocy.' : 'No ingredients have been added to this recipe. Add them whenever you want Pantrybox to check stock and groceries.'}</p>}
-      {d.rows.length > 0 && <p>Move rows to arrange your draft. Grocy controls the saved display order.</p>}
-      {d.rows.map((r, i) => {
-        const old = view.ingredients.find(row => row.id === r.position)
-        const simple = !r.position || old?.editable_quantity
-        const focus = 'amount-' + r.key
-        function move(by: number) {
-          const rows = [...d.rows]; rows.splice(i, 1); rows.splice(i + by, 0, r); set({ ...d, rows })
-        }
-        return <fieldset className="panel recipe-fields" key={r.key}><legend>Ingredient {i + 1}</legend>
-          {simple ? <ProductPicker query={r.query} product={r.product} revision={revision} disabled={locked}
-            onChange={(query, product) => rowChange(r.key, { query, product })} onCreated={onProductCreated}
-            returnContext={{ origin: `#recipes/${id}/edit`, draftKey:key, fieldKey:r.key, focusKey:focus }}
-            onReturn={(ctx, result) => { if (ctx.draftKey === key && result.status === 'selected') rowChange(ctx.fieldKey, { query:result.entity.name, product:result.entity }) }}
-            onAfterCreate={() => document.getElementById(focus)?.focus()}/> : <p><strong>{r.query || 'Unavailable product'}</strong> · Change this ingredient’s product or measurement in Grocy.</p>}
-          {invalid.includes(r.key) && <p role="alert">Select this product again before changing its quantity.</p>}
-          {simple ? <RecipeQuantity row={r} inputId={focus} revision={revision} quotes={quotes} change={fields => rowChange(r.key, fields)}/>
-            : <label>Quantity {old?.display_amount ? old.preferred_unit_name : r.product?.unit_name}<input readOnly id={focus} value={r.amount}/></label>}
-          <label>Ingredient note<input maxLength={2000} value={r.note} onChange={e => rowChange(r.key,{note:e.target.value})}/></label>
-          <div className="recipe-row-actions"><button type="button" disabled={!i} onClick={() => move(-1)}>Move up</button><button type="button" disabled={i + 1 === d.rows.length} onClick={() => move(1)}>Move down</button>
-          <button type="button" disabled={!!r.position && !old?.removable} onClick={() => set({ ...d, rows:d.rows.filter(x => x.key !== r.key), removed:r.position ? [...d.removed,r.position] : d.removed })}>Remove ingredient</button></div>
-          {r.position && !old?.removable && <small>Remove this ingredient in Grocy to review its extra settings.</small>}
-        </fieldset>
-      })}
-      <div className="recipe-row-actions"><button type="button" onClick={() => set({ ...d, rows:[...d.rows,{ ...blankRow(), position:null }] })}>Add ingredient</button></div>
-      <details className="recipe-options" open={d.servings !== '1'}>
-        <summary>More options</summary>
+      </div>
+      <CollapsibleSection
+        id="recipe.edit.ingredients"
+        title="Ingredients (optional)"
+        icon="list"
+        count={d.rows.length}
+        defaultExpanded={true}
+        persist={false}
+        forceExpanded={invalid.length > 0 || /ingredient|product/i.test(error)}
+        collapsedSummary={`${d.rows.length} ingredient ${d.rows.length === 1 ? 'row' : 'rows'}`}
+      >
+        {!d.rows.length && <p className="recipe-help">{view.includes_recipes ? 'This recipe gets its ingredients from included recipes managed in Grocy.' : 'No ingredients have been added to this recipe. Add them whenever you want Pantrybox to check stock and groceries.'}</p>}
+        {d.rows.length > 0 && <p>Move rows to arrange your draft. Grocy controls the saved display order.</p>}
+        {d.rows.map((r, i) => {
+          const old = view.ingredients.find(row => row.id === r.position)
+          const simple = !r.position || old?.editable_quantity
+          const focus = 'amount-' + r.key
+          function move(by: number) {
+            const rows = [...d.rows]; rows.splice(i, 1); rows.splice(i + by, 0, r); set({ ...d, rows })
+          }
+          return <fieldset className="panel recipe-fields" key={r.key}><legend>Ingredient {i + 1}</legend>
+            {simple ? <ProductPicker query={r.query} product={r.product} revision={revision} disabled={locked}
+              onChange={(query, product) => rowChange(r.key, { query, product })} onCreated={onProductCreated}
+              returnContext={{ origin: `#recipes/${id}/edit`, draftKey:key, fieldKey:r.key, focusKey:focus }}
+              onReturn={(ctx, result) => { if (ctx.draftKey === key && result.status === 'selected') rowChange(ctx.fieldKey, { query:result.entity.name, product:result.entity }) }}
+              onAfterCreate={() => document.getElementById(focus)?.focus()}/> : <p><strong>{r.query || 'Unavailable product'}</strong> · Change this ingredient’s product or measurement in Grocy.</p>}
+            {invalid.includes(r.key) && <p role="alert">Select this product again before changing its quantity.</p>}
+            {simple ? <RecipeQuantity row={r} inputId={focus} revision={revision} quotes={quotes} change={fields => rowChange(r.key, fields)}/>
+              : <label>Quantity {old?.display_amount ? old.preferred_unit_name : r.product?.unit_name}<input readOnly id={focus} value={r.amount}/></label>}
+            <label>Ingredient note<input maxLength={2000} value={r.note} onChange={e => rowChange(r.key,{note:e.target.value})}/></label>
+            <div className="recipe-row-actions"><button type="button" disabled={!i} onClick={() => move(-1)}>Move up</button><button type="button" disabled={i + 1 === d.rows.length} onClick={() => move(1)}>Move down</button>
+            <button type="button" disabled={!!r.position && !old?.removable} onClick={() => set({ ...d, rows:d.rows.filter(x => x.key !== r.key), removed:r.position ? [...d.removed,r.position] : d.removed })}>Remove ingredient</button></div>
+            {r.position && !old?.removable && <small>Remove this ingredient in Grocy to review its extra settings.</small>}
+          </fieldset>
+        })}
+        <div className="recipe-row-actions"><button type="button" onClick={() => set({ ...d, rows:[...d.rows,{ ...blankRow(), position:null }] })}>Add ingredient</button></div>
+      </CollapsibleSection>
+      <CollapsibleSection
+        id="recipe.edit.options"
+        title="More options"
+        headingLevel={3}
+        variant="subtle"
+        className="recipe-options"
+        persist={false}
+        defaultExpanded={d.servings !== '1'}
+        forceExpanded={/servings/i.test(error)}
+        collapsedSummary={`Base servings: ${d.servings || '1'}`}
+      >
         <label>Base servings<input inputMode="decimal" value={d.servings} onChange={e => set({ ...d, servings:e.target.value })}/></label>
         <p className="recipe-help">How many servings the ingredient amounts describe.</p>
-      </details>
+      </CollapsibleSection>
       <div className="recipe-row-actions recipe-save-actions"><button type="submit" className="primary">Save changes</button></div></fieldset>
     </form>
     <button disabled={busy} onClick={() => dirty || d.ticket ? setDiscard(true) : leave(false)}>Cancel</button>

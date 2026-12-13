@@ -19,6 +19,14 @@ import type {
   SavedListDisplayMode,
   UserPreferences,
 } from './preferences'
+import {
+  DEFAULT_SECTION_EXPANSION,
+  loadSectionExpansion,
+  resolveSectionExpanded,
+  saveSectionExpansion,
+  setSectionExpansionEntry,
+} from './sectionExpansion'
+import type { SectionExpansionPrefs } from './sectionExpansion'
 import { PreferencesContext } from './usePreferences'
 
 function getSystemPrefersDark(): boolean {
@@ -29,6 +37,7 @@ function getSystemPrefersDark(): boolean {
 
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [preferences, setPreferences] = useState<UserPreferences>(() => loadPreferences())
+  const [sectionState, setSectionState] = useState<SectionExpansionPrefs>(() => loadSectionExpansion())
   const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark)
 
   useEffect(() => {
@@ -50,6 +59,23 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     savePreferences(preferences)
   }, [preferences])
+
+  useEffect(() => {
+    saveSectionExpansion(sectionState)
+  }, [sectionState])
+
+  const getSectionExpanded = useCallback(
+    (id: string, defaultExpanded: boolean) => resolveSectionExpanded(sectionState, id, defaultExpanded),
+    [sectionState],
+  )
+
+  const setSectionExpanded = useCallback((id: string, expanded: boolean) => {
+    setSectionState(previous => setSectionExpansionEntry(previous, id, expanded))
+  }, [])
+
+  const resetSectionExpansion = useCallback(() => {
+    setSectionState({ ...DEFAULT_SECTION_EXPANSION, sections: {} })
+  }, [])
 
   const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
     setPreferences(previous => normalizePreferences({ ...previous, ...patch }))
@@ -121,6 +147,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       customTheme: { ...DEFAULT_PREFERENCES.customTheme },
       dashboardSections: DEFAULT_DASHBOARD_SECTIONS.map(item => ({ ...item })),
     })
+    setSectionState({ ...DEFAULT_SECTION_EXPANSION, sections: {} })
   }, [])
 
   const effectiveTheme = resolveEffectiveTheme(preferences, systemDark)
@@ -138,6 +165,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       preferences,
       effectiveTheme,
       effectiveAppearance,
+      sectionExpansion: sectionState.sections,
+      getSectionExpanded,
+      setSectionExpanded,
+      resetSectionExpansion,
       updatePreferences,
       moveDashboardSection,
       toggleDashboardSection,
@@ -150,6 +181,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       preferences,
       effectiveTheme,
       effectiveAppearance,
+      sectionState.sections,
+      getSectionExpanded,
+      setSectionExpanded,
+      resetSectionExpansion,
       updatePreferences,
       moveDashboardSection,
       toggleDashboardSection,

@@ -1,6 +1,8 @@
 export { Badge } from './Badge'
 export type { BadgeTone } from './Badge'
 export { BottomSheet } from './BottomSheet'
+export { CollapsibleSection } from './CollapsibleSection'
+export type { CollapsibleSectionProps, CollapsibleTone, CollapsibleVariant } from './CollapsibleSection'
 export { ConfirmDialog } from './ConfirmDialog'
 export { Fab } from './Fab'
 export { QuantityStepper } from './QuantityStepper'

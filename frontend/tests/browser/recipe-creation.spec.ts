@@ -155,7 +155,7 @@ test('saves a name-only recipe, plans it for dinner, then adds an ingredient lat
   await expect(page.getByRole('heading', { name: 'Taco Bell' })).toBeVisible()
   const ingredients = page.getByRole('region', { name: 'Ingredients' })
   await expect(ingredients).toContainText('No ingredients have been added to this recipe.')
-  await expect(ingredients).toContainText('None added')
+  await expect(page.getByRole('button', { name: /Ingredients/i })).toContainText('None added')
   await expect(page.getByRole('link', { name: 'Check ingredients' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Start cooking' })).toHaveCount(0)
   expect((await writes(page)).map(w => [w[1], w[2].type, w[2].base_servings])).toEqual([['objects/recipes', 'normal', 1]])

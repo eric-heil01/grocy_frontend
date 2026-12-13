@@ -12,6 +12,7 @@ test.beforeEach(async ({ request }) => {
 
 test('Phase 9D: creates preset and custom measurements from Settings and inline during product creation', async ({ page }) => {
   await page.goto('/#settings')
+  await page.getByRole('button', { name: /Pantry preferences & measurements/i }).click()
   await page.getByRole('button', { name: 'Manage measurements', exact: true }).click()
   const manager = page.getByRole('region', { name: 'Household measurements', exact: true })
   await manager.getByLabel('Start with a preset').selectOption('pound')

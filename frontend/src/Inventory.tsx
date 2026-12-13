@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { addStock, consumeStock, formatDay, getInventory, getStockDetails, InventoryRequestError } from './api'
 import type { InventoryOverview, ProductOption, StockAdd, StockConsume, StockDetails, StockEntry } from './api'
 import Icon from './Icon'
-import { Badge, EmptyState, Fab, QuantityStepper, SearchField } from './components/ui'
+import { Badge, CollapsibleSection, EmptyState, Fab, QuantityStepper, SearchField } from './components/ui'
 import ProductPicker from './ProductPicker'
 import { getSavedListDetail, getSavedLists, SavedListError } from './savedListsApi'
 import type { SavedListDetail, SavedListSummary } from './savedListsApi'
@@ -51,6 +51,33 @@ function expiry(entry: StockEntry, today: string, tracked: boolean) {
 function isColdLocation(name: string | null): boolean {
   if (!name) return false
   return /\b(fridge|refrigerator|freezer|chiller|cold)\b/i.test(name)
+}
+
+function locationGroupSlug(label: string): string {
+  const slug = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return slug || 'other'
+}
+
+function batchSummary(entries: StockEntry[], today: string, trackDates: boolean): string {
+  const opened = entries.filter(entry => entry.opened).length
+  const parts: string[] = []
+  if (opened > 0) parts.push(`${opened} opened`)
+  if (trackDates) {
+    const dated = entries
+      .map(entry => entry.due_date)
+      .filter((d): d is string => Boolean(d))
+      .sort()
+    if (dated.length > 0) {
+      const nextDate = dated[0]
+      const formatted = formatDay(nextDate, { month: 'short', day: 'numeric', year: 'numeric' })
+      parts.push(nextDate < today ? `Past date: ${formatted}` : `Next date: ${formatted}`)
+    }
+  }
+  return parts.length > 0 ? parts.join(' · ') : `${entries.length} batches`
 }
 
 export default function Inventory({
@@ -487,6 +514,28 @@ export default function Inventory({
         seen.add(place)
         locationCounts.set(place, (locationCounts.get(place) ?? 0) + 1)
       }
+    }
+  }
+
+  // Group filtered products into mutually exclusive storage-location sections (zero duplicates).
+  const locationGroups: { key: string; label: string; items: typeof products }[] = []
+  const groupMap = new Map<string, { key: string; label: string; items: typeof products }>()
+  for (const item of products) {
+    const places = [...new Set(item.entries.map(e => e.location_name ?? 'Location unavailable'))]
+    const label =
+      places.length === 1
+        ? places[0]
+        : places.length > 1
+          ? 'Multiple locations'
+          : 'Location unavailable'
+    const key = locationGroupSlug(label)
+    const existing = groupMap.get(key)
+    if (existing) {
+      existing.items.push(item)
+    } else {
+      const group = { key, label, items: [item] }
+      groupMap.set(key, group)
+      locationGroups.push(group)
     }
   }
 
@@ -1071,7 +1120,17 @@ export default function Inventory({
                   </button>
                 </div>
               ) : (
-                <ul className="inventory-cards">
+                <CollapsibleSection
+                  id={`pantry.saved-list:${filteredDetail.id.toLowerCase()}`}
+                  title={filteredDetail.name}
+                  icon="list"
+                  count={filteredSavedItems.length}
+                  defaultExpanded={true}
+                  forceExpanded={Boolean(searchLower)}
+                  collapsedSummary={`${filteredSavedItems.length} ${filteredSavedItems.length === 1 ? 'food' : 'foods'} in this saved list`}
+                  className="pantry-group-section"
+                >
+                  <ul className="inventory-cards">
                   {filteredSavedItems.map(member => {
                     const rawStocked = stockedById.get(member.grocy_product_id) ?? null
                     const stockAvailable = filteredDetail.grocy_available && filteredDetail.stock_available !== false
@@ -1154,21 +1213,55 @@ export default function Inventory({
                                 Own batches ({rawStocked.amount} {rawStocked.unit_name ?? 'units'})
                               </p>
                             )}
-                            <ul className="stock-batches">
-                              {rawStocked.entries.map(entry => (
-                                <li key={entry.id}>
-                                  <div className="batch-row-main">
-                                    <strong>
-                                      {entry.amount} {rawStocked.unit_name}
-                                    </strong>{' '}
-                                    · {entry.location_name ?? 'Location unavailable'}
-                                    {entry.opened ? ' · opened' : ''}
-                                  </div>
-                                  <small>{expiry(entry, inventory?.today ?? '', inventory?.track_dates ?? true)}</small>
-                                  {entry.note && <small>{entry.note}</small>}
-                                </li>
-                              ))}
-                            </ul>
+                            {rawStocked.entries.length > 1 ? (
+                              <CollapsibleSection
+                                id={`pantry.batches.${rawStocked.id}`}
+                                title="Batch details"
+                                headingLevel={4}
+                                variant="inline"
+                                count={rawStocked.entries.length}
+                                defaultExpanded={true}
+                                persist={false}
+                                collapsedSummary={batchSummary(
+                                  rawStocked.entries,
+                                  inventory?.today ?? '',
+                                  inventory?.track_dates ?? true,
+                                )}
+                                className="pantry-batches-disclosure"
+                              >
+                                <ul className="stock-batches">
+                                  {rawStocked.entries.map(entry => (
+                                    <li key={entry.id}>
+                                      <div className="batch-row-main">
+                                        <strong>
+                                          {entry.amount} {rawStocked.unit_name}
+                                        </strong>{' '}
+                                        · {entry.location_name ?? 'Location unavailable'}
+                                        {entry.opened ? ' · opened' : ''}
+                                      </div>
+                                      <small>{expiry(entry, inventory?.today ?? '', inventory?.track_dates ?? true)}</small>
+                                      {entry.note && <small>{entry.note}</small>}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </CollapsibleSection>
+                            ) : (
+                              <ul className="stock-batches">
+                                {rawStocked.entries.map(entry => (
+                                  <li key={entry.id}>
+                                    <div className="batch-row-main">
+                                      <strong>
+                                        {entry.amount} {rawStocked.unit_name}
+                                      </strong>{' '}
+                                      · {entry.location_name ?? 'Location unavailable'}
+                                      {entry.opened ? ' · opened' : ''}
+                                    </div>
+                                    <small>{expiry(entry, inventory?.today ?? '', inventory?.track_dates ?? true)}</small>
+                                    {entry.note && <small>{entry.note}</small>}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
                             {rawStocked.manage_reason && <p className="muted manage-reason">{rawStocked.manage_reason}</p>}
                           </div>
                           <div className="canister-foot">
@@ -1324,6 +1417,7 @@ export default function Inventory({
                     )
                   })}
                 </ul>
+                </CollapsibleSection>
               )}
             </>
           ) : null
@@ -1361,103 +1455,180 @@ export default function Inventory({
             }
           />
         ) : (
-          <ul className="inventory-cards">
-            {products.map(item => {
-              const places = [...new Set(item.entries.map(e => e.location_name ?? 'Location unavailable'))]
-              const primaryCold = places.some(isColdLocation)
+          <div className="pantry-groups">
+            {locationGroups.map(group => {
+              const lowInGroup = group.items.filter(item => item.running_low).length
+              const previewNames = group.items
+                .slice(0, 3)
+                .map(item => item.name)
+                .join(', ')
+              const summaryText =
+                group.items.length > 3 ? `${previewNames} +${group.items.length - 3} more` : previewNames
               return (
-                <li className="canister" key={item.id}>
-                  <div className={`canister-stripe${primaryCold ? '' : ' is-dry'}`} aria-hidden="true" />
-                  <div className="canister-main">
-                    <div className="stock-card-heading">
-                      <div className="stock-card-title">
-                        <h2>{item.name}</h2>
-                        <div className="stock-stamps">
-                          {places.map(place => (
-                            <Badge
-                              key={place}
-                              tone={isColdLocation(place) ? 'cold' : 'dry'}
-                            >
-                              {place}
-                            </Badge>
-                          ))}
-                          {item.running_low && (
-                            <Badge tone="warn" icon="alert">
-                              Running low
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-                      <p className="stock-total">
-                        {item.amount}{' '}
-                        <span>{item.unit_name ?? 'Unit unavailable'}</span>
-                      </p>
-                    </div>
+                <CollapsibleSection
+                  key={group.key}
+                  id={`pantry.location.${group.key}`}
+                  title={group.label}
+                  icon="pantry"
+                  count={group.items.length}
+                  status={
+                    lowInGroup > 0 ? (
+                      <Badge tone="warn" icon="alert">
+                        {lowInGroup} running low
+                      </Badge>
+                    ) : undefined
+                  }
+                  defaultExpanded={true}
+                  forceExpanded={Boolean(searchLower || selectedLocation || lowOnly)}
+                  collapsedSummary={summaryText}
+                  className="pantry-group-section"
+                >
+                  <ul className="inventory-cards">
+                    {group.items.map(item => {
+                      const places = [...new Set(item.entries.map(e => e.location_name ?? 'Location unavailable'))]
+                      const primaryCold = places.some(isColdLocation)
+                      return (
+                        <li className="canister" key={item.id}>
+                          <div className={`canister-stripe${primaryCold ? '' : ' is-dry'}`} aria-hidden="true" />
+                          <div className="canister-main">
+                            <div className="stock-card-heading">
+                              <div className="stock-card-title">
+                                <h3>{item.name}</h3>
+                                <div className="stock-stamps">
+                                  {places.map(place => (
+                                    <Badge
+                                      key={place}
+                                      tone={isColdLocation(place) ? 'cold' : 'dry'}
+                                    >
+                                      {place}
+                                    </Badge>
+                                  ))}
+                                  {item.running_low && (
+                                    <Badge tone="warn" icon="alert">
+                                      Running low
+                                    </Badge>
+                                  )}
+                                </div>
+                              </div>
+                              <p className="stock-total">
+                                {item.amount}{' '}
+                                <span>{item.unit_name ?? 'Unit unavailable'}</span>
+                              </p>
+                            </div>
 
-                    <ul className="stock-batches">
-                      {item.entries.map(entry => (
-                        <li key={entry.id}>
-                          <div className="batch-row-main">
-                            <strong>
-                              {entry.amount} {item.unit_name}
-                            </strong>{' '}
-                            · {entry.location_name ?? 'Location unavailable'}
-                            {entry.opened ? ' · opened' : ''}
+                            {item.entries.length > 1 ? (
+                              <CollapsibleSection
+                                id={`pantry.batches.${item.id}`}
+                                title="Batch details"
+                                headingLevel={4}
+                                variant="inline"
+                                count={item.entries.length}
+                                defaultExpanded={true}
+                                persist={false}
+                                collapsedSummary={batchSummary(
+                                  item.entries,
+                                  inventory?.today ?? '',
+                                  inventory?.track_dates ?? true,
+                                )}
+                                className="pantry-batches-disclosure"
+                              >
+                                <ul className="stock-batches">
+                                  {item.entries.map(entry => (
+                                    <li key={entry.id}>
+                                      <div className="batch-row-main">
+                                        <strong>
+                                          {entry.amount} {item.unit_name}
+                                        </strong>{' '}
+                                        · {entry.location_name ?? 'Location unavailable'}
+                                        {entry.opened ? ' · opened' : ''}
+                                      </div>
+                                      <small>{expiry(entry, inventory?.today ?? '', inventory?.track_dates ?? true)}</small>
+                                      {entry.note && <small>{entry.note}</small>}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </CollapsibleSection>
+                            ) : (
+                              <ul className="stock-batches">
+                                {item.entries.map(entry => (
+                                  <li key={entry.id}>
+                                    <div className="batch-row-main">
+                                      <strong>
+                                        {entry.amount} {item.unit_name}
+                                      </strong>{' '}
+                                      · {entry.location_name ?? 'Location unavailable'}
+                                      {entry.opened ? ' · opened' : ''}
+                                    </div>
+                                    <small>{expiry(entry, inventory?.today ?? '', inventory?.track_dates ?? true)}</small>
+                                    {entry.note && <small>{entry.note}</small>}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            {item.manage_reason && <p className="muted manage-reason">{item.manage_reason}</p>}
                           </div>
-                          <small>{expiry(entry, inventory?.today ?? '', inventory?.track_dates ?? true)}</small>
-                          {entry.note && <small>{entry.note}</small>}
+                          <div className="canister-foot">
+                            <button
+                              type="button"
+                              className="canister-buy"
+                              disabled={busy || productBusy || Boolean(item.manage_reason)}
+                              onClick={() => {
+                                choose(item.name, {
+                                  id: item.id,
+                                  name: item.name,
+                                  unit_id: item.unit_id,
+                                  unit_name: item.unit_name,
+                                })
+                                setLocation('')
+                                open('add')
+                              }}
+                              aria-label={`Bought more ${item.name}`}
+                            >
+                              + Bought more
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || productBusy || Boolean(item.manage_reason)}
+                              onClick={() => {
+                                choose(item.name, {
+                                  id: item.id,
+                                  name: item.name,
+                                  unit_id: item.unit_id,
+                                  unit_name: item.unit_name,
+                                })
+                                open('consume')
+                              }}
+                              aria-label={`Use some ${item.name}`}
+                            >
+                              Used some
+                            </button>
+                            {onShopFor && item.unit_id && !item.manage_reason && (
+                              <button
+                                type="button"
+                                className="btn-sm"
+                                disabled={busy || productBusy}
+                                onClick={() =>
+                                  onShopFor({
+                                    id: item.id,
+                                    name: item.name,
+                                    unit_id: item.unit_id,
+                                    unit_name: item.unit_name,
+                                  })
+                                }
+                                aria-label={`Add ${item.name} to shopping`}
+                              >
+                                Add to shopping
+                              </button>
+                            )}
+                          </div>
                         </li>
-                      ))}
-                    </ul>
-                    {item.manage_reason && <p className="muted manage-reason">{item.manage_reason}</p>}
-                  </div>
-                  <div className="canister-foot">
-                    <button
-                      type="button"
-                      className="canister-buy"
-                      disabled={busy || productBusy || Boolean(item.manage_reason)}
-                      onClick={() => {
-                        choose(item.name, {
-                          id: item.id,
-                          name: item.name,
-                          unit_id: item.unit_id,
-                          unit_name: item.unit_name,
-                        })
-                        setLocation('')
-                        open('add')
-                      }}
-                      aria-label={`Bought more ${item.name}`}
-                    >
-                      + Bought more
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy || productBusy || Boolean(item.manage_reason)}
-                      onClick={() => {
-                        choose(item.name, {
-                          id: item.id,
-                          name: item.name,
-                          unit_id: item.unit_id,
-                          unit_name: item.unit_name,
-                        })
-                        open('consume')
-                      }}
-                      aria-label={`Use some ${item.name}`}
-                    >
-                      Used some
-                    </button>
-                    {onShopFor && item.unit_id && !item.manage_reason && (
-                      <button type="button" className="btn-sm" disabled={busy || productBusy}
-                        onClick={() => onShopFor({ id: item.id, name: item.name, unit_id: item.unit_id, unit_name: item.unit_name })}
-                        aria-label={`Add ${item.name} to shopping`}>
-                        Add to shopping
-                      </button>
-                    )}
-                  </div>
-                </li>
+                      )
+                    })}
+                  </ul>
+                </CollapsibleSection>
               )
             })}
-          </ul>
+          </div>
         )}
       </section>
 

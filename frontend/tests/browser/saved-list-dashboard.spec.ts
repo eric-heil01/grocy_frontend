@@ -257,6 +257,7 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
 
   // 5. Refresh after relevant mutations: rename Morning in Settings & buy Tea in Inventory.
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: /Saved lists & backups/i }).click()
   await page.getByRole('button', { name: 'Manage saved lists', exact: true }).click()
   const manager = page.getByRole('region', { name: 'Saved lists & backups', exact: true })
   await manager.getByRole('button', { name: 'Morning', exact: false }).click()
@@ -289,6 +290,7 @@ test('Dashboard: renders bulk saved-list sections in all & attention modes, warn
 
 test('Settings dashboard customization: adds, reorders, toggles, sets display modes, persists across reload, isolates devices, handles unavailability/deletion/limits without mutating saved lists or Grocy', async ({ page, browser, request }) => {
   await page.goto('/#settings')
+  await page.getByRole('button', { name: /Household preferences/i }).click()
   const layoutPanel = page.getByRole('region', { name: /Household preferences/i })
 
   // 1. Contextual workflow when no saved lists exist: Create a saved list opens SavedListManager.

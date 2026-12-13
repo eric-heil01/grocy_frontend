@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { getRecipeDetail, getRecipeLibrary, isIngredientFree, RecipeReadError } from './api'
 import type { RecipeIngredient, RecipeOption } from './api'
 import Icon from './Icon'
-import { Badge, EmptyState, ErrorState, Fab, LoadingState, SearchField } from './components/ui'
+import { Badge, CollapsibleSection, EmptyState, ErrorState, Fab, LoadingState, SearchField } from './components/ui'
 import './Recipes.css'
 
 function servingsLabel(servings: number | null) {
@@ -229,48 +229,64 @@ export function RecipeDetailView({ id, onPlan, onCook, fromMeals, reviewHref }: 
         <ReadFeedback loading="Loading recipe..." error={error} retry={retry} />
       ) : (
         <div className="recipe-detail-grid">
-          <section className="panel" aria-labelledby="ingredients-heading">
-            <div className="panel-bar featured">
-              <h2 id="ingredients-heading">Ingredients</h2>
-              <span>{ingredientFree ? 'None added' : `${recipe.ingredients.length} listed`}</span>
-            </div>
-            <div className="panel-body">
-              {recipe.ingredients.length ? (
-                <ul className="recipe-ingredients">
-                  {recipe.ingredients.map((row, index) => (
-                    <li key={`${row.id ?? 'missing'}-${index}`}>
-                      <div>
-                        <strong>{row.product_name ?? 'Product unavailable'}</strong>
-                        {row.note && <p className="muted">{row.note}</p>}
-                      </div>
-                      <span className="mono-qty">{ingredientQuantity(row)}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : ingredientFree ? (
-                <>
-                  <p className="muted">No ingredients have been added to this recipe.</p>
-                  <p className="muted" style={{ marginTop: '8px' }}>
-                    It can still be planned for dinner. Add ingredients with Edit recipe whenever you want stock and shopping checks.
-                  </p>
-                </>
-              ) : (
-                <p className="muted">No ingredients are listed directly for this recipe. Its included recipes are managed in Grocy.</p>
-              )}
-            </div>
-          </section>
-          <section className="panel" aria-labelledby="instructions-heading">
-            <div className="panel-bar">
-              <h2 id="instructions-heading">Instructions</h2>
-            </div>
-            <div className="panel-body">
-              {recipe.instructions ? (
-                <p className="recipe-instructions">{recipe.instructions}</p>
-              ) : (
-                <p className="muted">No instructions provided.</p>
-              )}
-            </div>
-          </section>
+          <CollapsibleSection
+            id="recipe.ingredients"
+            headingId="ingredients-heading"
+            title="Ingredients"
+            icon="list"
+            tone="featured"
+            defaultExpanded={true}
+            status={ingredientFree ? 'None added' : `${recipe.ingredients.length} listed`}
+            collapsedSummary={
+              recipe.ingredients.length > 0
+                ? recipe.ingredients
+                    .slice(0, 3)
+                    .map(row => row.product_name ?? 'Product unavailable')
+                    .join(', ')
+                : 'No ingredients listed'
+            }
+          >
+            {recipe.ingredients.length ? (
+              <ul className="recipe-ingredients">
+                {recipe.ingredients.map((row, index) => (
+                  <li key={`${row.id ?? 'missing'}-${index}`}>
+                    <div>
+                      <strong>{row.product_name ?? 'Product unavailable'}</strong>
+                      {row.note && <p className="muted">{row.note}</p>}
+                    </div>
+                    <span className="mono-qty">{ingredientQuantity(row)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : ingredientFree ? (
+              <>
+                <p className="muted">No ingredients have been added to this recipe.</p>
+                <p className="muted" style={{ marginTop: '8px' }}>
+                  It can still be planned for dinner. Add ingredients with Edit recipe whenever you want stock and shopping checks.
+                </p>
+              </>
+            ) : (
+              <p className="muted">No ingredients are listed directly for this recipe. Its included recipes are managed in Grocy.</p>
+            )}
+          </CollapsibleSection>
+          <CollapsibleSection
+            id="recipe.instructions"
+            headingId="instructions-heading"
+            title="Instructions"
+            icon="recipes"
+            defaultExpanded={true}
+            collapsedSummary={
+              recipe.instructions
+                ? `${recipe.instructions.split(/\r?\n/).filter(line => line.trim()).length} preparation lines`
+                : 'No instructions provided'
+            }
+          >
+            {recipe.instructions ? (
+              <p className="recipe-instructions">{recipe.instructions}</p>
+            ) : (
+              <p className="muted">No instructions provided.</p>
+            )}
+          </CollapsibleSection>
         </div>
       )}
       <footer>Pantrybox · Powered by Grocy</footer>

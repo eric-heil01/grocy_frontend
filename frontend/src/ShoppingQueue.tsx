@@ -6,6 +6,7 @@ import { useRequirements } from './useRequirements'
 import type { Requirement } from './useRequirements'
 import { acceptIncoming, buildItems, classify, defaultSelection, markItem, nextPending, parseAmount, reconcileChanged } from './shoppingQueueState'
 import type { QueueItem, ShoppingQueue } from './shoppingQueueState'
+import { CollapsibleSection } from './components/ui'
 
 type Props = {
   queue: ShoppingQueue
@@ -259,15 +260,24 @@ export default function ShoppingQueueView({ queue, update, checkpoint, storage, 
             <button type="button" onClick={refreshAll}>Refresh shortages</button>
           </div>
         </section>
-        {classified.manual.length > 0 && <section className="panel recipe-fields" aria-labelledby="queue-manual">
-          <h2 id="queue-manual">Needs manual review</h2>
+        {classified.manual.length > 0 && <CollapsibleSection
+          id="queue.manual"
+          headingId="queue-manual"
+          title="Needs manual review"
+          icon="alert"
+          count={classified.manual.length}
+          defaultExpanded={true}
+          persist={false}
+          className="recipe-fields"
+          collapsedSummary={`${classified.manual.length} ${classified.manual.length === 1 ? 'item' : 'items'} requiring manual review`}
+        >
           <p>These ingredients are never queued automatically. Check them in Grocy, or use the individual grocery form.</p>
           <ul className="queue-candidates">{classified.manual.map(row => <li key={row.key}>
             <strong>{row.name}</strong><p>{row.reason}</p>
             {row.productId !== null && <button type="button" disabled={uncertain} onClick={() => onIndividual({ id: row.productId!, name: row.name,
               unit_id: row.unitId, unit_name: row.unitName })}>Open {row.name} in groceries</button>}
           </li>)}</ul>
-        </section>}
+        </CollapsibleSection>}
         {classified.enough > 0 && <p>{classified.enough} {classified.enough === 1 ? 'ingredient has' : 'ingredients have'} enough in stock.</p>}
       </> : <>
         <section className="panel recipe-fields" aria-label="Queue destination">

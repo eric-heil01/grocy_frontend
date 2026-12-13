@@ -20,7 +20,11 @@ test('plans a week of dinners with notes only, shows them on the dashboard, edit
   const dates = await page.locator('.meal-day time').evaluateAll(nodes => nodes.map(node => node.getAttribute('datetime')!))
   const week = ['Taco Bell', 'Dinner at Amilias', 'Leftovers', 'Pizza night', 'Dinner with family', 'Eating out', 'Soup night']
   for (const [index, text] of week.entries()) {
-    await button(page, 'Add dinner').nth(index).click()
+    const dayCard = page.locator('.meal-day').nth(index)
+    if (index > 0) {
+      await dayCard.locator('.ui-collapsible-trigger').click()
+    }
+    await dayCard.getByRole('button', { name: 'Add dinner', exact: true }).click()
     await expect(form(page).getByLabel('Dinner date')).toBeFocused()
     await button(page, 'Enter a dinner note').click()
     await expect(form(page).getByLabel('Servings')).toHaveCount(0)
@@ -116,7 +120,9 @@ test('blank or markup notes are rejected locally and nothing is written', async 
 
 test('an unfinished dinner note survives navigation and reload', async ({ page }) => {
   await open(page)
-  await button(page, 'Add dinner').nth(2).click()
+  const thirdDay = page.locator('.meal-day').nth(2)
+  await thirdDay.locator('.ui-collapsible-trigger').click()
+  await thirdDay.getByRole('button', { name: 'Add dinner', exact: true }).click()
   await button(page, 'Enter a dinner note').click()
   await form(page).getByLabel('Dinner note').fill('Dinner with fam')
   await navigation(page).getByRole('link', { name: 'Shopping', exact: true }).click()

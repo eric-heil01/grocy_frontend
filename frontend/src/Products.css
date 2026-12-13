@@ -42,21 +42,8 @@
   margin: 4px 0 14px;
 }
 
-.product-page details {
+.product-page .product-more-options {
   margin-top: 16px;
-  padding: 14px 16px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-md);
-}
-
-.product-page summary {
-  cursor: pointer;
-  font-size: 0.9rem;
-  font-weight: 700;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
 }
 
 .duplicate-products {
@@ -285,8 +272,9 @@
 
 .product-saved-lists {
   margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border-soft);
+}
+
+.product-saved-lists .ui-collapsible-content {
   display: grid;
   gap: 10px;
 }
@@ -297,11 +285,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.product-saved-lists h3 {
-  margin: 0;
-  font-size: 0.95rem;
 }
 
 .product-saved-list-members {

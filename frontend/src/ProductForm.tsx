@@ -6,6 +6,7 @@ import useUnsavedChanges from './useUnsavedChanges'
 import { asString, clearSessionDraft, useSessionDraft } from './sessionDraft'
 import MeasurementManager from './MeasurementManager'
 import type { MeasurementUnit } from './measurementCatalog'
+import { CollapsibleSection } from './components/ui'
 
 export default function ProductForm({
   product,
@@ -211,8 +212,16 @@ export default function ProductForm({
           </p>
         )}
 
-        <details>
-          <summary>More options</summary>
+        <CollapsibleSection
+          id="products.form.options"
+          title="More options"
+          headingLevel={3}
+          variant="subtle"
+          className="product-more-options"
+          persist={false}
+          defaultExpanded={false}
+          collapsedSummary={`Low-supply reminder: ${minimum || '0'} · Best-before: ${Number(days) === -1 ? 'Never overdue' : `${days || '0'} days`}`}
+        >
           <label>
             <span className="mono-meta">Remind me when below</span>
             <input
@@ -257,7 +266,7 @@ export default function ProductForm({
             For future additions only. Zero suggests the day it is added. Existing dates stay unchanged. Always follow
             the date on the package.
           </p>
-        </details>
+        </CollapsibleSection>
 
         {product && (
           <p className="product-help">

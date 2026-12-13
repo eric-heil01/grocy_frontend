@@ -50,7 +50,9 @@ test('recipe selection, date and servings survive the round trip; each save adds
 test('conflicting suggestions preserve the draft until an explicit choice', async ({ page }) => {
   await page.goto('/#meals')
   await button(page, 'Next week').click()
-  await button(page, 'Add dinner').nth(3).click()
+  const fourthDay = page.locator('.meal-day').nth(3)
+  await fourthDay.locator('.ui-collapsible-trigger').click()
+  await fourthDay.getByRole('button', { name: 'Add dinner', exact: true }).click()
   const day = await form(page).getByLabel('Dinner date').inputValue()
   await form(page).getByLabel('Find a recipe').fill('half typed')
   await form(page).getByLabel('Servings').fill('7')

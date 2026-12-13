@@ -433,6 +433,10 @@ main {
   align-items: stretch;
 }
 
+.dashboard > .ui-collapsible.is-collapsed {
+  align-self: start;
+}
+
 .col-7 {
   grid-column: span 7;
 }

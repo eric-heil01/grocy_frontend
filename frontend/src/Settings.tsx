@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { CollapsibleSection } from './components/ui'
 import MeasurementManager from './MeasurementManager'
 import SavedListManager from './SavedListManager'
 import { getSavedLists } from './savedListsApi'
@@ -48,12 +49,13 @@ export default function Settings({
   const [savedListsUnavailable, setSavedListsUnavailable] = useState(false)
   const [savedListsReload, setSavedListsReload] = useState(0)
   const [selectedAddListId, setSelectedAddListId] = useState('')
-  const savedListsSectionRef = useRef<HTMLElement>(null)
+  const savedListsSectionRef = useRef<HTMLDivElement>(null)
   const savedListsReqSeq = useRef(0)
   const {
     preferences,
     effectiveTheme,
     effectiveAppearance,
+    setSectionExpanded,
     updatePreferences,
     moveDashboardSection,
     toggleDashboardSection,
@@ -121,6 +123,15 @@ export default function Settings({
     : preferences.theme === 'custom'
   const activeThemeLabel =
     effectiveTheme === 'custom' ? 'Custom theme' : getTheme(effectiveTheme).name
+  const densityLabel = densities.find(option => option.value === preferences.density)?.label ?? 'Comfortable'
+  const textSizeLabel = textSizes.find(option => option.value === preferences.textSize)?.label ?? 'Standard'
+  const visibleSectionCount = preferences.dashboardSections.filter(section => section.visible).length
+  const appearanceSummary = `${isAutoMode ? `Auto (${activeThemeLabel})` : activeThemeLabel} · ${densityLabel} · ${textSizeLabel} text`
+  const householdSummary = `${preferences.householdName} · ${visibleSectionCount} of ${preferences.dashboardSections.length} Home sections shown`
+  const savedListsSummary =
+    savedLists !== null
+      ? `${savedLists.length} saved ${savedLists.length === 1 ? 'list' : 'lists'} · JSON export & import`
+      : 'Shared food collections & JSON backups'
 
   function updateCustomColor(field: 'accent' | 'background' | 'surface', value: string) {
     const nextCustom = { ...preferences.customTheme, [field]: value }
@@ -154,14 +165,22 @@ export default function Settings({
       </div>
 
       <div className="settings-stack">
-        <section className="panel" aria-labelledby="settings-theme-heading">
-          <div className="panel-bar featured">
-            <h2 id="settings-theme-heading">Appearance</h2>
-            <span>
-              {isAutoMode ? `Auto · ${effectiveAppearance === 'dark' ? 'Dark' : 'Light'}` : effectiveAppearance === 'dark' ? 'Dark' : 'Light'}
-            </span>
-          </div>
-          <div className="panel-body">
+        <CollapsibleSection
+          id="settings.appearance"
+          headingId="settings-theme-heading"
+          title="Appearance"
+          icon="palette"
+          tone="featured"
+          defaultExpanded={false}
+          collapsedSummary={appearanceSummary}
+          status={
+            isAutoMode
+              ? `Auto · ${effectiveAppearance === 'dark' ? 'Dark' : 'Light'}`
+              : effectiveAppearance === 'dark'
+                ? 'Dark'
+                : 'Light'
+          }
+        >
             <div className="pref-group appearance-mode-group">
               <span className="mono-meta" id="appearance-mode-label">
                 Theme mode
@@ -456,15 +475,18 @@ export default function Settings({
                 </select>
               </label>
             </div>
-          </div>
-        </section>
+        </CollapsibleSection>
 
-        <section className="panel" aria-labelledby="settings-household-heading">
-          <div className="panel-bar">
-            <h2 id="settings-household-heading">Household preferences</h2>
-            <span>This device</span>
-          </div>
-          <div className="panel-body">
+        <CollapsibleSection
+          id="settings.household"
+          headingId="settings-household-heading"
+          title="Household preferences"
+          icon="home"
+          defaultExpanded={false}
+          forceExpanded={overSavedListLimit}
+          collapsedSummary={householdSummary}
+          status="This device"
+        >
             <label className="pref-group household-name-field">
               <span className="mono-meta">Household display name</span>
               <input
@@ -651,6 +673,7 @@ export default function Settings({
                     type="button"
                     className="btn-sm"
                     onClick={() => {
+                      setSectionExpanded('settings.saved-lists', true)
                       setShowSavedLists(true)
                       requestAnimationFrame(() =>
                         savedListsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
@@ -715,65 +738,81 @@ export default function Settings({
               landing screen, household name, and dashboard layout (including saved-list sections and display modes)
               are stored locally in this browser.
             </aside>
-          </div>
-        </section>
-        <section className="panel" aria-labelledby="settings-measurements-heading">
-          <div className="panel-bar">
-            <h2 id="settings-measurements-heading">Pantry preferences &amp; measurements</h2>
-            <span>Shared household</span>
-          </div>
-          <div className="panel-body">
-            <p className="muted saved-lists-intro">
-              Manage your household food catalog and shared measurement units used across shopping, pantry, and recipes.
-            </p>
-            <div className="settings-inline-actions">
-              <a className="panel-cta" href="#products">
-                Open food catalog →
-              </a>
-              <button type="button" className="btn-sm" aria-expanded={showMeasurements}
-                onClick={() => setShowMeasurements(open => !open)}>Manage measurements</button>
-            </div>
-            {showMeasurements && <MeasurementManager />}
-          </div>
-        </section>
-        <section ref={savedListsSectionRef} className="panel" aria-labelledby="settings-saved-lists-heading">
-          <div className="panel-bar">
-            <h2 id="settings-saved-lists-heading">Saved lists &amp; backups</h2>
-            <span>Shared household</span>
-          </div>
-          <div className="panel-body">
-            <p className="muted saved-lists-intro">
-              Saved lists are reusable food collections shared across your household, with reviewed JSON export and import. They are separate from shopping lists and device appearance settings.
-            </p>
+        </CollapsibleSection>
+
+        <CollapsibleSection
+          id="settings.pantry"
+          headingId="settings-measurements-heading"
+          title="Pantry preferences & measurements"
+          icon="pantry"
+          defaultExpanded={false}
+          collapsedSummary="Food catalog & shared measurement units"
+          status="Shared household"
+        >
+          <p className="muted saved-lists-intro">
+            Manage your household food catalog and shared measurement units used across shopping, pantry, and recipes.
+          </p>
+          <div className="settings-inline-actions">
+            <a className="panel-cta" href="#products">
+              Open food catalog →
+            </a>
             <button
               type="button"
               className="btn-sm"
-              aria-expanded={showSavedLists}
-              onClick={() => setShowSavedLists(open => !open)}
+              aria-expanded={showMeasurements}
+              onClick={() => setShowMeasurements(open => !open)}
             >
-              Manage saved lists
+              Manage measurements
             </button>
-            {showSavedLists && (
-              <SavedListManager
-                productRevision={productRevision}
-                savedListRevision={savedListRevision}
-                onProductCreated={onProductCreated}
-                onSavedListsChanged={onSavedListsChanged}
-              />
-            )}
           </div>
-        </section>
-        <section className="panel" aria-labelledby="settings-about-heading">
-          <div className="panel-bar">
-            <h2 id="settings-about-heading">About Pantrybox</h2>
-            <span>Household companion</span>
-          </div>
-          <div className="panel-body">
-            <p className="muted">
-              Pantrybox connects to your household Grocy server for shopping lists, pantry stock, meal plans, and recipes. Appearance themes, custom colors, text size, spacing, and Home layout are saved only on this device and never modify Grocy records or TRMNL displays.
-            </p>
-          </div>
-        </section>
+          {showMeasurements && <MeasurementManager />}
+        </CollapsibleSection>
+
+        <CollapsibleSection
+          id="settings.saved-lists"
+          sectionRef={savedListsSectionRef}
+          headingId="settings-saved-lists-heading"
+          title="Saved lists & backups"
+          icon="list"
+          defaultExpanded={false}
+          collapsedSummary={savedListsSummary}
+          count={savedLists !== null ? savedLists.length : undefined}
+          status="Shared household"
+        >
+          <p className="muted saved-lists-intro">
+            Saved lists are reusable food collections shared across your household, with reviewed JSON export and import. They are separate from shopping lists and device appearance settings.
+          </p>
+          <button
+            type="button"
+            className="btn-sm"
+            aria-expanded={showSavedLists}
+            onClick={() => setShowSavedLists(open => !open)}
+          >
+            Manage saved lists
+          </button>
+          {showSavedLists && (
+            <SavedListManager
+              productRevision={productRevision}
+              savedListRevision={savedListRevision}
+              onProductCreated={onProductCreated}
+              onSavedListsChanged={onSavedListsChanged}
+            />
+          )}
+        </CollapsibleSection>
+
+        <CollapsibleSection
+          id="settings.about"
+          headingId="settings-about-heading"
+          title="About Pantrybox"
+          icon="info"
+          defaultExpanded={false}
+          collapsedSummary="Grocy connection & local device privacy"
+          status="Household companion"
+        >
+          <p className="muted">
+            Pantrybox connects to your household Grocy server for shopping lists, pantry stock, meal plans, and recipes. Appearance themes, custom colors, text size, spacing, and Home layout are saved only on this device and never modify Grocy records or TRMNL displays.
+          </p>
+        </CollapsibleSection>
       </div>
 
       <footer>Pantrybox · Powered by Grocy</footer>

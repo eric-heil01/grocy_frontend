@@ -62,6 +62,7 @@ test('saved dinner supplies its servings and survives groceries and refresh', as
   await page.getByLabel('Item name / note').fill('Sponges')
   await page.goto('/#meals')
   await page.getByRole('button', { name: 'Next week' }).click()
+  await page.locator('.meal-day').first().locator('.ui-collapsible-trigger').click()
   const dinner = page.locator('.planned-meal').filter({ hasText: '8 servings' })
   await dinner.getByRole('button', { name: 'Check ingredients' }).click()
   await expect(page.getByLabel('Servings to check')).toHaveValue('8')

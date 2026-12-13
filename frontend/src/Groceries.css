@@ -192,28 +192,17 @@
   color: var(--ink-muted);
 }
 
+.shopping-groups {
+  display: grid;
+  gap: 12px;
+}
+
+.shopping-group-body {
+  padding: 4px 12px 8px;
+}
+
 .completed-section {
-  margin-top: 18px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-soft);
-}
-
-.completed-toggle {
-  width: 100%;
-  justify-content: flex-start;
-  min-height: 48px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-md);
-  background: var(--bg-subtle);
-  color: var(--ink);
-  font-weight: 700;
-  flex-wrap: wrap;
-}
-
-.completed-toggle small {
-  margin-left: auto;
-  font-weight: 500;
+  margin-top: 4px;
 }
 
 .putaway-strip {
