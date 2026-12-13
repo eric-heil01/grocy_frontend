@@ -1,3 +1,5 @@
+import type { StockStatus } from './stockStatus'
+
 export type SavedListProductStatus = 'active' | 'inactive' | 'missing' | 'unavailable'
 
 export interface SavedListSummary {
@@ -21,10 +23,15 @@ export interface SavedListProduct {
   location_id: number | null
   location_name: string | null
   active: boolean | null
+  current_stock?: number | null
+  min_stock_amount?: number | null
+  stock_status?: StockStatus | null
+  needs_attention?: boolean | null
 }
 
 export interface SavedListDetail extends SavedListSummary {
   grocy_available: boolean
+  stock_available?: boolean | null
   items: SavedListProduct[]
 }
 
@@ -58,6 +65,18 @@ export class SavedListError extends Error {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const VALID_STATUSES: SavedListProductStatus[] = ['active', 'inactive', 'missing', 'unavailable']
+const VALID_STOCK_STATUSES: StockStatus[] = [
+  'in_stock',
+  'running_low',
+  'out_of_stock',
+  'unavailable',
+  'inactive',
+  'missing',
+]
+
+function isOptionalNullableNonNegativeNumber(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0)
+}
 
 export function isUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_RE.test(value)
@@ -110,7 +129,15 @@ function isSavedListProduct(value: unknown): value is SavedListProduct {
     isNullableString(record.unit_name) &&
     isNullablePositiveSafeInt(record.location_id) &&
     isNullableString(record.location_name) &&
-    (record.active === null || typeof record.active === 'boolean')
+    (record.active === null || typeof record.active === 'boolean') &&
+    isOptionalNullableNonNegativeNumber(record.current_stock) &&
+    isOptionalNullableNonNegativeNumber(record.min_stock_amount) &&
+    (record.stock_status === undefined ||
+      record.stock_status === null ||
+      (typeof record.stock_status === 'string' && VALID_STOCK_STATUSES.includes(record.stock_status as StockStatus))) &&
+    (record.needs_attention === undefined ||
+      record.needs_attention === null ||
+      typeof record.needs_attention === 'boolean')
   )
 }
 
@@ -119,6 +146,9 @@ function isSavedListDetail(value: unknown): value is SavedListDetail {
   const record = value as unknown as Record<string, unknown>
   return (
     typeof record.grocy_available === 'boolean' &&
+    (record.stock_available === undefined ||
+      record.stock_available === null ||
+      typeof record.stock_available === 'boolean') &&
     Array.isArray(record.items) &&
     record.items.every(isSavedListProduct) &&
     record.items.length === value.item_count
@@ -271,9 +301,14 @@ export function createSavedList(name: string): Promise<SavedListSummary> {
   )
 }
 
-export function getSavedListDetail(listId: string, signal?: AbortSignal): Promise<SavedListDetail> {
+export function getSavedListDetail(
+  listId: string,
+  signal?: AbortSignal,
+  options?: { includeStock?: boolean },
+): Promise<SavedListDetail> {
   assertValidListId(listId)
-  return sendRequest(`/${encodeURIComponent(listId)}`, { signal }, false, isSavedListDetail)
+  const suffix = options?.includeStock ? '?include_stock=true' : ''
+  return sendRequest(`/${encodeURIComponent(listId)}${suffix}`, { signal }, false, isSavedListDetail)
 }
 
 export function renameSavedList(

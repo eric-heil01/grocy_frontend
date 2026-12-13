@@ -360,6 +360,7 @@ function AppShell() {
   const [creating, setCreating] = useState(false)
   const [productRevision, setProductRevision] = useState(0)
   const [recipeRevision, setRecipeRevision] = useState(0)
+  const [savedListRevision, setSavedListRevision] = useState(0)
   const [inventoryHandoff, setInventoryHandoff] = useState<InventoryHandoff | null>(null)
   // The cooking ingredient sent to Inventory regains focus when its session is reopened.
   const [cookingFocus, setCookingFocus] = useState<{ route: string; productId: number; returned: boolean } | null>(null)
@@ -554,6 +555,7 @@ function AppShell() {
         <div className="screen" hidden={page !== '#inventory'}>
           <Inventory
             productRevision={productRevision}
+            savedListRevision={savedListRevision}
             onProductCreated={() => setProductRevision(n => n + 1)}
             prefill={inventoryHandoff}
             onPrefillHandled={() => setInventoryHandoff(null)}
@@ -663,6 +665,8 @@ function AppShell() {
         <div className="screen" hidden={page !== '#products'}>
           <Products
             revision={productRevision}
+            savedListRevision={savedListRevision}
+            onSavedListsChanged={() => setSavedListRevision(n => n + 1)}
             onSaved={() => setProductRevision(n => n + 1)}
             onInventoryAction={(product, action) => handleInventoryAction(product, action, '#products')}
             onAddProduct={() => {
@@ -676,7 +680,9 @@ function AppShell() {
         <div className="screen" hidden={page !== '#settings'}>
           <Settings
             productRevision={productRevision}
+            savedListRevision={savedListRevision}
             onProductCreated={() => setProductRevision(n => n + 1)}
+            onSavedListsChanged={() => setSavedListRevision(n => n + 1)}
           />
         </div>
       )}

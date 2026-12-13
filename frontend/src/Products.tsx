@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ProductForm from './ProductForm'
+import ProductSavedLists from './ProductSavedLists'
 import PurchaseMeasurementSetup from './PurchaseMeasurementSetup'
 import { key } from './productNames'
 import { createProduct, editProduct, getProductCatalog, getProductDetails, getProductSetup, ProductRequestError } from './api'
 import type { NewProduct, ProductDetails, ProductFields, ProductSetup } from './api'
 import { getProductMeasurements } from './measurementConversions'
 import type { MeasurementOption } from './measurementConversions'
+import { getSavedLists } from './savedListsApi'
+import type { SavedListSummary } from './savedListsApi'
 import './Products.css'
 import { clearSessionDraft, saveSessionDraftNow, useSessionDraft } from './sessionDraft'
 
@@ -24,6 +27,8 @@ export default function Products({
   onAddProduct,
   onInventoryAction,
   revision = 0,
+  savedListRevision = 0,
+  onSavedListsChanged,
 }: {
   embedded?: boolean
   initialName?: string
@@ -35,10 +40,16 @@ export default function Products({
   onAddProduct?: () => void
   onInventoryAction?: (product: ProductDetails, action: 'add' | 'consume') => void
   revision?: number
+  savedListRevision?: number
+  onSavedListsChanged?: () => void
 }) {
   const [catalog, setCatalog] = useState<ProductDetails[]>([])
   const [setup, setSetup] = useState<ProductSetup | null>(null)
   const [query, setQuery] = useState('')
+  const [savedLists, setSavedLists] = useState<SavedListSummary[] | null>(null)
+  const [savedListsUnavailable, setSavedListsUnavailable] = useState(false)
+  const [selectedListId, setSelectedListId] = useState('')
+  const [savedListNotice, setSavedListNotice] = useState('')
   const [detail, setDetail] = useState<ProductDetails | null>(null)
   const [editor, setEditor] = useSessionDraft<ProductDetails | 'new' | null>(
     embedded ? `products.inline.${contextKey}` : 'products.editor', embedded ? 'new' : null,
@@ -69,6 +80,35 @@ export default function Products({
   }, [confirmed])
   const pending = useRef(false)
   const active = useRef(true)
+
+  const refreshSavedLists = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
+    if (embedded) return true
+    try {
+      const next = await getSavedLists(signal)
+      if (signal?.aborted || !active.current) return true
+      setSavedLists(next)
+      setSavedListsUnavailable(false)
+      setSelectedListId(previous => {
+        if (previous && !next.some(item => item.id === previous)) {
+          setSavedListNotice('That saved list was removed. Showing all products.')
+          return ''
+        }
+        return previous
+      })
+      return true
+    } catch {
+      if (signal?.aborted || !active.current) return false
+      setSavedListsUnavailable(true)
+      return false
+    }
+  }, [embedded])
+
+  useEffect(() => {
+    if (embedded) return
+    const controller = new AbortController()
+    void refreshSavedLists(controller.signal)
+    return () => controller.abort()
+  }, [embedded, savedListRevision, refreshSavedLists])
 
   useEffect(() => {
     if (
@@ -122,6 +162,7 @@ export default function Products({
         setConfirmed(null)
         setSettingPurchase(false)
         if (!keepEditor) setEditor(null)
+        if (!embedded) void refreshSavedLists()
       }
     } catch {
       if (active.current) {
@@ -132,7 +173,7 @@ export default function Products({
       pending.current = false
       if (active.current) setBusy(false)
     }
-  }, [setEditor, setLocked])
+  }, [setEditor, setLocked, embedded, refreshSavedLists])
 
   useEffect(() => {
     active.current = true
@@ -222,9 +263,14 @@ export default function Products({
   }
 
   const disabled = busy || locked
+  const activeSavedList =
+    !embedded && selectedListId ? savedLists?.find(list => list.id === selectedListId) ?? null : null
   // Sort active products ahead of inactive ones while keeping alphabetical order inside each group
   const filtered = catalog
-    .filter(p => key(p.name).includes(key(query)))
+    .filter(p => {
+      if (activeSavedList && !activeSavedList.product_ids.includes(p.id)) return false
+      return key(p.name).includes(key(query))
+    })
     .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name))
 
   const content = (
@@ -448,6 +494,16 @@ export default function Products({
                 )}
               </div>
             )}
+            {!embedded && !settingPurchase && (
+              <ProductSavedLists
+                product={detail}
+                savedLists={savedLists}
+                savedListsUnavailable={savedListsUnavailable}
+                disabled={disabled}
+                onRefresh={() => refreshSavedLists()}
+                onChanged={() => onSavedListsChanged?.()}
+              />
+            )}
           </div>
         </section>
       )}
@@ -459,16 +515,64 @@ export default function Products({
             <span>{filtered.length} SHOWN</span>
           </div>
           <div className="panel-body">
-            <label className="catalog-search">
-              <span className="mono-meta">Search products</span>
-              <input
-                type="search"
-                value={query}
-                maxLength={200}
-                placeholder="Search milk, tea, pasta..."
-                onChange={e => setQuery(e.target.value)}
-              />
-            </label>
+            <div className="catalog-filters">
+              <label className="catalog-search">
+                <span className="mono-meta">Search products</span>
+                <input
+                  type="search"
+                  value={query}
+                  maxLength={200}
+                  placeholder="Search milk, tea, pasta..."
+                  onChange={e => setQuery(e.target.value)}
+                />
+              </label>
+              {savedLists && (savedLists.length > 0 || selectedListId) && (
+                <label className="catalog-filter">
+                  <span className="mono-meta">Filter by saved list</span>
+                  <select
+                    value={selectedListId}
+                    onChange={event => {
+                      setSelectedListId(event.target.value)
+                      setSavedListNotice('')
+                    }}
+                  >
+                    <option value="">All products</option>
+                    {savedLists.map(list => (
+                      <option key={list.id} value={list.id}>
+                        {list.name} ({list.item_count})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            {savedListsUnavailable && (
+              <p className="muted catalog-filter-note" role="status">
+                Saved-list filtering is currently unavailable. Showing all products.
+              </p>
+            )}
+            {savedListNotice && (
+              <p className="message" role="status">
+                {savedListNotice}
+              </p>
+            )}
+            {activeSavedList && (
+              <div className="active-list-bar" role="status" aria-label="Active saved-list filter">
+                <span>
+                  Saved list: <strong>{activeSavedList.name}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => {
+                    setSelectedListId('')
+                    setSavedListNotice('')
+                  }}
+                >
+                  Show all products
+                </button>
+              </div>
+            )}
             <ul className="catalog-list">
               {filtered.map(p => (
                 <li key={p.id}>
@@ -487,11 +591,35 @@ export default function Products({
             </ul>
             {!busy && !locked && filtered.length === 0 && (
               <div className="catalog-empty">
-                <p className="muted">No products found. Choose Add product to save a new one.</p>
-                {onAddProduct && (
-                  <button type="button" className="btn-sm primary" onClick={onAddProduct}>
-                    + Add product
-                  </button>
+                {activeSavedList ? (
+                  <>
+                    <p className="muted">
+                      {activeSavedList.item_count === 0
+                        ? `No products are in "${activeSavedList.name}" yet.`
+                        : query.trim()
+                          ? `No products in "${activeSavedList.name}" match "${query.trim()}".`
+                          : `No products from "${activeSavedList.name}" are currently in the catalog.`}
+                    </p>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      onClick={() => {
+                        setSelectedListId('')
+                        setSavedListNotice('')
+                      }}
+                    >
+                      Show all products
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="muted">No products found. Choose Add product to save a new one.</p>
+                    {onAddProduct && (
+                      <button type="button" className="btn-sm primary" onClick={onAddProduct}>
+                        + Add product
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             )}

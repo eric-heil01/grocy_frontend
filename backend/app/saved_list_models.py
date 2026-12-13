@@ -9,6 +9,7 @@ ListName = Annotated[str, Field(min_length=1, max_length=100)]
 ProductId = Annotated[int, Field(gt=0, le=MAX_SAFE_INT, strict=True)]
 Revision = Annotated[int, Field(gt=0, le=MAX_SAFE_INT, strict=True)]
 ProductStatus = Literal["active", "inactive", "missing", "unavailable"]
+StockStatus = Literal["in_stock", "running_low", "out_of_stock", "unavailable", "inactive", "missing"]
 
 
 def normalize_list_name(value: str) -> str:
@@ -83,10 +84,15 @@ class SavedListProduct(BaseModel):
     location_id: int | None = None
     location_name: str | None = None
     active: bool | None = None
+    current_stock: float | None = None
+    min_stock_amount: float | None = None
+    stock_status: StockStatus | None = None
+    needs_attention: bool | None = None
 
 
 class SavedListDetail(SavedListSummary):
     grocy_available: bool
+    stock_available: bool | None = None
     items: list[SavedListProduct]
 
 

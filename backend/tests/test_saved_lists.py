@@ -20,6 +20,8 @@ from app.database import (
 )
 from app.main import create_app
 from app.saved_lists import SavedListStore
+from app.stock_status import classify_stock_status
+from decimal import Decimal
 from mock_grocy import MockGrocy
 
 
@@ -472,4 +474,113 @@ class SavedListTests(unittest.TestCase):
         self.assertIsNone(milk["unit_name"])
         self.assertIsNone(milk["location_id"])
         self.assertIsNone(milk["location_name"])
+        self.assert_no_grocy_writes()
+
+    def test_stock_status_classification_rules(self):
+        cases = [
+            ("active", Decimal("0"), Decimal("0"), None, ("out_of_stock", True)),
+            ("active", Decimal("0"), Decimal("5"), None, ("out_of_stock", True)),
+            ("active", Decimal("2"), Decimal("5"), None, ("running_low", True)),
+            ("active", Decimal("5"), Decimal("5"), None, ("in_stock", False)),
+            ("active", Decimal("10"), Decimal("5"), None, ("in_stock", False)),
+            ("active", None, Decimal("5"), None, ("unavailable", None)),
+            ("active", Decimal("5"), None, None, ("unavailable", None)),
+            ("inactive", Decimal("3"), Decimal("0"), None, ("inactive", None)),
+            ("missing", None, None, None, ("missing", None)),
+            ("unavailable", None, None, None, ("unavailable", None)),
+        ]
+        for prod_status, stock, minimum, hint, expected in cases:
+            with self.subTest(prod_status=prod_status, stock=stock, minimum=minimum):
+                self.assertEqual(
+                    classify_stock_status(
+                        product_status=prod_status,
+                        current_stock=stock,
+                        min_stock_amount=minimum,
+                        running_low_hint=hint,
+                    ),
+                    expected,
+                )
+
+    def test_include_stock_hydration_out_of_stock_low_linked_and_unavailable(self):
+        created = self.create_list("Kitchen check")
+        list_id = created["id"]
+        # Add Milk (10: 3 bottles in stock) and Tea (11: 0 bottles, min 0).
+        self.assertEqual(
+            self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 10}).status_code,
+            201,
+        )
+        self.assertEqual(
+            self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 11}).status_code,
+            201,
+        )
+        # Insert an inactive product (12) and missing product (999) directly to test all statuses.
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.execute(
+                "INSERT INTO saved_list_products (list_id, grocy_product_id, display_position, added_at) VALUES (?, ?, ?, ?)",
+                (list_id, 12, 2, "2026-01-01T00:00:00Z"),
+            )
+            conn.execute(
+                "INSERT INTO saved_list_products (list_id, grocy_product_id, display_position, added_at) VALUES (?, ?, ?, ?)",
+                (list_id, 999, 3, "2026-01-01T00:00:00Z"),
+            )
+            conn.commit()
+
+        # Milk min=3 -> in_stock (3 == 3); Tea min=0, stock=0 -> out_of_stock.
+        self.fixture.products[0]["min_stock_amount"] = "3"
+        res = self.client.get(f"/api/saved-lists/{list_id}", params={"include_stock": "true"})
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertTrue(body["stock_available"])
+        by_id = {item["grocy_product_id"]: item for item in body["items"]}
+        self.assertEqual((by_id[10]["current_stock"], by_id[10]["stock_status"], by_id[10]["needs_attention"]), (3.0, "in_stock", False))
+        self.assertEqual((by_id[11]["current_stock"], by_id[11]["stock_status"], by_id[11]["needs_attention"]), (0.0, "out_of_stock", True))
+        self.assertEqual((by_id[12]["stock_status"], by_id[12]["needs_attention"]), ("inactive", None))
+        self.assertEqual((by_id[999]["stock_status"], by_id[999]["needs_attention"]), ("missing", None))
+
+        # Raise Milk minimum to 5 -> running_low (3 < 5).
+        self.fixture.products[0]["min_stock_amount"] = "5"
+        low = self.client.get(f"/api/saved-lists/{list_id}", params={"include_stock": "true"}).json()
+        milk_low = next(item for item in low["items"] if item["grocy_product_id"] == 10)
+        self.assertEqual((milk_low["current_stock"], milk_low["stock_status"], milk_low["needs_attention"]), (3.0, "running_low", True))
+
+        # Failed stock endpoint never reports active items as zero stock.
+        def fail_stock(request):
+            if request.url.path.endswith("/objects/stock"):
+                return httpx.Response(500, text="SECRET stock failure")
+            return self.fixture(request)
+
+        self.app.state.grocy_transport = httpx.MockTransport(fail_stock)
+        unavail = self.client.get(f"/api/saved-lists/{list_id}", params={"include_stock": "true"})
+        self.assertEqual(unavail.status_code, 200)
+        unavail_body = unavail.json()
+        self.assertTrue(unavail_body["grocy_available"])
+        self.assertFalse(unavail_body["stock_available"])
+        u_by_id = {item["grocy_product_id"]: item for item in unavail_body["items"]}
+        self.assertEqual((u_by_id[10]["current_stock"], u_by_id[10]["stock_status"]), (None, "unavailable"))
+        self.assertEqual((u_by_id[11]["current_stock"], u_by_id[11]["stock_status"]), (None, "unavailable"))
+        self.assertEqual(u_by_id[12]["stock_status"], "inactive")
+        self.assertEqual(u_by_id[999]["stock_status"], "missing")
+
+        # Linked parent product with no_own_stock inherits same-unit child stock; cross-unit child without
+        # amount_aggregated degrades to unavailable rather than zero.
+        self.app.state.grocy_transport = httpx.MockTransport(self.fixture)
+        self.fixture.products.append({
+            "id": "13", "name": "Dairy parent", "qu_id_stock": "5", "qu_id_purchase": "5",
+            "location_id": "1", "min_stock_amount": "1", "default_best_before_days": "0",
+            "active": "1", "no_own_stock": 1, "enable_tare_weight_handling": 0, "due_type": 1,
+        })
+        self.fixture.products[0]["parent_product_id"] = "13"
+        self.assertEqual(
+            self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 13}).status_code,
+            201,
+        )
+        linked = self.client.get(f"/api/saved-lists/{list_id}", params={"include_stock": "true"}).json()
+        parent = next(item for item in linked["items"] if item["grocy_product_id"] == 13)
+        self.assertEqual((parent["current_stock"], parent["stock_status"]), (3.0, "in_stock"))
+
+        # Mismatched child unit without Grocy amount_aggregated -> unavailable, never 0.
+        self.fixture.products[0]["qu_id_stock"] = "6"
+        mismatched = self.client.get(f"/api/saved-lists/{list_id}", params={"include_stock": "true"}).json()
+        parent_unavail = next(item for item in mismatched["items"] if item["grocy_product_id"] == 13)
+        self.assertEqual((parent_unavail["current_stock"], parent_unavail["stock_status"]), (None, "unavailable"))
         self.assert_no_grocy_writes()

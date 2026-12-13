@@ -16,10 +16,14 @@ const SECTION_META: Record<DashboardSectionId, { title: string; description: str
 
 export default function Settings({
   productRevision = 0,
+  savedListRevision = 0,
   onProductCreated,
+  onSavedListsChanged,
 }: {
   productRevision?: number
+  savedListRevision?: number
   onProductCreated?: () => void
+  onSavedListsChanged?: () => void
 }) {
   const [showMeasurements, setShowMeasurements] = useState(false)
   const [showSavedLists, setShowSavedLists] = useState(false)
@@ -287,7 +291,9 @@ export default function Settings({
             {showSavedLists && (
               <SavedListManager
                 productRevision={productRevision}
+                savedListRevision={savedListRevision}
                 onProductCreated={onProductCreated}
+                onSavedListsChanged={onSavedListsChanged}
               />
             )}
           </div>

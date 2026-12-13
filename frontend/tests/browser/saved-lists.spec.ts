@@ -145,3 +145,47 @@ test('handles unavailable Grocy data, stale revisions, and preserves device-spec
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'graphite-copper')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
 })
+
+test('clears previous list details on failed load, locks writes on stale revision, and distinguishes unavailable from empty', async ({ page, request }) => {
+  // 1. Initial retrieval failure shows unavailable error + retry, never "No saved lists yet."
+  await page.route('**/api/saved-lists', route =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: { code: 'storage_unavailable' } }) }),
+  )
+  const manager = await openSavedLists(page)
+  await expect(manager).not.toContainText('No saved lists yet.')
+  await expect(manager.getByRole('button', { name: 'Retry loading lists', exact: true })).toBeVisible()
+  await page.unroute('**/api/saved-lists')
+
+  // Seed two lists and retry loading.
+  const listA = await (await request.post('/api/saved-lists', { data: { name: 'List Alpha' } })).json()
+  const listB = await (await request.post('/api/saved-lists', { data: { name: 'List Beta' } })).json()
+  await manager.getByRole('button', { name: 'Retry loading lists', exact: true }).click()
+  await manager.getByRole('list', { name: 'Saved lists', exact: true }).getByRole('button', { name: /List Alpha/ }).click()
+  const detail = manager.getByRole('region', { name: 'Saved list details', exact: true })
+  await expect(detail.getByRole('heading', { name: 'List Alpha', exact: true })).toBeVisible()
+
+  // 2. Switching to List Beta while its detail fetch fails clears List Alpha so it cannot be edited.
+  await page.route(`**/api/saved-lists/${listB.id}`, route =>
+    route.fulfill({ status: 500, contentType: 'text/plain', body: 'SECRET error' }),
+  )
+  await manager.getByRole('list', { name: 'Saved lists', exact: true }).getByRole('button', { name: /List Beta/ }).click()
+  await expect(detail).toHaveCount(0)
+  await expect(manager.getByRole('button', { name: 'Retry loading list', exact: true })).toBeVisible()
+  await page.unroute(`**/api/saved-lists/${listB.id}`)
+  await manager.getByRole('button', { name: 'Retry loading list', exact: true }).click()
+  await expect(detail.getByRole('heading', { name: 'List Beta', exact: true })).toBeVisible()
+
+  // 3. Stale revision disables writes for that list until Refresh saved lists succeeds.
+  expect(
+    (await request.patch(`/api/saved-lists/${listB.id}`, { data: { name: 'List Beta v2', expected_revision: 1 } })).ok(),
+  ).toBeTruthy()
+  await detail.getByLabel('Saved list name', { exact: true }).fill('Stale write attempt')
+  await detail.getByRole('button', { name: 'Rename list', exact: true }).click()
+  await expect(detail.getByRole('button', { name: 'Rename list', exact: true })).toBeDisabled()
+  await expect(detail.getByRole('button', { name: 'Delete saved list', exact: true })).toBeDisabled()
+
+  await manager.getByRole('button', { name: 'Refresh saved lists', exact: true }).click()
+  await expect(detail.getByRole('heading', { name: 'List Beta v2', exact: true })).toBeVisible()
+  await expect(detail.getByRole('button', { name: 'Delete saved list', exact: true })).toBeEnabled()
+  expect(listA.id).toBeTruthy()
+})

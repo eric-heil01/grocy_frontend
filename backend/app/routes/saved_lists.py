@@ -51,8 +51,12 @@ async def create_saved_list(entry: SavedListCreate, service: Service):
 
 
 @router.get("/{list_id}", response_model=SavedListDetail)
-async def get_saved_list(list_id: ListIdPath, service: Service):
-    return await service.detail(str(list_id))
+async def get_saved_list(
+    list_id: ListIdPath,
+    service: Service,
+    include_stock: Annotated[bool, Query()] = False,
+):
+    return await service.detail(str(list_id), include_stock=include_stock)
 
 
 @router.patch("/{list_id}", response_model=SavedListSummary)

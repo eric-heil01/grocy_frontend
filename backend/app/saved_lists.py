@@ -29,6 +29,12 @@ from app.saved_list_models import (
     SavedListSummary,
     normalize_list_name,
 )
+from app.stock_status import (
+    classify_stock_status,
+    parse_nonnegative_decimal,
+    resolve_product_stock_totals,
+    stock_enabled_in_config,
+)
 
 
 def fail(code: str, message: str, status: int) -> NoReturn:
@@ -536,11 +542,20 @@ class SavedListService:
         store = self._store()
         return await self._run_write(store.create, name)
 
-    async def detail(self, list_id: str) -> SavedListDetail:
+    async def detail(self, list_id: str, *, include_stock: bool = False) -> SavedListDetail:
         store = self._store()
         summary, memberships = await self._run_read(store.get_raw, list_id)
         if not memberships:
-            return SavedListDetail(**summary.model_dump(), grocy_available=True, items=[])
+            return SavedListDetail(
+                **summary.model_dump(),
+                grocy_available=True,
+                stock_available=True if include_stock else None,
+                items=[],
+            )
+
+        stock_available: bool | None = False if include_stock else None
+        stock_totals: dict[int, object] = {}
+        missing_ids: set[int] = set()
 
         try:
             async with self._grocy_client() as client:
@@ -549,24 +564,48 @@ class SavedListService:
                     client.get("objects/quantity_units"),
                     client.get("objects/locations"),
                 )
-            units = _safe_named_map(raw_units)
-            locations = _safe_named_map(raw_locations)
-            products_by_id: dict[int, dict] = {}
-            for product in rows(raw_products):
-                pid = _safe_positive_id(product.get("id"))
-                if pid is None or not isinstance(product.get("name"), str):
-                    raise ValueError("Invalid product record")
-                products_by_id[pid] = product
+                units = _safe_named_map(raw_units)
+                locations = _safe_named_map(raw_locations)
+                products_by_id: dict[int, dict] = {}
+                for product in rows(raw_products):
+                    pid = _safe_positive_id(product.get("id"))
+                    if pid is None or not isinstance(product.get("name"), str):
+                        raise ValueError("Invalid product record")
+                    products_by_id[pid] = product
+
+                if include_stock:
+                    try:
+                        raw_config, raw_stock, raw_entries, raw_volatile = await asyncio.gather(
+                            client.get("system/config"),
+                            client.get("stock"),
+                            client.get("objects/stock"),
+                            client.get("stock/volatile"),
+                        )
+                        if stock_enabled_in_config(raw_config):
+                            stock_totals, missing_ids = resolve_product_stock_totals(
+                                raw_stock,
+                                raw_entries,
+                                raw_volatile,
+                                products_by_id,
+                            )
+                            stock_available = True
+                        else:
+                            stock_available = False
+                    except (HTTPException, GrocyUnavailable, ValueError, TypeError, KeyError):
+                        stock_available = False
         except (HTTPException, GrocyUnavailable, ValueError, TypeError, KeyError):
             return SavedListDetail(
                 **summary.model_dump(),
                 grocy_available=False,
+                stock_available=False if include_stock else None,
                 items=[
                     SavedListProduct(
                         grocy_product_id=pid,
                         display_position=pos,
                         added_at=added_at,
                         status="unavailable",
+                        stock_status="unavailable" if include_stock else None,
+                        needs_attention=None,
                     )
                     for pid, pos, added_at in memberships
                 ],
@@ -582,6 +621,8 @@ class SavedListService:
                         display_position=pos,
                         added_at=added_at,
                         status="missing",
+                        stock_status="missing" if include_stock else None,
+                        needs_attention=None,
                     )
                 )
                 continue
@@ -594,26 +635,51 @@ class SavedListService:
                         display_position=pos,
                         added_at=added_at,
                         status="unavailable",
+                        stock_status="unavailable" if include_stock else None,
+                        needs_attention=None,
                     )
                 )
                 continue
             unit_id = _safe_positive_id(product.get("qu_id_stock"))
             location_id = _safe_positive_id(product.get("location_id"))
+            product_status = "active" if active else "inactive"
+            stock_fields: dict[str, object] = {}
+            if include_stock:
+                min_stock = parse_nonnegative_decimal(product.get("min_stock_amount", 0))
+                current_stock = stock_totals.get(pid) if stock_available else None
+                status_val, attention = classify_stock_status(
+                    product_status=product_status,
+                    current_stock=current_stock,
+                    min_stock_amount=min_stock,
+                    running_low_hint=(pid in missing_ids) if stock_available else None,
+                )
+                stock_fields = {
+                    "current_stock": float(current_stock) if current_stock is not None and active else None,
+                    "min_stock_amount": float(min_stock) if min_stock is not None else None,
+                    "stock_status": status_val,
+                    "needs_attention": attention,
+                }
             items.append(
                 SavedListProduct(
                     grocy_product_id=pid,
                     display_position=pos,
                     added_at=added_at,
-                    status="active" if active else "inactive",
+                    status=product_status,
                     name=product["name"],
                     unit_id=unit_id,
                     unit_name=units.get(unit_id) if unit_id is not None else None,
                     location_id=location_id,
                     location_name=locations.get(location_id) if location_id is not None else None,
                     active=active,
+                    **stock_fields,
                 )
             )
-        return SavedListDetail(**summary.model_dump(), grocy_available=True, items=items)
+        return SavedListDetail(
+            **summary.model_dump(),
+            grocy_available=True,
+            stock_available=stock_available,
+            items=items,
+        )
 
     async def rename(self, list_id: str, name: str, expected_revision: int) -> SavedListSummary:
         store = self._store()

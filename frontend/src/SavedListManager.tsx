@@ -33,25 +33,31 @@ function itemMeta(item: SavedListProduct): string {
 
 export default function SavedListManager({
   productRevision = 0,
+  savedListRevision = 0,
   onProductCreated,
+  onSavedListsChanged,
 }: {
   productRevision?: number
+  savedListRevision?: number
   onProductCreated?: () => void
+  onSavedListsChanged?: () => void
 }) {
   const [lists, setLists] = useState<SavedListSummary[] | null>(null)
+  const [listsError, setListsError] = useState('')
   const [selectedId, setSelectedId] = useSessionDraft<string | null>(
     'savedLists.selected',
     null,
     value => (isUuid(value) ? value : null),
   )
   const [detail, setDetail] = useState<SavedListDetail | null>(null)
+  const [detailError, setDetailError] = useState('')
   const [loadingLists, setLoadingLists] = useState(true)
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [busy, setBusy] = useState(false)
   const [productBusy, setProductBusy] = useState(false)
   const [storageUnavailable, setStorageUnavailable] = useState(false)
   const [locked, setLocked] = useState(() => readSessionDraft(RECOVERY_KEY) === true)
-  const [staleRevision, setStaleRevision] = useState(false)
+  const [staleListId, setStaleListId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
 
@@ -64,6 +70,9 @@ export default function SavedListManager({
   const pending = useRef(false)
   const active = useRef(true)
   const detailRef = useRef<SavedListDetail | null>(null)
+  const detailRequestSeq = useRef(0)
+  const listRequestSeq = useRef(0)
+  const seenRevision = useRef(savedListRevision)
   const addProductButton = useRef<HTMLButtonElement>(null)
   const detailHeading = useRef<HTMLHeadingElement>(null)
 
@@ -78,63 +87,118 @@ export default function SavedListManager({
     }
   }, [])
 
-  const loadListDetail = useCallback(async (listId: string, signal?: AbortSignal) => {
-    setLoadingDetail(true)
-    try {
-      const loaded = await getSavedListDetail(listId, signal)
-      if (signal?.aborted || !active.current) return loaded
-      detailRef.current = loaded
-      setDetail(loaded)
-      setRenameValue(loaded.name)
-      setConfirmingDelete(false)
-      setStorageUnavailable(false)
-      return loaded
-    } catch (failure) {
-      if (signal?.aborted || !active.current) return null
-      if (failure instanceof SavedListError && failure.code === 'not_found') {
+  const loadListDetail = useCallback(
+    async (listId: string, signal?: AbortSignal) => {
+      const requestId = ++detailRequestSeq.current
+      setLoadingDetail(true)
+      setDetailError('')
+      // Clear any previous list details immediately so another list cannot be edited while loading.
+      if (detailRef.current?.id !== listId) {
         detailRef.current = null
         setDetail(null)
-        setSelectedId(null)
+        setRenameValue('')
+        setConfirmingDelete(false)
       }
-      if (failure instanceof SavedListError && failure.code === 'storage_unavailable') {
-        setStorageUnavailable(true)
+      try {
+        const loaded = await getSavedListDetail(listId, signal)
+        if (signal?.aborted || !active.current || requestId !== detailRequestSeq.current) return null
+        detailRef.current = loaded
+        setDetail(loaded)
+        setRenameValue(loaded.name)
+        setConfirmingDelete(false)
+        setDetailError('')
+        setStorageUnavailable(false)
+        return loaded
+      } catch (failure) {
+        if (signal?.aborted || !active.current || requestId !== detailRequestSeq.current) return null
+        detailRef.current = null
+        setDetail(null)
+        setRenameValue('')
+        setConfirmingDelete(false)
+        if (failure instanceof SavedListError && failure.code === 'not_found') {
+          setSelectedId(null)
+          setError(failure.message)
+          return null
+        }
+        if (failure instanceof SavedListError && failure.code === 'storage_unavailable') {
+          setStorageUnavailable(true)
+        }
+        setDetailError(
+          failure instanceof SavedListError ? failure.message : 'Saved list details could not be loaded.',
+        )
+        return null
+      } finally {
+        if (!signal?.aborted && active.current && requestId === detailRequestSeq.current) {
+          setLoadingDetail(false)
+        }
       }
-      setError(failure instanceof SavedListError ? failure.message : 'Saved list details could not be loaded.')
-      return null
-    } finally {
-      if (!signal?.aborted && active.current) setLoadingDetail(false)
-    }
-  }, [setSelectedId])
+    },
+    [setSelectedId],
+  )
 
   useEffect(() => {
     const controller = new AbortController()
+    const requestId = ++listRequestSeq.current
     setLoadingLists(true)
+    setListsError('')
     getSavedLists(controller.signal)
       .then(result => {
-        if (controller.signal.aborted || !active.current) return
+        if (controller.signal.aborted || !active.current || requestId !== listRequestSeq.current) return
         setLists(result)
+        setListsError('')
         setStorageUnavailable(false)
         setSelectedId(previous => (previous && result.some(item => item.id === previous) ? previous : null))
       })
       .catch(failure => {
-        if (controller.signal.aborted || !active.current) return
+        if (controller.signal.aborted || !active.current || requestId !== listRequestSeq.current) return
         if (failure instanceof SavedListError && failure.code === 'storage_unavailable') {
           setStorageUnavailable(true)
         }
-        setError(failure instanceof SavedListError ? failure.message : 'Saved lists could not be loaded.')
+        setListsError(failure instanceof SavedListError ? failure.message : 'Saved lists could not be loaded.')
       })
       .finally(() => {
-        if (!controller.signal.aborted && active.current) setLoadingLists(false)
+        if (!controller.signal.aborted && active.current && requestId === listRequestSeq.current) {
+          setLoadingLists(false)
+        }
       })
     return () => controller.abort()
   }, [setSelectedId])
 
   useEffect(() => {
+    if (savedListRevision === seenRevision.current) return
+    seenRevision.current = savedListRevision
+    if (pending.current || locked) return
+    const controller = new AbortController()
+    const requestId = ++listRequestSeq.current
+    getSavedLists(controller.signal)
+      .then(result => {
+        if (controller.signal.aborted || !active.current || requestId !== listRequestSeq.current) return
+        setLists(result)
+        setListsError('')
+        setStorageUnavailable(false)
+        if (selectedId && result.some(item => item.id === selectedId)) {
+          void loadListDetail(selectedId, controller.signal)
+        } else if (selectedId) {
+          detailRef.current = null
+          setDetail(null)
+          setSelectedId(null)
+        }
+      })
+      .catch(() => {
+        // Keep current view if background sync fails; user can refresh explicitly.
+      })
+    return () => controller.abort()
+  }, [savedListRevision, locked, selectedId, loadListDetail, setSelectedId])
+
+  useEffect(() => {
     if (!selectedId) {
+      detailRequestSeq.current += 1
       detailRef.current = null
       setDetail(null)
+      setDetailError('')
       setRenameValue('')
       setConfirmingDelete(false)
+      setLoadingDetail(false)
       return
     }
     if (detailRef.current?.id === selectedId) return
@@ -146,29 +210,35 @@ export default function SavedListManager({
   async function refresh() {
     if (pending.current || productBusy) return
     pending.current = true
+    const listReq = ++listRequestSeq.current
+    const detailReq = ++detailRequestSeq.current
     setBusy(true)
     setError('')
+    setListsError('')
+    setDetailError('')
     setStatus('')
     try {
       const nextLists = await getSavedLists()
-      if (!active.current) return
+      if (!active.current || listReq !== listRequestSeq.current) return
       setLists(nextLists)
       setStorageUnavailable(false)
       let nextDetail: SavedListDetail | null = null
       let targetId = selectedId
       if (targetId && !nextLists.some(item => item.id === targetId)) {
         targetId = null
+        detailRef.current = null
         setSelectedId(null)
         setDetail(null)
       } else if (targetId) {
         nextDetail = await getSavedListDetail(targetId)
-        if (!active.current) return
+        if (!active.current || detailReq !== detailRequestSeq.current) return
+        detailRef.current = nextDetail
         setDetail(nextDetail)
         setRenameValue(nextDetail.name)
       }
       clearSessionDraft(RECOVERY_KEY)
       setLocked(false)
-      setStaleRevision(false)
+      setStaleListId(null)
       setConfirmingDelete(false)
       setStatus(
         targetId && nextDetail
@@ -177,14 +247,15 @@ export default function SavedListManager({
       )
     } catch (failure) {
       if (!active.current) return
+      const message =
+        failure instanceof SavedListError
+          ? failure.message
+          : 'Saved lists could not be refreshed. Try Refresh saved lists again.'
       if (failure instanceof SavedListError && failure.code === 'storage_unavailable') {
         setStorageUnavailable(true)
       }
-      setError(
-        failure instanceof SavedListError
-          ? failure.message
-          : 'Saved lists could not be refreshed. Try Refresh saved lists again.',
-      )
+      if (lists === null) setListsError(message)
+      setError(message)
     } finally {
       pending.current = false
       if (active.current) setBusy(false)
@@ -192,15 +263,16 @@ export default function SavedListManager({
   }
 
   async function runMutation<T>(
+    affectedListId: string | null,
     operation: () => Promise<T>,
     afterWrite: (result: T) => Promise<void>,
   ) {
     if (pending.current || busy || locked || productBusy) return
+    if (affectedListId && staleListId === affectedListId) return
     pending.current = true
     setBusy(true)
     setError('')
     setStatus('')
-    setStaleRevision(false)
     saveSessionDraftNow(RECOVERY_KEY, true)
     let saved = false
     try {
@@ -210,13 +282,20 @@ export default function SavedListManager({
       if (!active.current) return
       clearSessionDraft(RECOVERY_KEY)
       setLocked(false)
+      if (affectedListId && staleListId === affectedListId) setStaleListId(null)
+      if (onSavedListsChanged) {
+        seenRevision.current = savedListRevision + 1
+        onSavedListsChanged()
+      }
     } catch (failure) {
       if (!active.current) return
       const knownPreWrite = !saved && failure instanceof SavedListError && !failure.uncertain
       if (knownPreWrite) {
         clearSessionDraft(RECOVERY_KEY)
         setLocked(false)
-        if (failure.code === 'stale') setStaleRevision(true)
+        if (failure.code === 'stale' && affectedListId) {
+          setStaleListId(affectedListId)
+        }
         if (failure.code === 'storage_unavailable') setStorageUnavailable(true)
       } else {
         setLocked(true)
@@ -239,6 +318,7 @@ export default function SavedListManager({
     const trimmed = newName.trim()
     if (!trimmed) return
     void runMutation(
+      null,
       () => createSavedList(trimmed),
       async created => {
         const [nextLists, nextDetail] = await Promise.all([
@@ -247,9 +327,12 @@ export default function SavedListManager({
         ])
         if (!active.current) return
         setLists(nextLists)
+        setListsError('')
+        detailRequestSeq.current += 1
         detailRef.current = nextDetail
         setSelectedId(created.id)
         setDetail(nextDetail)
+        setDetailError('')
         setRenameValue(nextDetail.name)
         setConfirmingDelete(false)
         setNewName('')
@@ -261,12 +344,13 @@ export default function SavedListManager({
 
   function handleRename(event: FormEvent) {
     event.preventDefault()
-    if (!detail) return
+    if (!activeDetail) return
     const trimmed = renameValue.trim()
     if (!trimmed) return
-    const currentId = detail.id
-    const expectedRevision = detail.revision
+    const currentId = activeDetail.id
+    const expectedRevision = activeDetail.revision
     void runMutation(
+      currentId,
       () => renameSavedList(currentId, trimmed, expectedRevision),
       async updated => {
         const [nextLists, nextDetail] = await Promise.all([
@@ -275,6 +359,7 @@ export default function SavedListManager({
         ])
         if (!active.current) return
         setLists(nextLists)
+        detailRef.current = nextDetail
         setDetail(nextDetail)
         setRenameValue(nextDetail.name)
         setStatus(`Renamed saved list to "${updated.name}".`)
@@ -283,18 +368,22 @@ export default function SavedListManager({
   }
 
   function handleDelete() {
-    if (!detail) return
-    const deletingName = detail.name
-    const deletingId = detail.id
-    const expectedRevision = detail.revision
+    if (!activeDetail) return
+    const deletingName = activeDetail.name
+    const deletingId = activeDetail.id
+    const expectedRevision = activeDetail.revision
     void runMutation(
+      deletingId,
       () => deleteSavedList(deletingId, expectedRevision),
       async () => {
         const nextLists = await getSavedLists()
         if (!active.current) return
         setLists(nextLists)
+        detailRequestSeq.current += 1
+        detailRef.current = null
         setSelectedId(null)
         setDetail(null)
+        setDetailError('')
         setRenameValue('')
         setConfirmingDelete(false)
         setPickerQuery('')
@@ -306,12 +395,13 @@ export default function SavedListManager({
 
   function handleAddProduct(event: FormEvent) {
     event.preventDefault()
-    if (!detail || !pickedProduct) return
-    if (detail.product_ids.includes(pickedProduct.id)) return
-    const currentId = detail.id
-    const listName = detail.name
+    if (!activeDetail || !pickedProduct) return
+    if (activeDetail.product_ids.includes(pickedProduct.id)) return
+    const currentId = activeDetail.id
+    const listName = activeDetail.name
     const productToAdd = pickedProduct
     void runMutation(
+      currentId,
       () => addSavedListProduct(currentId, productToAdd.id),
       async () => {
         const [nextLists, nextDetail] = await Promise.all([
@@ -320,6 +410,7 @@ export default function SavedListManager({
         ])
         if (!active.current) return
         setLists(nextLists)
+        detailRef.current = nextDetail
         setDetail(nextDetail)
         setPickerQuery('')
         setPickedProduct(null)
@@ -329,11 +420,12 @@ export default function SavedListManager({
   }
 
   function handleRemoveProduct(item: SavedListProduct) {
-    if (!detail) return
-    const currentId = detail.id
-    const listName = detail.name
+    if (!activeDetail) return
+    const currentId = activeDetail.id
+    const listName = activeDetail.name
     const label = itemLabel(item)
     void runMutation(
+      currentId,
       () => removeSavedListProduct(currentId, item.grocy_product_id),
       async () => {
         const [nextLists, nextDetail] = await Promise.all([
@@ -342,6 +434,7 @@ export default function SavedListManager({
         ])
         if (!active.current) return
         setLists(nextLists)
+        detailRef.current = nextDetail
         setDetail(nextDetail)
         setStatus(`Removed ${label} from "${listName}". The product itself was not deleted.`)
       },
@@ -349,16 +442,17 @@ export default function SavedListManager({
   }
 
   function handleMoveProduct(index: number, direction: -1 | 1) {
-    if (!detail) return
+    if (!activeDetail) return
     const target = index + direction
-    if (target < 0 || target >= detail.items.length) return
-    const nextOrder = detail.items.map(item => item.grocy_product_id)
+    if (target < 0 || target >= activeDetail.items.length) return
+    const nextOrder = activeDetail.items.map(item => item.grocy_product_id)
     const [moved] = nextOrder.splice(index, 1)
     nextOrder.splice(target, 0, moved)
-    const currentId = detail.id
-    const expectedRevision = detail.revision
-    const movedLabel = itemLabel(detail.items[index])
+    const currentId = activeDetail.id
+    const expectedRevision = activeDetail.revision
+    const movedLabel = itemLabel(activeDetail.items[index])
     void runMutation(
+      currentId,
       () => reorderSavedListProducts(currentId, nextOrder, expectedRevision),
       async () => {
         const [nextLists, nextDetail] = await Promise.all([
@@ -367,11 +461,16 @@ export default function SavedListManager({
         ])
         if (!active.current) return
         setLists(nextLists)
+        detailRef.current = nextDetail
         setDetail(nextDetail)
         setStatus(`Updated order in "${nextDetail.name}" (${movedLabel} moved ${direction < 0 ? 'up' : 'down'}).`)
       },
     )
   }
+
+  // Only show details that match the currently selected list ID and are not superseded by a load.
+  const activeDetail = selectedId && !loadingDetail && detail?.id === selectedId ? detail : null
+  const staleBlocked = Boolean(activeDetail && staleListId === activeDetail.id)
 
   const normalizedNewName = normalizeSavedListName(newName)
   const duplicateNewName = Boolean(
@@ -379,12 +478,13 @@ export default function SavedListManager({
   )
   const normalizedRename = normalizeSavedListName(renameValue)
   const duplicateRename = Boolean(
-    detail &&
+    activeDetail &&
       normalizedRename &&
-      lists?.some(item => item.id !== detail.id && normalizeSavedListName(item.name) === normalizedRename),
+      lists?.some(item => item.id !== activeDetail.id && normalizeSavedListName(item.name) === normalizedRename),
   )
-  const alreadyMember = Boolean(detail && pickedProduct && detail.product_ids.includes(pickedProduct.id))
-  const writeDisabled = busy || locked || productBusy || storageUnavailable
+  const alreadyMember = Boolean(activeDetail && pickedProduct && activeDetail.product_ids.includes(pickedProduct.id))
+  const baseWriteDisabled = busy || locked || productBusy || storageUnavailable
+  const detailWriteDisabled = baseWriteDisabled || staleBlocked
 
   return (
     <section className="saved-list-manager" aria-label="Household saved lists">
@@ -407,10 +507,10 @@ export default function SavedListManager({
           Saving is paused until Refresh saved lists succeeds. Review the current lists before trying again.
         </p>
       )}
-      {staleRevision && !locked && (
+      {staleBlocked && !locked && (
         <p role="alert" className="message">
-          This saved list was updated elsewhere. Select Refresh saved lists to load the latest version before saving
-          again.
+          This saved list was updated elsewhere. Changes to this list are paused until Refresh saved lists succeeds so
+          you can review the latest version.
         </p>
       )}
       {error && (
@@ -428,7 +528,7 @@ export default function SavedListManager({
       )}
 
       <form className="saved-list-create" aria-label="Create saved list" onSubmit={handleCreate}>
-        <fieldset disabled={writeDisabled || loadingLists}>
+        <fieldset disabled={baseWriteDisabled || loadingLists || lists === null}>
           <legend>Create a saved list</legend>
           <div className="saved-list-inline-form">
             <label>
@@ -460,9 +560,26 @@ export default function SavedListManager({
       <div className="saved-list-workspace">
         <div className="saved-list-sidebar">
           <p className="mono-meta settings-sublabel">Existing saved lists</p>
-          {loadingLists && !lists ? (
+          {loadingLists && lists === null ? (
             <p role="status">Loading saved lists...</p>
-          ) : !lists || lists.length === 0 ? (
+          ) : lists === null ? (
+            <div role="alert" className="message error">
+              <p>
+                {listsError ||
+                  (storageUnavailable
+                    ? 'Saved-list storage is currently unavailable.'
+                    : 'Saved lists could not be loaded.')}
+              </p>
+              <button
+                type="button"
+                className="btn-sm"
+                disabled={busy || productBusy}
+                onClick={() => void refresh()}
+              >
+                Retry loading lists
+              </button>
+            </div>
+          ) : lists.length === 0 ? (
             <p className="muted">No saved lists yet. Create one above to organize reusable household products.</p>
           ) : (
             <ul className="saved-list-catalog" aria-label="Saved lists">
@@ -476,12 +593,17 @@ export default function SavedListManager({
                       aria-pressed={isSelected}
                       disabled={busy || productBusy}
                       onClick={() => {
+                        if (list.id !== selectedId) {
+                          detailRef.current = null
+                          setDetail(null)
+                          setDetailError('')
+                          setRenameValue('')
+                          setConfirmingDelete(false)
+                          setPickerQuery('')
+                          setPickedProduct(null)
+                        }
                         setSelectedId(list.id)
                         setError('')
-                        setStaleRevision(false)
-                        setConfirmingDelete(false)
-                        setPickerQuery('')
-                        setPickedProduct(null)
                       }}
                     >
                       <strong>{list.name}</strong>
@@ -497,20 +619,32 @@ export default function SavedListManager({
         </div>
 
         <div className="saved-list-detail-pane">
-          {selectedId && loadingDetail && (!detail || detail.id !== selectedId) ? (
+          {selectedId && loadingDetail ? (
             <p role="status">Loading saved list...</p>
-          ) : detail ? (
+          ) : selectedId && detailError ? (
+            <div role="alert" className="message error">
+              <p>{detailError}</p>
+              <button
+                type="button"
+                className="btn-sm"
+                disabled={busy || productBusy}
+                onClick={() => void loadListDetail(selectedId)}
+              >
+                Retry loading list
+              </button>
+            </div>
+          ) : activeDetail ? (
             <section className="saved-list-detail" aria-label="Saved list details">
               <div className="saved-list-detail-head">
                 <h3 ref={detailHeading} tabIndex={-1}>
-                  {detail.name}
+                  {activeDetail.name}
                 </h3>
                 <span className="mono-meta">
-                  {detail.item_count} {detail.item_count === 1 ? 'item' : 'items'}
+                  {activeDetail.item_count} {activeDetail.item_count === 1 ? 'item' : 'items'}
                 </span>
               </div>
 
-              {!detail.grocy_available && (
+              {!activeDetail.grocy_available && (
                 <p role="status" className="message">
                   Grocy could not be reached right now. Product names and details are temporarily unavailable, but you
                   can still rename this list, delete it, or remove items.
@@ -518,8 +652,8 @@ export default function SavedListManager({
               )}
 
               <form className="saved-list-rename" aria-label="Rename saved list" onSubmit={handleRename}>
-                <fieldset disabled={writeDisabled}>
-                  <legend className="sr-only">Rename {detail.name}</legend>
+                <fieldset disabled={detailWriteDisabled}>
+                  <legend className="sr-only">Rename {activeDetail.name}</legend>
                   <div className="saved-list-inline-form">
                     <label>
                       <span className="mono-meta">Saved list name</span>
@@ -537,7 +671,7 @@ export default function SavedListManager({
                     <button
                       type="submit"
                       className="btn-sm"
-                      disabled={!renameValue.trim() || renameValue.trim() === detail.name || duplicateRename}
+                      disabled={!renameValue.trim() || renameValue.trim() === activeDetail.name || duplicateRename}
                     >
                       Rename list
                     </button>
@@ -551,7 +685,7 @@ export default function SavedListManager({
               </form>
 
               <form className="saved-list-add-product" aria-label="Add product to saved list" onSubmit={handleAddProduct}>
-                <fieldset disabled={writeDisabled}>
+                <fieldset disabled={detailWriteDisabled}>
                   <legend>Add a product</legend>
                   <ProductPicker
                     query={pickerQuery}
@@ -561,7 +695,7 @@ export default function SavedListManager({
                       setPickedProduct(nextProduct)
                       setError('')
                     }}
-                    disabled={writeDisabled}
+                    disabled={detailWriteDisabled}
                     revision={productRevision}
                     onCreated={() => onProductCreated?.()}
                     onBusy={setProductBusy}
@@ -585,13 +719,13 @@ export default function SavedListManager({
 
               <div className="saved-list-members">
                 <p className="mono-meta settings-sublabel">Products in this saved list</p>
-                {detail.items.length === 0 ? (
+                {activeDetail.items.length === 0 ? (
                   <p className="muted">
                     This saved list has no products yet. Search for a product above to add one.
                   </p>
                 ) : (
                   <ol className="saved-list-items" aria-label="Saved list items">
-                    {detail.items.map((item, index) => {
+                    {activeDetail.items.map((item, index) => {
                       const label = itemLabel(item)
                       const meta = itemMeta(item)
                       return (
@@ -626,7 +760,7 @@ export default function SavedListManager({
                             <button
                               type="button"
                               className="btn-sm move-btn"
-                              disabled={writeDisabled || index === 0}
+                              disabled={detailWriteDisabled || index === 0}
                               aria-label={`Move ${label} up`}
                               onClick={() => handleMoveProduct(index, -1)}
                             >
@@ -635,7 +769,7 @@ export default function SavedListManager({
                             <button
                               type="button"
                               className="btn-sm move-btn"
-                              disabled={writeDisabled || index === detail.items.length - 1}
+                              disabled={detailWriteDisabled || index === activeDetail.items.length - 1}
                               aria-label={`Move ${label} down`}
                               onClick={() => handleMoveProduct(index, 1)}
                             >
@@ -644,8 +778,8 @@ export default function SavedListManager({
                             <button
                               type="button"
                               className="btn-sm"
-                              disabled={writeDisabled}
-                              aria-label={`Remove ${label} from ${detail.name}`}
+                              disabled={detailWriteDisabled}
+                              aria-label={`Remove ${label} from ${activeDetail.name}`}
                               onClick={() => handleRemoveProduct(item)}
                             >
                               Remove
@@ -663,7 +797,7 @@ export default function SavedListManager({
                   <button
                     type="button"
                     className="btn-sm"
-                    disabled={writeDisabled}
+                    disabled={detailWriteDisabled}
                     onClick={() => setConfirmingDelete(true)}
                   >
                     Delete saved list
@@ -671,14 +805,14 @@ export default function SavedListManager({
                 ) : (
                   <div className="saved-list-delete-confirm" role="region" aria-label="Confirm saved list deletion">
                     <p>
-                      Delete <strong>{detail.name}</strong>? Deleting a saved list removes only this collection. Its
-                      products, groceries, recipes, and inventory stay unchanged.
+                      Delete <strong>{activeDetail.name}</strong>? Deleting a saved list removes only this collection.
+                      Its products, groceries, recipes, and inventory stay unchanged.
                     </p>
                     <div className="product-actions">
                       <button
                         type="button"
                         className="btn-sm remove"
-                        disabled={writeDisabled}
+                        disabled={detailWriteDisabled}
                         onClick={handleDelete}
                       >
                         Confirm delete
@@ -696,9 +830,9 @@ export default function SavedListManager({
                 )}
               </div>
             </section>
-          ) : (
+          ) : lists && lists.length > 0 ? (
             <p className="muted">Select a saved list to view, rename, reorder, or manage its products.</p>
-          )}
+          ) : null}
         </div>
       </div>
     </section>
