@@ -8,17 +8,19 @@ export interface StockAssessment {
 }
 
 /**
- * Approved Phase 9F attention semantics (expiry excluded):
- * - Out of stock: currentStock === 0 (including minStockAmount === 0)
- * - Running low: currentStock > 0 and currentStock < minStockAmount (or Grocy runningLowHint)
+ * Approved Phase 9F attention semantics (expiry excluded, no external override):
+ * - Out of stock: verified currentStock === 0 (even when minStockAmount is unknown or 0)
+ * - Running low: currentStock > 0 and currentStock < minStockAmount
  * - In stock: currentStock > 0 and currentStock >= minStockAmount
- * - Unavailable: unknown/incomplete stock or minimum (never inferred as zero)
+ * - Unavailable: stock is unknown/invalid, OR positive stock has unknown/invalid minimum
+ *
+ * The backend saved-list stock assessment is authoritative; this helper shares
+ * labels and mirrors the exact rule for client tests and UI consistency.
  */
 export function classifyStockStatus(input: {
   productStatus: ProductAvailabilityStatus
   currentStock: number | null | undefined
   minStockAmount: number | null | undefined
-  runningLowHint?: boolean | null
 }): StockAssessment {
   if (input.productStatus === 'missing') return { status: 'missing', needsAttention: null }
   if (input.productStatus === 'inactive') return { status: 'inactive', needsAttention: null }
@@ -26,21 +28,25 @@ export function classifyStockStatus(input: {
     input.productStatus !== 'active' ||
     typeof input.currentStock !== 'number' ||
     !Number.isFinite(input.currentStock) ||
-    input.currentStock < 0 ||
+    input.currentStock < 0
+  ) {
+    return { status: 'unavailable', needsAttention: null }
+  }
+  if (input.currentStock === 0) return { status: 'out_of_stock', needsAttention: true }
+  if (
     typeof input.minStockAmount !== 'number' ||
     !Number.isFinite(input.minStockAmount) ||
     input.minStockAmount < 0
   ) {
     return { status: 'unavailable', needsAttention: null }
   }
-  if (input.currentStock === 0) return { status: 'out_of_stock', needsAttention: true }
-  if (input.currentStock < input.minStockAmount || input.runningLowHint === true) {
+  if (input.currentStock < input.minStockAmount) {
     return { status: 'running_low', needsAttention: true }
   }
   return { status: 'in_stock', needsAttention: false }
 }
 
-export function stockStatusLabel(status: StockStatus): string {
+export function stockStatusLabel(status: StockStatus, hasKnownStock = false): string {
   switch (status) {
     case 'in_stock':
       return 'In stock'
@@ -49,7 +55,7 @@ export function stockStatusLabel(status: StockStatus): string {
     case 'out_of_stock':
       return 'Out of stock'
     case 'unavailable':
-      return 'Stock unavailable'
+      return hasKnownStock ? 'Status unavailable' : 'Stock unavailable'
     case 'inactive':
       return 'Inactive'
     case 'missing':
@@ -59,4 +65,173 @@ export function stockStatusLabel(status: StockStatus): string {
 
 export function isAttentionStatus(status: StockStatus): boolean {
   return status === 'out_of_stock' || status === 'running_low'
+}
+
+export interface InventoryMemberInput {
+  status: ProductAvailabilityStatus
+  stock_status?: StockStatus | null
+  current_stock?: number | null
+  min_stock_amount?: number | null
+  is_aggregated_stock?: boolean | null
+  unit_name?: string | null
+}
+
+export interface InventoryStockSnapshot {
+  amount: number
+  unit_name: string | null
+}
+
+export type ReconciledMemberStock =
+  | {
+      kind: 'contradiction'
+      status: 'unavailable'
+      showOwnBatches: false
+      displayAmount: null
+      isAggregated: false
+      note: string
+    }
+  | {
+      kind: 'consistent'
+      status: StockStatus
+      showOwnBatches: boolean
+      displayAmount: number | null
+      isAggregated: boolean
+      note: string | null
+    }
+
+const AMOUNT_EPSILON = 1e-9
+
+/**
+ * Reconciles a saved-list stock assessment against an independently retrieved
+ * inventory snapshot so Inventory never displays contradictory quantities or
+ * confuses inherited aggregate stock with individually manageable own batches.
+ */
+export function reconcileInventoryMember(
+  member: InventoryMemberInput,
+  stocked: InventoryStockSnapshot | null,
+  inventoryLoaded: boolean,
+  stockAvailable: boolean,
+): ReconciledMemberStock {
+  const statusVal: StockStatus =
+    member.stock_status ??
+    (member.status === 'missing'
+      ? 'missing'
+      : member.status === 'inactive'
+        ? 'inactive'
+        : 'unavailable')
+
+  if (member.status !== 'active') {
+    if (stocked !== null) {
+      return {
+        kind: 'contradiction',
+        status: 'unavailable',
+        showOwnBatches: false,
+        displayAmount: null,
+        isAggregated: false,
+        note: 'Inventory quantities changed between views. Refresh inventory to confirm current stock.',
+      }
+    }
+    const note =
+      statusVal === 'inactive'
+        ? 'This product is inactive in Grocy.'
+        : statusVal === 'missing'
+          ? 'Confirmed missing from Grocy. Remove it from the saved list in Settings if no longer needed.'
+          : 'Stock information is currently unavailable.'
+    return {
+      kind: 'consistent',
+      status: statusVal,
+      showOwnBatches: false,
+      displayAmount: null,
+      isAggregated: false,
+      note,
+    }
+  }
+
+  const hasKnownStock =
+    stockAvailable &&
+    typeof member.current_stock === 'number' &&
+    Number.isFinite(member.current_stock) &&
+    member.current_stock >= 0
+  const isAggregated = hasKnownStock && member.is_aggregated_stock === true
+
+  if (!hasKnownStock) {
+    return {
+      kind: 'consistent',
+      status: 'unavailable',
+      showOwnBatches: false,
+      displayAmount: null,
+      isAggregated: false,
+      note: 'Stock information is currently unavailable.',
+    }
+  }
+
+  const amount = member.current_stock as number
+  const contradictsInternal =
+    (amount <= AMOUNT_EPSILON && statusVal !== 'out_of_stock') ||
+    (amount > AMOUNT_EPSILON && statusVal === 'out_of_stock')
+  const contradictsOutOfStock = stocked !== null && (statusVal === 'out_of_stock' || amount <= AMOUNT_EPSILON)
+  const contradictsOwnAmount = stocked !== null && !isAggregated && Math.abs(stocked.amount - amount) > AMOUNT_EPSILON
+  const contradictsAggregateFloor = stocked !== null && isAggregated && stocked.amount - amount > AMOUNT_EPSILON
+  const contradictsMissingOwn =
+    inventoryLoaded && stocked === null && !isAggregated && amount > AMOUNT_EPSILON
+
+  if (
+    contradictsInternal ||
+    contradictsOutOfStock ||
+    contradictsOwnAmount ||
+    contradictsAggregateFloor ||
+    contradictsMissingOwn
+  ) {
+    return {
+      kind: 'contradiction',
+      status: 'unavailable',
+      showOwnBatches: false,
+      displayAmount: null,
+      isAggregated: false,
+      note: 'Inventory quantities changed between views. Refresh inventory to confirm current stock.',
+    }
+  }
+
+  if (statusVal === 'out_of_stock') {
+    const minNote =
+      typeof member.min_stock_amount === 'number' && member.min_stock_amount > 0
+        ? ` Minimum: ${member.min_stock_amount} ${member.unit_name ?? ''}.`
+        : ''
+    return {
+      kind: 'consistent',
+      status: 'out_of_stock',
+      showOwnBatches: false,
+      displayAmount: 0,
+      isAggregated,
+      note: isAggregated
+        ? `Currently out of stock across linked products.${minNote}`
+        : `Currently out of stock.${minNote}`,
+    }
+  }
+
+  if (statusVal === 'unavailable') {
+    return {
+      kind: 'consistent',
+      status: 'unavailable',
+      showOwnBatches: stocked !== null,
+      displayAmount: amount,
+      isAggregated,
+      note: isAggregated
+        ? 'Minimum stock level is unavailable; total includes linked sub-product stock.'
+        : 'Minimum stock level is unavailable; quantity shown is current stock.',
+    }
+  }
+
+  return {
+    kind: 'consistent',
+    status: statusVal,
+    showOwnBatches: stocked !== null,
+    displayAmount: amount,
+    isAggregated,
+    note: isAggregated
+      ? stocked !== null
+        ? 'Total includes linked sub-product stock. Own batches for this product are listed below; manage linked sub-products separately.'
+        : 'Includes linked sub-product stock. Individual batches are tracked under linked sub-products.'
+      : null,
+  }
 }

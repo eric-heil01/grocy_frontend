@@ -20,7 +20,7 @@ from app.database import (
 )
 from app.main import create_app
 from app.saved_lists import SavedListStore
-from app.stock_status import classify_stock_status
+from app.stock_status import ResolvedStock, classify_stock_status, resolve_product_stock_totals
 from decimal import Decimal
 from mock_grocy import MockGrocy
 
@@ -478,28 +478,172 @@ class SavedListTests(unittest.TestCase):
 
     def test_stock_status_classification_rules(self):
         cases = [
-            ("active", Decimal("0"), Decimal("0"), None, ("out_of_stock", True)),
-            ("active", Decimal("0"), Decimal("5"), None, ("out_of_stock", True)),
-            ("active", Decimal("2"), Decimal("5"), None, ("running_low", True)),
-            ("active", Decimal("5"), Decimal("5"), None, ("in_stock", False)),
-            ("active", Decimal("10"), Decimal("5"), None, ("in_stock", False)),
-            ("active", None, Decimal("5"), None, ("unavailable", None)),
-            ("active", Decimal("5"), None, None, ("unavailable", None)),
-            ("inactive", Decimal("3"), Decimal("0"), None, ("inactive", None)),
-            ("missing", None, None, None, ("missing", None)),
-            ("unavailable", None, None, None, ("unavailable", None)),
+            ("active", Decimal("0"), Decimal("0"), ("out_of_stock", True)),
+            ("active", Decimal("0"), Decimal("5"), ("out_of_stock", True)),
+            ("active", Decimal("0"), None, ("out_of_stock", True)),
+            ("active", Decimal("2"), Decimal("5"), ("running_low", True)),
+            ("active", Decimal("5"), Decimal("5"), ("in_stock", False)),
+            ("active", Decimal("10"), Decimal("5"), ("in_stock", False)),
+            ("active", Decimal("5"), None, ("unavailable", None)),
+            ("active", None, Decimal("5"), ("unavailable", None)),
+            ("inactive", Decimal("3"), Decimal("0"), ("inactive", None)),
+            ("missing", None, None, ("missing", None)),
+            ("unavailable", None, None, ("unavailable", None)),
         ]
-        for prod_status, stock, minimum, hint, expected in cases:
+        for prod_status, stock, minimum, expected in cases:
             with self.subTest(prod_status=prod_status, stock=stock, minimum=minimum):
                 self.assertEqual(
                     classify_stock_status(
                         product_status=prod_status,
                         current_stock=stock,
                         min_stock_amount=minimum,
-                        running_low_hint=hint,
                     ),
                     expected,
                 )
+
+    def test_reconcile_stock_agreement_contradictions_and_malformed_records(self):
+        products = {
+            10: {"id": 10, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            11: {"id": 11, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            12: {"id": 12, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            13: {"id": 13, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            14: {"id": 14, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+        }
+        raw_entries = [
+            {"product_id": 10, "amount": "1.25"},
+            {"product_id": 10, "amount": "0.75"},
+            {"product_id": 11, "amount": "3"},
+            {"product_id": 12, "amount": "4"},
+            {"product_id": 13, "amount": "1"},
+        ]
+        raw_stock = [
+            # Exact Decimal agreement (1.25 + 0.75 == 2.00)
+            {"product_id": 10, "amount": "2.00", "amount_aggregated": "2.00", "is_aggregated_amount": 0},
+            # Contradictory own stock (GET stock says 2, objects/stock says 3) -> isolated unavailable
+            {"product_id": 11, "amount": "2", "amount_aggregated": "2", "is_aggregated_amount": 0},
+            # Duplicate GET stock rows for product 12 -> isolated unavailable
+            {"product_id": 12, "amount": "4", "amount_aggregated": "4", "is_aggregated_amount": 0},
+            {"product_id": 12, "amount": "4", "amount_aggregated": "4", "is_aggregated_amount": 0},
+            # Malformed amount field for product 13 -> isolated unavailable
+            {"product_id": 13, "amount": "not-a-number"},
+            # Product 14 absent from both -> verified zero
+        ]
+        resolved = resolve_product_stock_totals(raw_stock, raw_entries, products)
+        self.assertEqual(resolved[10], ResolvedStock(Decimal("2.00"), False))
+        self.assertEqual(resolved[11], ResolvedStock(None, False))
+        self.assertEqual(resolved[12], ResolvedStock(None, False))
+        self.assertEqual(resolved[13], ResolvedStock(None, False))
+        self.assertEqual(resolved[14], ResolvedStock(Decimal("0"), False))
+
+        # Product present in objects/stock with positive amount but omitted from GET stock -> unavailable
+        omitted = resolve_product_stock_totals([], [{"product_id": 10, "amount": "1"}], {10: products[10]})
+        self.assertEqual(omitted[10], ResolvedStock(None, False))
+
+        # Corrupt objects/stock row invalidates snapshot completeness (raises ValueError -> stock_available=False)
+        with self.assertRaises(ValueError):
+            resolve_product_stock_totals([], [{"product_id": 10, "amount": "-5"}], {10: products[10]})
+
+    def test_linked_product_aggregation_prevents_double_counting_and_rejects_cycles_and_cross_unit(self):
+        # 3-level same-unit hierarchy: 20 (grandparent, own 0) -> 13 (parent, own 2) -> 10 (child, own 3).
+        # Intermediate parent 13 carries amount_aggregated=5; grandparent must total 5, NEVER 5 + 3 = 8.
+        products = {
+            20: {"id": 20, "active": 1, "qu_id_stock": 5, "no_own_stock": 1},
+            13: {"id": 13, "active": 1, "qu_id_stock": 5, "no_own_stock": 0, "parent_product_id": 20},
+            10: {"id": 10, "active": 1, "qu_id_stock": 5, "no_own_stock": 0, "parent_product_id": 13},
+            # Unrelated healthy product must stay unaffected by errors in other hierarchies.
+            99: {"id": 99, "active": 1, "qu_id_stock": 5, "no_own_stock": 0},
+            # Cyclic pair 30 <-> 31 and self-parent 32 -> 32.
+            30: {"id": 30, "active": 1, "qu_id_stock": 5, "no_own_stock": 0, "parent_product_id": 31},
+            31: {"id": 31, "active": 1, "qu_id_stock": 5, "no_own_stock": 0, "parent_product_id": 30},
+            32: {"id": 32, "active": 1, "qu_id_stock": 5, "no_own_stock": 0, "parent_product_id": 32},
+            # no_own_stock=1 with unexpected own stock -> unavailable.
+            40: {"id": 40, "active": 1, "qu_id_stock": 5, "no_own_stock": 1},
+            # Cross-unit child (qu 6 under parent qu 5) -> parent unavailable even if Grocy sends amount_aggregated.
+            50: {"id": 50, "active": 1, "qu_id_stock": 5, "no_own_stock": 1},
+            51: {"id": 51, "active": 1, "qu_id_stock": 6, "no_own_stock": 0, "parent_product_id": 50},
+        }
+        raw_entries = [
+            {"product_id": 13, "amount": "2"},
+            {"product_id": 10, "amount": "3"},
+            {"product_id": 99, "amount": "4"},
+            {"product_id": 40, "amount": "1"},
+            {"product_id": 51, "amount": "2"},
+        ]
+        raw_stock = [
+            {"product_id": 20, "amount": "0", "amount_aggregated": "5", "is_aggregated_amount": 1},
+            {"product_id": 13, "amount": "2", "amount_aggregated": "5", "is_aggregated_amount": 1},
+            {"product_id": 10, "amount": "3", "amount_aggregated": "3", "is_aggregated_amount": 0},
+            {"product_id": 99, "amount": "4", "amount_aggregated": "4", "is_aggregated_amount": 0},
+            {"product_id": 40, "amount": "1", "amount_aggregated": "1", "is_aggregated_amount": 0},
+            {"product_id": 50, "amount": "0", "amount_aggregated": "2", "is_aggregated_amount": 1},
+            {"product_id": 51, "amount": "2", "amount_aggregated": "2", "is_aggregated_amount": 0},
+        ]
+        resolved = resolve_product_stock_totals(raw_stock, raw_entries, products)
+        self.assertEqual(resolved[20], ResolvedStock(Decimal("5"), True))
+        self.assertEqual(resolved[13], ResolvedStock(Decimal("5"), True))
+        self.assertEqual(resolved[10], ResolvedStock(Decimal("3"), False))
+        self.assertEqual(resolved[99], ResolvedStock(Decimal("4"), False))
+        self.assertEqual(resolved[30], ResolvedStock(None, False))
+        self.assertEqual(resolved[31], ResolvedStock(None, False))
+        self.assertEqual(resolved[32], ResolvedStock(None, False))
+        self.assertEqual(resolved[40], ResolvedStock(None, False))
+        self.assertEqual(resolved[50], ResolvedStock(None, False))
+        self.assertEqual(resolved[51], ResolvedStock(Decimal("2"), False))
+
+        # Native amount_aggregated conflicting with deduplicated own-stock sum -> unavailable.
+        raw_stock[0] = {"product_id": 20, "amount": "0", "amount_aggregated": "8", "is_aggregated_amount": 1}
+        conflicting = resolve_product_stock_totals(raw_stock, raw_entries, products)
+        self.assertEqual(conflicting[20], ResolvedStock(None, False))
+
+    def test_missing_and_malformed_minimum_and_no_volatile_override(self):
+        created = self.create_list("Minimum checks")
+        list_id = created["id"]
+        self.assertEqual(
+            self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 10}).status_code,
+            201,
+        )
+        self.assertEqual(
+            self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 11}).status_code,
+            201,
+        )
+
+        # Missing min_stock_amount: Milk (stock 3) preserves quantity with unavailable status;
+        # Tea (stock 0) is still confirmed out_of_stock even without a known minimum.
+        self.fixture.products[0].pop("min_stock_amount", None)
+        self.fixture.products[1].pop("min_stock_amount", None)
+        res = self.client.get(f"/api/saved-lists/{list_id}", params={"include_stock": "true"})
+        self.assertEqual(res.status_code, 200, res.text)
+        by_id = {item["grocy_product_id"]: item for item in res.json()["items"]}
+        self.assertEqual(by_id[10]["current_stock"], 3.0)
+        self.assertIsNone(by_id[10]["min_stock_amount"])
+        self.assertEqual(by_id[10]["stock_status"], "unavailable")
+        self.assertIsNone(by_id[10]["needs_attention"])
+        self.assertEqual(by_id[11]["current_stock"], 0.0)
+        self.assertIsNone(by_id[11]["min_stock_amount"])
+        self.assertEqual(by_id[11]["stock_status"], "out_of_stock")
+        self.assertTrue(by_id[11]["needs_attention"])
+
+        # Malformed min_stock_amount must remain unknown (never fabricated as 0).
+        self.fixture.products[0]["min_stock_amount"] = "not-a-number"
+        malformed = self.client.get(f"/api/saved-lists/{list_id}", params={"include_stock": "true"}).json()
+        milk_bad = next(item for item in malformed["items"] if item["grocy_product_id"] == 10)
+        self.assertEqual(milk_bad["current_stock"], 3.0)
+        self.assertIsNone(milk_bad["min_stock_amount"])
+        self.assertEqual(milk_bad["stock_status"], "unavailable")
+        self.assertIsNone(milk_bad["needs_attention"])
+
+        # Grocy volatile missing_products must NOT override Pantrybox's approved attention rule.
+        self.fixture.products[0]["min_stock_amount"] = "3"
+        def with_conflicting_volatile(request):
+            if request.url.path.endswith("/stock/volatile"):
+                return httpx.Response(200, json={"missing_products": [{"id": 10, "name": "Milk", "amount_missing": 1}]})
+            return self.fixture(request)
+
+        self.app.state.grocy_transport = httpx.MockTransport(with_conflicting_volatile)
+        checked = self.client.get(f"/api/saved-lists/{list_id}", params={"include_stock": "true"}).json()
+        milk_ok = next(item for item in checked["items"] if item["grocy_product_id"] == 10)
+        self.assertEqual((milk_ok["current_stock"], milk_ok["stock_status"], milk_ok["needs_attention"]), (3.0, "in_stock", False))
+        self.assert_no_grocy_writes()
 
     def test_include_stock_hydration_out_of_stock_low_linked_and_unavailable(self):
         created = self.create_list("Kitchen check")

@@ -358,9 +358,18 @@
   color: var(--accent-ink);
 }
 
-.canister-foot button[aria-label^='Add '][aria-label$=' to groceries'] {
+.canister-foot button[aria-label^='Add '][aria-label$=' to groceries'],
+.canister-foot .canister-refresh {
   grid-column: 1 / -1;
   border-top: var(--border-w) solid var(--border-strong);
+}
+
+.canister-foot .canister-refresh:only-child {
+  border-top: 0;
+}
+
+.own-batches-label {
+  margin: 10px 0 4px;
 }
 
 .empty-panel .empty {

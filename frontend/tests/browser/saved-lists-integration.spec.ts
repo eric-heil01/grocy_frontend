@@ -119,3 +119,67 @@ test('Inventory: filters by saved list including zero-min out-of-stock items, pr
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
   expect((await state(page)).requests.filter(([method]: string[]) => method !== 'GET')).toEqual([])
 })
+
+test('Inventory: reconciles contradictory snapshots, preserves known stock when minimum is unknown, and separates linked aggregate stock', async ({ page, request }) => {
+  const essentials = await (await request.post('/api/saved-lists', { data: { name: 'Essentials' } })).json()
+  expect((await request.post(`/api/saved-lists/${essentials.id}/products`, { data: { grocy_product_id: 10 } })).ok()).toBeTruthy()
+  expect((await request.post(`/api/saved-lists/${essentials.id}/products`, { data: { grocy_product_id: 11 } })).ok()).toBeTruthy()
+
+  await page.goto('/#inventory')
+  await expect(inventoryOverview(page)).toContainText('Milk')
+
+  // 1. Snapshot contradiction: inventory says Milk has 3 bottles, saved-list detail claims out_of_stock (0).
+  //    Must NOT display "Out of stock" alongside "3 bottle"; must prompt refresh.
+  await page.route(`**/api/saved-lists/${essentials.id}?include_stock=true`, async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.items = data.items.map((item: Record<string, unknown>) =>
+      item.grocy_product_id === 10
+        ? { ...item, current_stock: 0, stock_status: 'out_of_stock', needs_attention: true, is_aggregated_stock: false }
+        : item,
+    )
+    await route.fulfill({ response, json: data })
+  })
+  await inventoryOverview(page).getByLabel('Filter by saved list', { exact: true }).selectOption(essentials.id)
+  const milkCard = inventoryOverview(page).locator('.canister', { hasText: 'Milk' })
+  await expect(milkCard).toContainText('Inventory quantities changed between views.')
+  await expect(milkCard).toContainText('Stock unavailable')
+  await expect(milkCard).not.toContainText('Out of stock')
+  await expect(milkCard).not.toContainText('3 bottle')
+
+  // 2. Known stock with unknown minimum (Milk) + linked aggregated stock without own batches (Tea).
+  await page.unroute(`**/api/saved-lists/${essentials.id}?include_stock=true`)
+  await page.route(`**/api/saved-lists/${essentials.id}?include_stock=true`, async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.items = data.items.map((item: Record<string, unknown>) => {
+      if (item.grocy_product_id === 10) {
+        return { ...item, current_stock: 3, min_stock_amount: null, stock_status: 'unavailable', needs_attention: null, is_aggregated_stock: false }
+      }
+      if (item.grocy_product_id === 11) {
+        return { ...item, current_stock: 5, min_stock_amount: 2, stock_status: 'in_stock', needs_attention: false, is_aggregated_stock: true }
+      }
+      return item
+    })
+    await route.fulfill({ response, json: data })
+  })
+  await milkCard.getByRole('button', { name: 'Refresh inventory', exact: true }).click()
+  await expect(milkCard).toContainText('Status unavailable')
+  await expect(milkCard).toContainText('3')
+  await expect(milkCard).toContainText('Minimum stock level is unavailable')
+  await expect(milkCard.getByRole('button', { name: 'Use some Milk', exact: true })).toBeVisible()
+
+  const teaCard = inventoryOverview(page).locator('.canister', { hasText: 'Tea' })
+  await expect(teaCard).toContainText('Linked stock')
+  await expect(teaCard).toContainText('5')
+  await expect(teaCard).toContainText('Includes linked sub-product stock.')
+  await expect(teaCard.getByRole('button', { name: 'Use some Tea', exact: true })).toHaveCount(0)
+
+  // Existing inventory workflow remains usable for verified own stock.
+  await milkCard.getByRole('button', { name: 'Use some Milk', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'I used some', exact: true })).toBeVisible()
+
+  await page.unroute(`**/api/saved-lists/${essentials.id}?include_stock=true`)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
+  expect((await state(page)).requests.filter(([method]: string[]) => method !== 'GET')).toEqual([])
+})

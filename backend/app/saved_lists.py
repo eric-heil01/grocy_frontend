@@ -30,6 +30,7 @@ from app.saved_list_models import (
     normalize_list_name,
 )
 from app.stock_status import (
+    ResolvedStock,
     classify_stock_status,
     parse_nonnegative_decimal,
     resolve_product_stock_totals,
@@ -554,8 +555,7 @@ class SavedListService:
             )
 
         stock_available: bool | None = False if include_stock else None
-        stock_totals: dict[int, object] = {}
-        missing_ids: set[int] = set()
+        stock_totals: dict[int, ResolvedStock] = {}
 
         try:
             async with self._grocy_client() as client:
@@ -575,17 +575,15 @@ class SavedListService:
 
                 if include_stock:
                     try:
-                        raw_config, raw_stock, raw_entries, raw_volatile = await asyncio.gather(
+                        raw_config, raw_stock, raw_entries = await asyncio.gather(
                             client.get("system/config"),
                             client.get("stock"),
                             client.get("objects/stock"),
-                            client.get("stock/volatile"),
                         )
                         if stock_enabled_in_config(raw_config):
-                            stock_totals, missing_ids = resolve_product_stock_totals(
+                            stock_totals = resolve_product_stock_totals(
                                 raw_stock,
                                 raw_entries,
-                                raw_volatile,
                                 products_by_id,
                             )
                             stock_available = True
@@ -645,19 +643,22 @@ class SavedListService:
             product_status = "active" if active else "inactive"
             stock_fields: dict[str, object] = {}
             if include_stock:
-                min_stock = parse_nonnegative_decimal(product.get("min_stock_amount", 0))
-                current_stock = stock_totals.get(pid) if stock_available else None
+                # Never fabricate a minimum of 0 when min_stock_amount is missing or malformed.
+                min_stock = parse_nonnegative_decimal(product.get("min_stock_amount"))
+                resolved = stock_totals.get(pid) if stock_available else None
+                current_stock = resolved.amount if resolved is not None else None
+                is_aggregated = resolved.is_aggregated if resolved is not None and current_stock is not None and active else None
                 status_val, attention = classify_stock_status(
                     product_status=product_status,
                     current_stock=current_stock,
                     min_stock_amount=min_stock,
-                    running_low_hint=(pid in missing_ids) if stock_available else None,
                 )
                 stock_fields = {
                     "current_stock": float(current_stock) if current_stock is not None and active else None,
                     "min_stock_amount": float(min_stock) if min_stock is not None else None,
                     "stock_status": status_val,
                     "needs_attention": attention,
+                    "is_aggregated_stock": is_aggregated,
                 }
             items.append(
                 SavedListProduct(

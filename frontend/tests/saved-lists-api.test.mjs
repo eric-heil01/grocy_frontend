@@ -193,8 +193,8 @@ test('getSavedListDetail supports includeStock query option and validates stock 
     ...DETAIL,
     stock_available: true,
     items: [
-      { ...DETAIL.items[0], current_stock: 3, min_stock_amount: 5, stock_status: 'running_low', needs_attention: true },
-      { ...DETAIL.items[1], current_stock: null, min_stock_amount: 0, stock_status: 'inactive', needs_attention: null },
+      { ...DETAIL.items[0], current_stock: 3, min_stock_amount: 5, stock_status: 'running_low', needs_attention: true, is_aggregated_stock: true },
+      { ...DETAIL.items[1], current_stock: null, min_stock_amount: 0, stock_status: 'inactive', needs_attention: null, is_aggregated_stock: null },
     ],
   }
   const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -205,11 +205,23 @@ test('getSavedListDetail supports includeStock query option and validates stock 
   assert.equal(calls[0][0], `/api/saved-lists/${LIST_ID}?include_stock=true`)
   assert.equal(loaded.stock_available, true)
   assert.equal(loaded.items[0].stock_status, 'running_low')
+  assert.equal(loaded.items[0].is_aggregated_stock, true)
 
   fetchMock.mock.mockImplementation(async () =>
     Response.json({
       ...withStock,
       items: [{ ...withStock.items[0], stock_status: 'bogus_stock_status' }, withStock.items[1]],
+    }),
+  )
+  await assert.rejects(
+    getSavedListDetail(LIST_ID, undefined, { includeStock: true }),
+    error => error instanceof SavedListError && error.code === 'uncertain',
+  )
+
+  fetchMock.mock.mockImplementation(async () =>
+    Response.json({
+      ...withStock,
+      items: [{ ...withStock.items[0], is_aggregated_stock: 'yes' }, withStock.items[1]],
     }),
   )
   await assert.rejects(

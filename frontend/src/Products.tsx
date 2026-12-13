@@ -49,6 +49,8 @@ export default function Products({
   const [savedLists, setSavedLists] = useState<SavedListSummary[] | null>(null)
   const [savedListsUnavailable, setSavedListsUnavailable] = useState(false)
   const [selectedListId, setSelectedListId] = useState('')
+  const selectedListIdRef = useRef('')
+  const savedListReqSeq = useRef(0)
   const [savedListNotice, setSavedListNotice] = useState('')
   const [detail, setDetail] = useState<ProductDetails | null>(null)
   const [editor, setEditor] = useSessionDraft<ProductDetails | 'new' | null>(
@@ -81,23 +83,25 @@ export default function Products({
   const pending = useRef(false)
   const active = useRef(true)
 
+  useEffect(() => {
+    selectedListIdRef.current = selectedListId
+  }, [selectedListId])
+
   const refreshSavedLists = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
     if (embedded) return true
+    const requestId = ++savedListReqSeq.current
     try {
       const next = await getSavedLists(signal)
-      if (signal?.aborted || !active.current) return true
+      if (signal?.aborted || !active.current || requestId !== savedListReqSeq.current) return true
       setSavedLists(next)
       setSavedListsUnavailable(false)
-      setSelectedListId(previous => {
-        if (previous && !next.some(item => item.id === previous)) {
-          setSavedListNotice('That saved list was removed. Showing all products.')
-          return ''
-        }
-        return previous
-      })
+      if (selectedListIdRef.current && !next.some(item => item.id === selectedListIdRef.current)) {
+        setSelectedListId('')
+        setSavedListNotice('That saved list was removed. Showing all products.')
+      }
       return true
     } catch {
-      if (signal?.aborted || !active.current) return false
+      if (signal?.aborted || !active.current || requestId !== savedListReqSeq.current) return false
       setSavedListsUnavailable(true)
       return false
     }
@@ -548,7 +552,9 @@ export default function Products({
             </div>
             {savedListsUnavailable && (
               <p className="muted catalog-filter-note" role="status">
-                Saved-list filtering is currently unavailable. Showing all products.
+                {activeSavedList
+                  ? 'Saved lists could not be refreshed right now.'
+                  : 'Saved-list filtering is currently unavailable. Showing all products.'}
               </p>
             )}
             {savedListNotice && (

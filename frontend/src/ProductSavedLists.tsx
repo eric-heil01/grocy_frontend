@@ -118,6 +118,9 @@ export default function ProductSavedLists({
       if (definitePreWrite) {
         clearSessionDraft(RECOVERY_KEY)
         setLocked(false)
+        if (failure.code === 'not_found' || failure.code === 'duplicate') {
+          void onRefresh()
+        }
       } else {
         setLocked(true)
       }
@@ -176,7 +179,7 @@ export default function ProductSavedLists({
     <section className="product-saved-lists" aria-label="Product saved lists">
       <div className="product-saved-lists-head">
         <h3>Saved lists</h3>
-        {locked && (
+        {(locked || savedListsUnavailable) && (
           <button type="button" className="btn-sm" disabled={busy} onClick={() => void handleRefresh()}>
             Refresh saved lists
           </button>

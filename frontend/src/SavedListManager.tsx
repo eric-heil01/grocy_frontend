@@ -117,6 +117,7 @@ export default function SavedListManager({
         setConfirmingDelete(false)
         if (failure instanceof SavedListError && failure.code === 'not_found') {
           setSelectedId(null)
+          setLists(previous => (previous ? previous.filter(item => item.id !== listId) : previous))
           setError(failure.message)
           return null
         }

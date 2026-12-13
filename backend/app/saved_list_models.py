@@ -88,6 +88,7 @@ class SavedListProduct(BaseModel):
     min_stock_amount: float | None = None
     stock_status: StockStatus | None = None
     needs_attention: bool | None = None
+    is_aggregated_stock: bool | None = None
 
 
 class SavedListDetail(SavedListSummary):

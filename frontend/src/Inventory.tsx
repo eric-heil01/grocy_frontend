@@ -5,8 +5,7 @@ import type { InventoryOverview, ProductOption, StockAdd, StockConsume, StockDet
 import ProductPicker from './ProductPicker'
 import { getSavedListDetail, getSavedLists, SavedListError } from './savedListsApi'
 import type { SavedListDetail, SavedListSummary } from './savedListsApi'
-import { isAttentionStatus, stockStatusLabel } from './stockStatus'
-import type { StockStatus } from './stockStatus'
+import { isAttentionStatus, reconcileInventoryMember, stockStatusLabel } from './stockStatus'
 import StockMeasurementInput, { useStockMeasurement } from './StockMeasurementInput'
 import { restoreStockMeasurement } from './stockMeasurementDraft'
 import type { StockMeasurementDraft } from './stockMeasurementDraft'
@@ -75,12 +74,17 @@ export default function Inventory({
   const [savedLists, setSavedLists] = useState<SavedListSummary[] | null>(null)
   const [savedListsUnavailable, setSavedListsUnavailable] = useState(false)
   const [selectedListId, setSelectedListId] = useState('')
+  const selectedListIdRef = useRef('')
   const [savedListNotice, setSavedListNotice] = useState('')
   const [filteredDetail, setFilteredDetail] = useState<SavedListDetail | null>(null)
   const [loadingListDetail, setLoadingListDetail] = useState(false)
   const [listDetailError, setListDetailError] = useState('')
   const [listReloadCount, setListReloadCount] = useState(0)
   const listDetailSeq = useRef(0)
+
+  useEffect(() => {
+    selectedListIdRef.current = selectedListId
+  }, [selectedListId])
   const [query, setQuery] = useSessionDraft('inventory.query', '', value => asString(value).slice(0, 100))
   const [product, setProduct] = useSessionDraft<ProductOption | null>('inventory.product', null, asProduct)
   const [details, setDetails] = useState<StockDetails | null>(null)
@@ -149,14 +153,12 @@ export default function Inventory({
         if (controller.signal.aborted) return
         setSavedLists(result)
         setSavedListsUnavailable(false)
-        setSelectedListId(previous => {
-          if (previous && !result.some(item => item.id === previous)) {
-            setFilteredDetail(null)
-            setSavedListNotice('That saved list was removed. Showing all products.')
-            return ''
-          }
-          return previous
-        })
+        if (selectedListIdRef.current && !result.some(item => item.id === selectedListIdRef.current)) {
+          setSelectedListId('')
+          setFilteredDetail(null)
+          setListDetailError('')
+          setSavedListNotice('That saved list was removed. Showing all products.')
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) setSavedListsUnavailable(true)
@@ -174,6 +176,7 @@ export default function Inventory({
     }
     const controller = new AbortController()
     const requestId = ++listDetailSeq.current
+    setFilteredDetail(previous => (previous?.id === selectedListId ? previous : null))
     setLoadingListDetail(true)
     setListDetailError('')
     getSavedListDetail(selectedListId, controller.signal, { includeStock: true })
@@ -187,6 +190,7 @@ export default function Inventory({
         setFilteredDetail(null)
         if (failure instanceof SavedListError && failure.code === 'not_found') {
           setSelectedListId('')
+          setSavedLists(previous => (previous ? previous.filter(item => item.id !== selectedListId) : previous))
           setSavedListNotice('That saved list was removed. Showing all products.')
           return
         }
@@ -898,7 +902,10 @@ export default function Inventory({
                 <select
                   value={selectedListId}
                   onChange={event => {
-                    setSelectedListId(event.target.value)
+                    const nextId = event.target.value
+                    setSelectedListId(nextId)
+                    setFilteredDetail(null)
+                    setListDetailError('')
                     setSavedListNotice('')
                   }}
                 >
@@ -926,7 +933,9 @@ export default function Inventory({
 
         {savedListsUnavailable && (
           <p className="muted overview-filter-note" role="status">
-            Saved-list filtering is currently unavailable. Showing all inventory.
+            {selectedListId
+              ? 'Saved lists could not be refreshed right now.'
+              : 'Saved-list filtering is currently unavailable. Showing all inventory.'}
           </p>
         )}
         {savedListNotice && (
@@ -944,6 +953,8 @@ export default function Inventory({
               className="btn-sm"
               onClick={() => {
                 setSelectedListId('')
+                setFilteredDetail(null)
+                setListDetailError('')
                 setSavedListNotice('')
               }}
             >
@@ -958,13 +969,27 @@ export default function Inventory({
           ) : listDetailError ? (
             <div role="alert" className="message error">
               <p>{listDetailError}</p>
-              <button
-                type="button"
-                className="btn-sm"
-                onClick={() => setListReloadCount(n => n + 1)}
-              >
-                Retry saved list
-              </button>
+              <div className="inventory-form-actions">
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => setListReloadCount(n => n + 1)}
+                >
+                  Retry saved list
+                </button>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => {
+                    setSelectedListId('')
+                    setFilteredDetail(null)
+                    setListDetailError('')
+                    setSavedListNotice('')
+                  }}
+                >
+                  Show all products
+                </button>
+              </div>
             </div>
           ) : filteredDetail && filteredDetail.id === selectedListId ? (
             <>
@@ -1004,27 +1029,61 @@ export default function Inventory({
               ) : (
                 <ul className="inventory-cards">
                   {filteredSavedItems.map(member => {
-                    const statusVal: StockStatus =
-                      member.stock_status ??
+                    const rawStocked = stockedById.get(member.grocy_product_id) ?? null
+                    const stockAvailable = filteredDetail.grocy_available && filteredDetail.stock_available !== false
+                    const view = reconcileInventoryMember(member, rawStocked, inventory !== null, stockAvailable)
+                    const label =
+                      member.name ??
+                      rawStocked?.name ??
                       (member.status === 'missing'
-                        ? 'missing'
-                        : member.status === 'inactive'
-                          ? 'inactive'
-                          : 'unavailable')
-                    const stocked =
-                      member.status === 'active' && statusVal !== 'unavailable'
-                        ? stockedById.get(member.grocy_product_id) ?? null
-                        : null
-                    if (stocked) {
-                      const places = [...new Set(stocked.entries.map(e => e.location_name ?? 'Location unavailable'))]
-                      const primaryCold = places.some(isColdLocation)
+                        ? `Removed product (#${member.grocy_product_id})`
+                        : `Product #${member.grocy_product_id}`)
+
+                    if (view.kind === 'contradiction') {
+                      const place = member.location_name
+                      const primaryCold = isColdLocation(place)
                       return (
                         <li className="canister" key={member.grocy_product_id}>
                           <div className={`canister-stripe${primaryCold ? '' : ' is-dry'}`} aria-hidden="true" />
                           <div className="canister-main">
                             <div className="stock-card-heading">
                               <div className="stock-card-title">
-                                <h2>{stocked.name}</h2>
+                                <h2>{label}</h2>
+                                <div className="stock-stamps">
+                                  <span className="stamp stamp-warn">{stockStatusLabel('unavailable', false)}</span>
+                                </div>
+                              </div>
+                              <p className="stock-total">
+                                <span>{stockStatusLabel('unavailable', false)}</span>
+                              </p>
+                            </div>
+                            <p className="muted">{view.note}</p>
+                          </div>
+                          <div className="canister-foot">
+                            <button
+                              type="button"
+                              className="canister-refresh"
+                              disabled={busy || productBusy}
+                              onClick={() => void refresh()}
+                            >
+                              Refresh inventory
+                            </button>
+                          </div>
+                        </li>
+                      )
+                    }
+
+                    if (view.showOwnBatches && rawStocked) {
+                      const places = [...new Set(rawStocked.entries.map(e => e.location_name ?? 'Location unavailable'))]
+                      const primaryCold = places.some(isColdLocation)
+                      const statusStamp = stockStatusLabel(view.status, view.displayAmount !== null)
+                      return (
+                        <li className="canister" key={member.grocy_product_id}>
+                          <div className={`canister-stripe${primaryCold ? '' : ' is-dry'}`} aria-hidden="true" />
+                          <div className="canister-main">
+                            <div className="stock-card-heading">
+                              <div className="stock-card-title">
+                                <h2>{rawStocked.name}</h2>
                                 <div className="stock-stamps">
                                   {places.map(place => (
                                     <span
@@ -1034,22 +1093,29 @@ export default function Inventory({
                                       {place}
                                     </span>
                                   ))}
-                                  <span className={`stamp${isAttentionStatus(statusVal) ? ' stamp-warn' : ''}`}>
-                                    {stockStatusLabel(statusVal)}
+                                  {view.isAggregated && <span className="stamp">Linked stock</span>}
+                                  <span className={`stamp${isAttentionStatus(view.status) ? ' stamp-warn' : ''}`}>
+                                    {statusStamp}
                                   </span>
                                 </div>
                               </div>
                               <p className="stock-total">
-                                {stocked.amount}{' '}
-                                <span>{stocked.unit_name ?? 'Unit unavailable'}</span>
+                                {view.displayAmount}{' '}
+                                <span>{rawStocked.unit_name ?? member.unit_name ?? 'Unit unavailable'}</span>
                               </p>
                             </div>
+                            {view.note && <p className="muted">{view.note}</p>}
+                            {view.isAggregated && (
+                              <p className="mono-meta own-batches-label">
+                                Own batches ({rawStocked.amount} {rawStocked.unit_name ?? 'units'})
+                              </p>
+                            )}
                             <ul className="stock-batches">
-                              {stocked.entries.map(entry => (
+                              {rawStocked.entries.map(entry => (
                                 <li key={entry.id}>
                                   <div className="batch-row-main">
                                     <strong>
-                                      {entry.amount} {stocked.unit_name}
+                                      {entry.amount} {rawStocked.unit_name}
                                     </strong>{' '}
                                     · {entry.location_name ?? 'Location unavailable'}
                                     {entry.opened ? ' · opened' : ''}
@@ -1059,57 +1125,57 @@ export default function Inventory({
                                 </li>
                               ))}
                             </ul>
-                            {stocked.manage_reason && <p className="muted manage-reason">{stocked.manage_reason}</p>}
+                            {rawStocked.manage_reason && <p className="muted manage-reason">{rawStocked.manage_reason}</p>}
                           </div>
                           <div className="canister-foot">
                             <button
                               type="button"
                               className="canister-buy"
-                              disabled={busy || productBusy || Boolean(stocked.manage_reason)}
+                              disabled={busy || productBusy || Boolean(rawStocked.manage_reason)}
                               onClick={() => {
-                                choose(stocked.name, {
-                                  id: stocked.id,
-                                  name: stocked.name,
-                                  unit_id: stocked.unit_id,
-                                  unit_name: stocked.unit_name,
+                                choose(rawStocked.name, {
+                                  id: rawStocked.id,
+                                  name: rawStocked.name,
+                                  unit_id: rawStocked.unit_id,
+                                  unit_name: rawStocked.unit_name,
                                 })
                                 setLocation('')
                                 open('add')
                               }}
-                              aria-label={`Bought more ${stocked.name}`}
+                              aria-label={`Bought more ${rawStocked.name}`}
                             >
                               + Bought more
                             </button>
                             <button
                               type="button"
-                              disabled={busy || productBusy || Boolean(stocked.manage_reason)}
+                              disabled={busy || productBusy || Boolean(rawStocked.manage_reason)}
                               onClick={() => {
-                                choose(stocked.name, {
-                                  id: stocked.id,
-                                  name: stocked.name,
-                                  unit_id: stocked.unit_id,
-                                  unit_name: stocked.unit_name,
+                                choose(rawStocked.name, {
+                                  id: rawStocked.id,
+                                  name: rawStocked.name,
+                                  unit_id: rawStocked.unit_id,
+                                  unit_name: rawStocked.unit_name,
                                 })
                                 open('consume')
                               }}
-                              aria-label={`Use some ${stocked.name}`}
+                              aria-label={`Use some ${rawStocked.name}`}
                             >
                               I used some
                             </button>
-                            {onShopFor && stocked.unit_id && !stocked.manage_reason && (
+                            {onShopFor && rawStocked.unit_id && !rawStocked.manage_reason && (
                               <button
                                 type="button"
                                 className="btn-sm"
                                 disabled={busy || productBusy}
                                 onClick={() =>
                                   onShopFor({
-                                    id: stocked.id,
-                                    name: stocked.name,
-                                    unit_id: stocked.unit_id,
-                                    unit_name: stocked.unit_name,
+                                    id: rawStocked.id,
+                                    name: rawStocked.name,
+                                    unit_id: rawStocked.unit_id,
+                                    unit_name: rawStocked.unit_name,
                                   })
                                 }
-                                aria-label={`Add ${stocked.name} to groceries`}
+                                aria-label={`Add ${rawStocked.name} to groceries`}
                               >
                                 Add to groceries
                               </button>
@@ -1119,14 +1185,19 @@ export default function Inventory({
                       )
                     }
 
-                    const label =
-                      member.name ??
-                      (member.status === 'missing'
-                        ? `Removed product (#${member.grocy_product_id})`
-                        : `Product #${member.grocy_product_id}`)
                     const place = member.location_name
                     const primaryCold = isColdLocation(place)
-                    const canBuy = member.status === 'active' && Boolean(member.name) && Boolean(member.unit_id)
+                    const statusStamp = stockStatusLabel(view.status, view.displayAmount !== null)
+                    const canBuy =
+                      member.status === 'active' &&
+                      Boolean(member.name) &&
+                      Boolean(member.unit_id) &&
+                      !view.isAggregated
+                    const canShop =
+                      Boolean(onShopFor) &&
+                      member.status === 'active' &&
+                      Boolean(member.name) &&
+                      Boolean(member.unit_id)
                     return (
                       <li className="canister" key={member.grocy_product_id}>
                         <div className={`canister-stripe${primaryCold ? '' : ' is-dry'}`} aria-hidden="true" />
@@ -1140,70 +1211,52 @@ export default function Inventory({
                                     {place}
                                   </span>
                                 )}
+                                {view.isAggregated && <span className="stamp">Linked stock</span>}
                                 <span
                                   className={`stamp${
-                                    isAttentionStatus(statusVal) || statusVal === 'missing' ? ' stamp-warn' : ''
+                                    isAttentionStatus(view.status) || view.status === 'missing' ? ' stamp-warn' : ''
                                   }`}
                                 >
-                                  {stockStatusLabel(statusVal)}
+                                  {statusStamp}
                                 </span>
                               </div>
                             </div>
                             <p className="stock-total">
-                              {statusVal === 'out_of_stock' ? (
+                              {view.displayAmount !== null ? (
                                 <>
-                                  0 <span>{member.unit_name ?? 'units'}</span>
-                                </>
-                              ) : statusVal === 'in_stock' || statusVal === 'running_low' ? (
-                                <>
-                                  {member.current_stock} <span>{member.unit_name ?? 'Unit unavailable'}</span>
+                                  {view.displayAmount}{' '}
+                                  <span>{member.unit_name ?? (view.status === 'out_of_stock' ? 'units' : 'Unit unavailable')}</span>
                                 </>
                               ) : (
-                                <span>{stockStatusLabel(statusVal)}</span>
+                                <span>{statusStamp}</span>
                               )}
                             </p>
                           </div>
-                          {statusVal === 'out_of_stock' && (
-                            <p className="muted">
-                              Currently out of stock.
-                              {member.min_stock_amount && member.min_stock_amount > 0
-                                ? ` Minimum: ${member.min_stock_amount} ${member.unit_name ?? ''}.`
-                                : ''}
-                            </p>
-                          )}
-                          {statusVal === 'unavailable' && (
-                            <p className="muted">Stock information is currently unavailable.</p>
-                          )}
-                          {statusVal === 'inactive' && (
-                            <p className="muted">This product is inactive in Grocy.</p>
-                          )}
-                          {statusVal === 'missing' && (
-                            <p className="muted">
-                              Confirmed missing from Grocy. Remove it from the saved list in Settings if no longer needed.
-                            </p>
-                          )}
+                          {view.note && <p className="muted">{view.note}</p>}
                         </div>
-                        {canBuy && member.name && (
+                        {(canBuy || canShop) && member.name && (
                           <div className="canister-foot">
-                            <button
-                              type="button"
-                              className="canister-buy"
-                              disabled={busy || productBusy}
-                              onClick={() => {
-                                choose(member.name!, {
-                                  id: member.grocy_product_id,
-                                  name: member.name!,
-                                  unit_id: member.unit_id,
-                                  unit_name: member.unit_name,
-                                })
-                                setLocation('')
-                                open('add')
-                              }}
-                              aria-label={`Bought more ${member.name}`}
-                            >
-                              + Bought more
-                            </button>
-                            {onShopFor && member.unit_id && (
+                            {canBuy && (
+                              <button
+                                type="button"
+                                className="canister-buy"
+                                disabled={busy || productBusy}
+                                onClick={() => {
+                                  choose(member.name!, {
+                                    id: member.grocy_product_id,
+                                    name: member.name!,
+                                    unit_id: member.unit_id,
+                                    unit_name: member.unit_name,
+                                  })
+                                  setLocation('')
+                                  open('add')
+                                }}
+                                aria-label={`Bought more ${member.name}`}
+                              >
+                                + Bought more
+                              </button>
+                            )}
+                            {canShop && onShopFor && member.unit_id && (
                               <button
                                 type="button"
                                 className="btn-sm"

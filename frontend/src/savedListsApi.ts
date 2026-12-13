@@ -27,6 +27,7 @@ export interface SavedListProduct {
   min_stock_amount?: number | null
   stock_status?: StockStatus | null
   needs_attention?: boolean | null
+  is_aggregated_stock?: boolean | null
 }
 
 export interface SavedListDetail extends SavedListSummary {
@@ -137,7 +138,10 @@ function isSavedListProduct(value: unknown): value is SavedListProduct {
       (typeof record.stock_status === 'string' && VALID_STOCK_STATUSES.includes(record.stock_status as StockStatus))) &&
     (record.needs_attention === undefined ||
       record.needs_attention === null ||
-      typeof record.needs_attention === 'boolean')
+      typeof record.needs_attention === 'boolean') &&
+    (record.is_aggregated_stock === undefined ||
+      record.is_aggregated_stock === null ||
+      typeof record.is_aggregated_stock === 'boolean')
   )
 }
 

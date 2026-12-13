@@ -49,3 +49,41 @@ Tests were not executed locally; GitHub Actions will perform validation.
 - Dynamic dashboard saved-list sections and per-device dashboard preferences are deferred to Phase 9F3.
 - JSON import/export of saved lists is deferred to Phase 9F4.
 - Live Grocy 4.5.0 behavior (`GET /api/stock` `amount_aggregated` and `objects/stock` consistency on real linked products) remains **UNVERIFIED**.
+
+---
+
+## Phase 9F2D stabilization
+
+Addresses stock reconciliation, minimum-stock handling, linked-product aggregation, attention-rule authority, and Inventory display consistency findings from the Phase 9F2C review.
+
+### Verified upstream Grocy v4.5.0 source semantics (vs. unverified live runtime)
+
+Inspected directly in `grocy/grocy@v4.5.0` (`migrations/0106.sql`, `migrations/0233.sql`, `services/StockService.php`, `controllers/StockApiController.php`):
+
+- `GET /api/stock` (`stock_current` view, `StockService::GetCurrentStock()`) returns at most one row per active product (`PDO::FETCH_GROUP`), omits zero-stock products (`HAVING SUM(s.amount) > 0`), reports strictly own stock in `amount`, and reports parent+child aggregated stock in `amount_aggregated` via `products_resolved` (single-level parent mapping, active products only). Grocy's SQL uses `IFNULL(qucr.factor, 1.0)` when a cross-unit conversion is missing.
+- `GET /api/objects/stock` returns individual own-stock batch rows (`product_id`, `amount`).
+- `GET /api/stock/volatile` (`StockService::GetMissingProducts()`) incorporates `treat_opened_as_out_of_stock` and `cumulate_min_stock_amount_of_sub_products`, which can conflict with Pantrybox's approved attention rule.
+- **Verification boundary:** Upstream source behavior is verified from Grocy v4.5.0 source files; **live Grocy runtime compatibility remains UNVERIFIED**.
+
+### Defects identified and resolved
+
+1. **Contradictory stock endpoint reconciliation (`backend/app/stock_status.py`):** Replaced first-wins stock selection with exact `Decimal` reconciliation between `GET stock` (`amount`) and summed `GET objects/stock` entries. Duplicate `GET stock` rows, malformed quantities, `no_own_stock = 1` with positive own stock, and own-stock disagreements are isolated to affected products (`unavailable`) without degrading unrelated products. Corrupt `objects/stock` rows invalidate snapshot completeness (`stock_available = false`). Zero is inferred only when both responses succeed cleanly and agree no own or linked stock exists.
+2. **Missing and malformed minimum stock (`backend/app/saved_lists.py`, `backend/app/stock_status.py`):** Stopped defaulting missing `min_stock_amount` to `0`. Missing or malformed minimums remain `None` (unknown). Verified `0` stock still resolves to `out_of_stock` (`needs_attention: true`) even with an unknown minimum; positive stock with an unknown minimum preserves `current_stock` while marking `stock_status: "unavailable"` and `needs_attention: null`.
+3. **Linked-product aggregation double-counting & hierarchy safeguards (`backend/app/stock_status.py`, `backend/app/saved_list_models.py`):** Removed intermediate-child `amount_aggregated` summation. `_collect_active_subtree()` visits each active descendant once and sums only reconciled **own** stock, never mixing subtree totals with descendant own stock. Enforces matching `qu_id_stock` across stocked descendants (refusing unverified cross-unit conversions, even if Grocy's `IFNULL(..., 1.0)` emits an `amount_aggregated`), detects self-parent/missing-parent/cyclic graphs and invalid child flags, reconciles with native `amount_aggregated` when provided, and exposes `is_aggregated_stock` on `SavedListProduct`.
+4. **Removed Grocy `missing_products` override (`backend/app/stock_status.py`, `backend/app/saved_lists.py`, `frontend/src/stockStatus.ts`):** Removed `running_low_hint` / `stock/volatile` from saved-list hydration and attention classification so the backend enforces the exact approved truth table (`0 / any -> out_of_stock (true)`, `positive < min -> running_low (true)`, `positive >= min -> in_stock (false)`, `positive / unknown min -> unavailable (null)`, `unknown stock / any -> unavailable (null)`).
+5. **Inventory display consistency (`frontend/src/stockStatus.ts`, `frontend/src/Inventory.tsx`, `frontend/src/Inventory.css`):** Added `reconcileInventoryMember()` to reconcile `GET /api/inventory` batches against `GET /api/saved-lists/{id}?include_stock=true`. Contradictory snapshots render `Stock unavailable` with a **Refresh inventory** action instead of conflicting quantities/badges; known stock with an unknown minimum displays the quantity alongside `Status unavailable`; truly unavailable stock never renders `0`; linked aggregate stock displays a `Linked stock` badge, keeps own batches labeled separately when present, and avoids direct single-batch consumption when no own batches exist.
+6. **Focused integration fixes (`Inventory.tsx`, `Products.tsx`, `ProductSavedLists.tsx`, `SavedListManager.tsx`):** Cleared stale filtered detail immediately on list switch, added a `Show all products` escape hatch on saved-list detail errors, guarded `Products` saved-list refreshes with a request sequence ref, avoided state-updater side effects on deleted lists, exposed **Refresh saved lists** in `ProductSavedLists` when storage is unavailable, and pruned `404`-deleted list IDs from `SavedListManager`'s sidebar immediately.
+
+### Remaining unsupported cases
+
+- Cross-unit parent/child stock aggregation without a verified conversion factor remains unsupported and intentionally degrades to `unavailable`.
+- Multi-level (`3+` level) hierarchies where Grocy's single-level `products_resolved` `amount_aggregated` disagrees with full-subtree own stock intentionally degrade to `unavailable` rather than guessing.
+- Live Grocy 4.5.0 runtime behavior remains **UNVERIFIED**.
+
+### Phase 9F2D tests created or updated (not executed)
+
+- **Backend (`backend/tests/test_saved_lists.py`):** Exact `Decimal` agreement vs. isolated per-product contradiction/duplicate/malformed handling, corrupt `objects/stock` snapshot rejection, missing/malformed `min_stock_amount` (`0 / unknown -> out_of_stock`, `positive / unknown -> preserved stock + unavailable`), 3-level linked aggregation double-count prevention, `no_own_stock` enforcement, cyclic/self-parent/cross-unit rejection, and conflicting `stock/volatile` `missing_products` non-override.
+- **Frontend unit (`frontend/tests/stock-status.test.mjs`, `frontend/tests/saved-lists-api.test.mjs`):** Final attention truth table, `Status unavailable` vs. `Stock unavailable` labels, `reconcileInventoryMember()` snapshot contradiction/unknown-minimum/linked-stock cases, and `is_aggregated_stock` response validation.
+- **Browser (`frontend/tests/browser/saved-lists-integration.spec.ts`):** Contradictory snapshot refresh prompt (no `Out of stock` + positive quantity), preserved known quantity with `Status unavailable` when minimum is unknown, `Linked stock` separation without direct batch consumption, preserved own-stock consumption workflow, and zero Grocy mutations.
+
+Automated tests were created or updated but were not executed; GitHub Actions will perform validation.
