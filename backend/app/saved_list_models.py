@@ -3,9 +3,11 @@ from typing import Annotated, Literal
 import unicodedata
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+MAX_SAFE_INT = 9_007_199_254_740_991  # JavaScript Number.MAX_SAFE_INTEGER (2**53 - 1), fits SQLite INTEGER.
+
 ListName = Annotated[str, Field(min_length=1, max_length=100)]
-ProductId = Annotated[int, Field(gt=0, strict=True)]
-Revision = Annotated[int, Field(gt=0, strict=True)]
+ProductId = Annotated[int, Field(gt=0, le=MAX_SAFE_INT, strict=True)]
+Revision = Annotated[int, Field(gt=0, le=MAX_SAFE_INT, strict=True)]
 ProductStatus = Literal["active", "inactive", "missing", "unavailable"]
 
 

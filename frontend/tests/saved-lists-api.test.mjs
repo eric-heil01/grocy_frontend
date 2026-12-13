@@ -1,0 +1,188 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  addSavedListProduct,
+  createSavedList,
+  deleteSavedList,
+  getSavedListDetail,
+  getSavedLists,
+  normalizeSavedListName,
+  removeSavedListProduct,
+  renameSavedList,
+  reorderSavedListProducts,
+  SavedListError,
+} from '../src/savedListsApi.ts'
+
+const LIST_ID = '11111111-2222-4333-8444-555555555555'
+
+const SUMMARY = {
+  id: LIST_ID,
+  name: 'Household essentials',
+  revision: 2,
+  product_ids: [10, 11],
+  item_count: 2,
+  created_at: '2026-12-12T00:00:00Z',
+  updated_at: '2026-12-12T00:01:00Z',
+}
+
+const DETAIL = {
+  ...SUMMARY,
+  grocy_available: true,
+  items: [
+    {
+      grocy_product_id: 10,
+      display_position: 0,
+      added_at: '2026-12-12T00:00:10Z',
+      status: 'active',
+      name: 'Milk',
+      unit_id: 5,
+      unit_name: 'bottle',
+      location_id: 1,
+      location_name: 'Fridge',
+      active: true,
+    },
+    {
+      grocy_product_id: 11,
+      display_position: 1,
+      added_at: '2026-12-12T00:00:20Z',
+      status: 'inactive',
+      name: 'Tea',
+      unit_id: 5,
+      unit_name: 'bottle',
+      location_id: 2,
+      location_name: 'Cupboard',
+      active: false,
+    },
+  ],
+}
+
+test('saved-list client exercises all 8 CRUD, membership, and reorder contracts accurately', async t => {
+  const calls = []
+  const queue = [
+    Response.json([SUMMARY]),
+    Response.json(SUMMARY, { status: 201 }),
+    Response.json(DETAIL),
+    Response.json({ ...SUMMARY, name: 'Daily staples', revision: 3 }),
+    Response.json({ ...SUMMARY, product_ids: [10, 11, 12], item_count: 3, revision: 4 }, { status: 201 }),
+    Response.json({ ...SUMMARY, product_ids: [10, 11], item_count: 2, revision: 5 }),
+    Response.json({ ...SUMMARY, product_ids: [11, 10], item_count: 2, revision: 6 }),
+    Response.json({ ok: true, id: LIST_ID }),
+  ]
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, options])
+    return queue.shift()
+  })
+
+  const controller = new AbortController()
+  assert.deepEqual(await getSavedLists(controller.signal), [SUMMARY])
+  assert.equal(calls[0][0], '/api/saved-lists')
+  assert.equal(calls[0][1].signal, controller.signal)
+
+  assert.deepEqual(await createSavedList('Household essentials'), SUMMARY)
+  assert.equal(calls[1][0], '/api/saved-lists')
+  assert.equal(calls[1][1].method, 'POST')
+  assert.deepEqual(JSON.parse(calls[1][1].body), { name: 'Household essentials' })
+
+  assert.deepEqual(await getSavedListDetail(LIST_ID, controller.signal), DETAIL)
+  assert.equal(calls[2][0], `/api/saved-lists/${LIST_ID}`)
+  assert.equal(calls[2][1].signal, controller.signal)
+
+  const renamed = await renameSavedList(LIST_ID, 'Daily staples', 2)
+  assert.equal(renamed.revision, 3)
+  assert.equal(calls[3][1].method, 'PATCH')
+  assert.deepEqual(JSON.parse(calls[3][1].body), { name: 'Daily staples', expected_revision: 2 })
+
+  const added = await addSavedListProduct(LIST_ID, 12)
+  assert.equal(added.item_count, 3)
+  assert.equal(calls[4][0], `/api/saved-lists/${LIST_ID}/products`)
+  assert.equal(calls[4][1].method, 'POST')
+  assert.deepEqual(JSON.parse(calls[4][1].body), { grocy_product_id: 12 })
+
+  const removed = await removeSavedListProduct(LIST_ID, 12)
+  assert.equal(removed.revision, 5)
+  assert.equal(calls[5][0], `/api/saved-lists/${LIST_ID}/products/12`)
+  assert.equal(calls[5][1].method, 'DELETE')
+
+  const reordered = await reorderSavedListProducts(LIST_ID, [11, 10], 5)
+  assert.deepEqual(reordered.product_ids, [11, 10])
+  assert.equal(calls[6][0], `/api/saved-lists/${LIST_ID}/order`)
+  assert.equal(calls[6][1].method, 'PUT')
+  assert.deepEqual(JSON.parse(calls[6][1].body), { product_ids: [11, 10], expected_revision: 5 })
+
+  const deleted = await deleteSavedList(LIST_ID, 6)
+  assert.deepEqual(deleted, { ok: true, id: LIST_ID })
+  assert.equal(calls[7][0], `/api/saved-lists/${LIST_ID}?expected_revision=6`)
+  assert.equal(calls[7][1].method, 'DELETE')
+})
+
+test('saved-list client validates responses and client parameters strictly', async t => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => Response.json([{ ...SUMMARY, item_count: 99 }]))
+  await assert.rejects(
+    getSavedLists(),
+    error => error instanceof SavedListError && error.code === 'uncertain' && !error.uncertain,
+  )
+
+  fetchMock.mock.mockImplementation(async () => Response.json({ ...DETAIL, items: [{ ...DETAIL.items[0], status: 'bogus' }] }))
+  await assert.rejects(
+    getSavedListDetail(LIST_ID),
+    error => error instanceof SavedListError && error.code === 'uncertain' && !error.uncertain,
+  )
+
+  const beforeCalls = fetchMock.mock.callCount()
+  await assert.rejects(
+    getSavedListDetail('not-a-uuid'),
+    error => error instanceof SavedListError && error.code === 'validation',
+  )
+  await assert.rejects(
+    reorderSavedListProducts(LIST_ID, [10, 10], 2),
+    error => error instanceof SavedListError && error.code === 'validation',
+  )
+  await assert.rejects(
+    addSavedListProduct(LIST_ID, Number.MAX_SAFE_INTEGER + 1),
+    error => error instanceof SavedListError && error.code === 'validation',
+  )
+  assert.equal(fetchMock.mock.callCount(), beforeCalls)
+})
+
+test('saved-list client distinguishes duplicate, stale, storage unavailable, and uncertain write errors without retrying', async t => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ detail: { code: 'duplicate', message: 'SECRET' } }, { status: 409 }),
+  )
+  await assert.rejects(
+    createSavedList('Baking'),
+    error => error instanceof SavedListError && error.code === 'duplicate' && !error.uncertain && !error.message.includes('SECRET'),
+  )
+
+  fetchMock.mock.mockImplementation(async () =>
+    Response.json({ detail: { code: 'stale', message: 'SECRET' } }, { status: 409 }),
+  )
+  await assert.rejects(
+    renameSavedList(LIST_ID, 'New', 1),
+    error => error instanceof SavedListError && error.code === 'stale' && !error.uncertain && !error.message.includes('SECRET'),
+  )
+
+  fetchMock.mock.mockImplementation(async () =>
+    Response.json({ detail: { code: 'storage_unavailable', message: '/data/secret.db' } }, { status: 503 }),
+  )
+  await assert.rejects(
+    getSavedLists(),
+    error =>
+      error instanceof SavedListError &&
+      error.code === 'storage_unavailable' &&
+      !error.uncertain &&
+      !error.message.includes('/data/secret.db'),
+  )
+
+  const beforeUncertain = fetchMock.mock.callCount()
+  fetchMock.mock.mockImplementation(async () => new Response('SECRET upstream 500', { status: 500 }))
+  await assert.rejects(
+    deleteSavedList(LIST_ID, 2),
+    error => error instanceof SavedListError && error.code === 'uncertain' && error.uncertain && !error.message.includes('SECRET'),
+  )
+  assert.equal(fetchMock.mock.callCount(), beforeUncertain + 1)
+})
+
+test('normalizeSavedListName normalizes NFKC, case, and whitespace', () => {
+  assert.equal(normalizeSavedListName('  Baking   SUPPLIES '), 'baking supplies')
+  assert.equal(normalizeSavedListName('ＢＡＫＩＮＧ supplies'), 'baking supplies')
+})

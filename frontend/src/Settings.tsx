@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import MeasurementManager from './MeasurementManager'
+import SavedListManager from './SavedListManager'
 import { THEMES } from './theme/themes'
 import type { AppearanceMode, DashboardSectionId, Density, LandingRoute, TextSize } from './theme/preferences'
 import { usePreferences } from './theme/usePreferences'
@@ -13,8 +14,15 @@ const SECTION_META: Record<DashboardSectionId, { title: string; description: str
   actions: { title: 'Quick actions', description: 'Direct shortcuts to add groceries, log stock, or customize' },
 }
 
-export default function Settings() {
+export default function Settings({
+  productRevision = 0,
+  onProductCreated,
+}: {
+  productRevision?: number
+  onProductCreated?: () => void
+}) {
   const [showMeasurements, setShowMeasurements] = useState(false)
+  const [showSavedLists, setShowSavedLists] = useState(false)
   const {
     preferences,
     effectiveAppearance,
@@ -53,7 +61,7 @@ export default function Settings() {
           <p className="mono-meta">LOCAL APPEARANCE &amp; HOUSEHOLD LAYOUT</p>
           <h1 tabIndex={-1}>Appearance &amp; Settings</h1>
           <p className="header-strip-sub">
-            Personalize this device or manage your household's measurements.
+            Personalize this device or manage shared household measurements and saved lists.
           </p>
         </div>
         <div className="header-strip-actions">
@@ -248,11 +256,40 @@ export default function Settings() {
           </div>
         </section>
         <section className="panel" aria-labelledby="settings-measurements-heading">
-          <div className="panel-bar"><span id="settings-measurements-heading">Household measurements</span></div>
+          <div className="panel-bar">
+            <span id="settings-measurements-heading">Household measurements</span>
+            <span>SHARED HOUSEHOLD</span>
+          </div>
           <div className="panel-body">
             <button type="button" className="btn-sm" aria-expanded={showMeasurements}
               onClick={() => setShowMeasurements(open => !open)}>Manage measurements</button>
             {showMeasurements && <MeasurementManager />}
+          </div>
+        </section>
+        <section className="panel" aria-labelledby="settings-saved-lists-heading">
+          <div className="panel-bar">
+            <span id="settings-saved-lists-heading">Household saved lists</span>
+            <span>SHARED HOUSEHOLD</span>
+          </div>
+          <div className="panel-body">
+            <p className="muted saved-lists-intro">
+              Saved lists are reusable product collections shared across your household. They are separate from grocery
+              lists and from this device&apos;s appearance and dashboard preferences.
+            </p>
+            <button
+              type="button"
+              className="btn-sm"
+              aria-expanded={showSavedLists}
+              onClick={() => setShowSavedLists(open => !open)}
+            >
+              Manage saved lists
+            </button>
+            {showSavedLists && (
+              <SavedListManager
+                productRevision={productRevision}
+                onProductCreated={onProductCreated}
+              />
+            )}
           </div>
         </section>
       </div>

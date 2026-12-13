@@ -1,5 +1,5 @@
 import asyncio
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from app.routes.recipe_edits import router as edit_router
 from app.routes.dashboard import router
 from app.routes.groceries import router as grocery_router
@@ -13,6 +13,13 @@ from app.routes.saved_lists import router as saved_list_router
 
 def create_app():
     application = FastAPI(title="Grocy Frontend API", version="0.3.0")
+
+    @application.middleware("http")
+    async def saved_lists_no_store(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/api/saved-lists" or request.url.path.startswith("/api/saved-lists/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     @application.get("/health")
     @application.get("/api/health")

@@ -9,7 +9,7 @@ import uuid
 from fastapi import HTTPException
 import httpx
 
-from app.dashboard import done_flag, optional_id, rows
+from app.dashboard import done_flag, rows
 from app.database import (
     DatabaseError,
     configured_db_path,
@@ -22,6 +22,7 @@ from app.database import (
 from app.dependencies import grocy_config
 from app.grocy_client import GrocyClient, GrocyUnavailable
 from app.saved_list_models import (
+    MAX_SAFE_INT,
     SavedListDeleteResult,
     SavedListDetail,
     SavedListProduct,
@@ -31,7 +32,38 @@ from app.saved_list_models import (
 
 
 def fail(code: str, message: str, status: int) -> NoReturn:
-    raise HTTPException(status, {"code": code, "message": message})
+    raise HTTPException(
+        status,
+        {"code": code, "message": message},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _safe_positive_id(value) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if 1 <= value <= MAX_SAFE_INT else None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isascii() and stripped.isdigit():
+            parsed = int(stripped)
+            return parsed if 1 <= parsed <= MAX_SAFE_INT else None
+    return None
+
+
+def _safe_named_map(raw) -> dict[int, str]:
+    try:
+        entries = rows(raw)
+    except ValueError:
+        return {}
+    result: dict[int, str] = {}
+    for item in entries:
+        item_id = _safe_positive_id(item.get("id"))
+        name = item.get("name")
+        if item_id is not None and isinstance(name, str) and name:
+            result[item_id] = name
+    return result
 
 
 def _validate_stored_list_row(row: sqlite3.Row) -> tuple[str, str, int, str, str]:
@@ -488,8 +520,7 @@ class SavedListService:
         if not isinstance(record, dict):
             fail("grocy_unavailable", "Grocy returned unsupported product data.", 502)
         try:
-            raw_id = record["id"]
-            if isinstance(raw_id, bool) or int(raw_id) != product_id:
+            if _safe_positive_id(record.get("id")) != product_id:
                 raise ValueError("Unexpected product identifier")
             active = done_flag(record.get("active", 1))
         except (KeyError, TypeError, ValueError):
@@ -518,21 +549,13 @@ class SavedListService:
                     client.get("objects/quantity_units"),
                     client.get("objects/locations"),
                 )
-            units = {
-                int(unit["id"]): unit["name"]
-                for unit in rows(raw_units)
-                if isinstance(unit.get("name"), str)
-            }
-            locations = {
-                int(loc["id"]): loc["name"]
-                for loc in rows(raw_locations)
-                if isinstance(loc.get("name"), str)
-            }
+            units = _safe_named_map(raw_units)
+            locations = _safe_named_map(raw_locations)
             products_by_id: dict[int, dict] = {}
             for product in rows(raw_products):
-                pid = int(product["id"])
-                if not isinstance(product.get("name"), str):
-                    raise ValueError("Invalid product name")
+                pid = _safe_positive_id(product.get("id"))
+                if pid is None or not isinstance(product.get("name"), str):
+                    raise ValueError("Invalid product record")
                 products_by_id[pid] = product
         except (HTTPException, GrocyUnavailable, ValueError, TypeError, KeyError):
             return SavedListDetail(
@@ -574,8 +597,8 @@ class SavedListService:
                     )
                 )
                 continue
-            unit_id = optional_id(product.get("qu_id_stock"))
-            location_id = optional_id(product.get("location_id"))
+            unit_id = _safe_positive_id(product.get("qu_id_stock"))
+            location_id = _safe_positive_id(product.get("location_id"))
             items.append(
                 SavedListProduct(
                     grocy_product_id=pid,
@@ -584,9 +607,9 @@ class SavedListService:
                     status="active" if active else "inactive",
                     name=product["name"],
                     unit_id=unit_id,
-                    unit_name=units.get(unit_id),
+                    unit_name=units.get(unit_id) if unit_id is not None else None,
                     location_id=location_id,
-                    location_name=locations.get(location_id),
+                    location_name=locations.get(location_id) if location_id is not None else None,
                     active=active,
                 )
             )

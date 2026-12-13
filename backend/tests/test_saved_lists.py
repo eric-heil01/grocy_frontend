@@ -392,3 +392,84 @@ class SavedListTests(unittest.TestCase):
 
         self.assertEqual(newer_db.read_bytes(), before_bytes)
         self.assert_no_grocy_writes()
+
+    def test_oversized_invalid_product_ids_and_error_cache_control_headers(self):
+        created = self.create_list("Safe range")
+        list_id = created["id"]
+        oversized = 9_007_199_254_740_992  # JS Number.MAX_SAFE_INTEGER + 1
+        huge = 2**64
+
+        for bad_id in (0, -1, True, oversized, huge):
+            res = self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": bad_id})
+            self.assertEqual(res.status_code, 422, bad_id)
+            self.assertEqual(res.headers.get("cache-control"), "no-store")
+
+            reorder = self.client.put(
+                f"/api/saved-lists/{list_id}/order",
+                json={"product_ids": [bad_id], "expected_revision": 1},
+            )
+            self.assertEqual(reorder.status_code, 422, bad_id)
+            self.assertEqual(reorder.headers.get("cache-control"), "no-store")
+
+        for path_bad in (0, oversized, huge):
+            rem = self.client.delete(f"/api/saved-lists/{list_id}/products/{path_bad}")
+            self.assertEqual(rem.status_code, 422, path_bad)
+            self.assertEqual(rem.headers.get("cache-control"), "no-store")
+
+        # Verify Cache-Control: no-store across 404, 409, 422, 502, and 503 error responses.
+        not_found = self.client.get(f"/api/saved-lists/{uuid.uuid4()}")
+        self.assertEqual(not_found.status_code, 404)
+        self.assertEqual(not_found.headers.get("cache-control"), "no-store")
+
+        invalid_uuid = self.client.get("/api/saved-lists/not-a-uuid")
+        self.assertEqual(invalid_uuid.status_code, 422)
+        self.assertEqual(invalid_uuid.headers.get("cache-control"), "no-store")
+
+        duplicate = self.client.post("/api/saved-lists", json={"name": "Safe range"})
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(duplicate.headers.get("cache-control"), "no-store")
+
+        stale = self.client.patch(f"/api/saved-lists/{list_id}", json={"name": "Other", "expected_revision": 99})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.headers.get("cache-control"), "no-store")
+
+        self.fixture.failure = "timeout"
+        grocy_err = self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 10})
+        self.assertEqual(grocy_err.status_code, 502)
+        self.assertEqual(grocy_err.headers.get("cache-control"), "no-store")
+        self.fixture.failure = None
+
+        with patch.dict(os.environ, {"PANTRYBOX_DB_PATH": self.tmpdir.name}):
+            storage_err = self.client.get("/api/saved-lists")
+            self.assertEqual(storage_err.status_code, 503)
+            self.assertEqual(storage_err.headers.get("cache-control"), "no-store")
+
+        self.assert_no_grocy_writes()
+
+    def test_malformed_grocy_unit_and_location_metadata_does_not_fail_hydration(self):
+        created = self.create_list("Hydration guard")
+        list_id = created["id"]
+        self.assertEqual(
+            self.client.post(f"/api/saved-lists/{list_id}/products", json={"grocy_product_id": 10}).status_code,
+            201,
+        )
+
+        # Inject malformed measurement/location identifiers into Grocy responses.
+        self.fixture.products[0]["qu_id_stock"] = "not-an-int"
+        self.fixture.products[0]["location_id"] = True
+        self.fixture.units.append({"id": "bad", "name": "broken-unit"})
+        self.fixture.locations.append({"id": None, "name": 123})
+
+        detail = self.client.get(f"/api/saved-lists/{list_id}")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        body = detail.json()
+        self.assertTrue(body["grocy_available"])
+        self.assertEqual(len(body["items"]), 1)
+        milk = body["items"][0]
+        self.assertEqual(milk["status"], "active")
+        self.assertEqual(milk["name"], "Milk")
+        self.assertIsNone(milk["unit_id"])
+        self.assertIsNone(milk["unit_name"])
+        self.assertIsNone(milk["location_id"])
+        self.assertIsNone(milk["location_name"])
+        self.assert_no_grocy_writes()

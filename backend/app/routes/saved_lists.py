@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 from app.saved_list_models import (
+    MAX_SAFE_INT,
     SavedListCreate,
     SavedListDeleteResult,
     SavedListDetail,
@@ -35,8 +36,8 @@ router = APIRouter(
 )
 Service = Annotated[SavedListService, Depends(get_service)]
 ListIdPath = Annotated[UUID, Path()]
-ProductIdPath = Annotated[int, Path(gt=0)]
-ExpectedRevisionQuery = Annotated[int, Query(gt=0)]
+ProductIdPath = Annotated[int, Path(gt=0, le=MAX_SAFE_INT)]
+ExpectedRevisionQuery = Annotated[int, Query(gt=0, le=MAX_SAFE_INT)]
 
 
 @router.get("", response_model=list[SavedListSummary])

@@ -674,7 +674,10 @@ function AppShell() {
       )}
       {visited.has('#settings') && (
         <div className="screen" hidden={page !== '#settings'}>
-          <Settings />
+          <Settings
+            productRevision={productRevision}
+            onProductCreated={() => setProductRevision(n => n + 1)}
+          />
         </div>
       )}
       {creating && (
