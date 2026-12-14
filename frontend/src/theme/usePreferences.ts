@@ -14,6 +14,7 @@ export interface PreferencesContextValue {
   sectionExpansion: Record<string, boolean>
   getSectionExpanded: (id: string, defaultExpanded: boolean) => boolean
   setSectionExpanded: (id: string, expanded: boolean) => void
+  migratePantryLocations: (locations: ReadonlyArray<{ id: number; name: string }>) => void
   resetSectionExpansion: () => void
   updatePreferences: (patch: Partial<UserPreferences>) => void
   moveDashboardSection: (id: DashboardSectionId, direction: -1 | 1) => void

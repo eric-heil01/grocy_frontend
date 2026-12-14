@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CollapsibleSection } from './components/ui'
+import LocationManager from './LocationManager'
 import MeasurementManager from './MeasurementManager'
 import SavedListManager from './SavedListManager'
 import { getSavedLists } from './savedListsApi'
@@ -34,14 +35,20 @@ const SECTION_META: Record<BuiltInDashboardSectionId, { title: string; descripti
 export default function Settings({
   productRevision = 0,
   savedListRevision = 0,
+  locationRevision = 0,
   onProductCreated,
   onSavedListsChanged,
+  onLocationsChanged,
 }: {
   productRevision?: number
   savedListRevision?: number
+  locationRevision?: number
   onProductCreated?: () => void
   onSavedListsChanged?: () => void
+  onLocationsChanged?: () => void
 }) {
+  const [showLocations, setShowLocations] = useState(false)
+  const [locationsAttention, setLocationsAttention] = useState(false)
   const [showMeasurements, setShowMeasurements] = useState(false)
   const [showSavedLists, setShowSavedLists] = useState(false)
   const [savedLists, setSavedLists] = useState<SavedListSummary[] | null>(null)
@@ -746,16 +753,22 @@ export default function Settings({
           title="Pantry preferences & measurements"
           icon="pantry"
           defaultExpanded={false}
-          collapsedSummary="Food catalog & shared measurement units"
+          forceExpanded={showLocations && locationsAttention}
+          collapsedSummary="Food catalog & shared measurement units · Storage locations"
           status="Shared household"
         >
           <p className="muted saved-lists-intro">
-            Manage your household food catalog and shared measurement units used across shopping, pantry, and recipes.
+            Manage your household storage locations, food catalog, and shared measurement units used across shopping, pantry, and recipes.
           </p>
           <div className="settings-inline-actions">
-            <a className="panel-cta" href="#products">
-              Open food catalog →
-            </a>
+            <button
+              type="button"
+              className="btn-sm primary"
+              aria-expanded={showLocations}
+              onClick={() => setShowLocations(open => !open)}
+            >
+              Manage storage locations
+            </button>
             <button
               type="button"
               className="btn-sm"
@@ -764,7 +777,17 @@ export default function Settings({
             >
               Manage measurements
             </button>
+            <a className="panel-cta" href="#products">
+              Open food catalog →
+            </a>
           </div>
+          {showLocations && (
+            <LocationManager
+              locationRevision={locationRevision}
+              onLocationsChanged={onLocationsChanged}
+              onAttentionChange={setLocationsAttention}
+            />
+          )}
           {showMeasurements && <MeasurementManager />}
         </CollapsibleSection>
 

@@ -620,6 +620,7 @@ function AppShell() {
   const [recipeRevision, setRecipeRevision] = useState(0)
   const [savedListRevision, setSavedListRevision] = useState(0)
   const [inventoryRevision, setInventoryRevision] = useState(0)
+  const [locationRevision, setLocationRevision] = useState(0)
   const [inventoryHandoff, setInventoryHandoff] = useState<InventoryHandoff | null>(null)
   // The cooking ingredient sent to Inventory regains focus when its session is reopened.
   const [cookingFocus, setCookingFocus] = useState<{ route: string; productId: number; returned: boolean } | null>(null)
@@ -818,8 +819,10 @@ function AppShell() {
           <Inventory
             productRevision={productRevision}
             savedListRevision={savedListRevision}
+            locationRevision={locationRevision}
             onProductCreated={() => setProductRevision(n => n + 1)}
             onInventoryChanged={() => setInventoryRevision(n => n + 1)}
+            onLocationsChanged={() => setLocationRevision(n => n + 1)}
             prefill={inventoryHandoff}
             onPrefillHandled={() => setInventoryHandoff(null)}
             onShopFor={product => handleGroceryAction(product, '#inventory')}
@@ -929,7 +932,9 @@ function AppShell() {
           <Products
             revision={productRevision}
             savedListRevision={savedListRevision}
+            locationRevision={locationRevision}
             onSavedListsChanged={() => setSavedListRevision(n => n + 1)}
+            onLocationsChanged={() => setLocationRevision(n => n + 1)}
             onSaved={() => setProductRevision(n => n + 1)}
             onInventoryAction={(product, action) => handleInventoryAction(product, action, '#products')}
             onAddProduct={() => {
@@ -944,14 +949,17 @@ function AppShell() {
           <Settings
             productRevision={productRevision}
             savedListRevision={savedListRevision}
+            locationRevision={locationRevision}
             onProductCreated={() => setProductRevision(n => n + 1)}
             onSavedListsChanged={() => setSavedListRevision(n => n + 1)}
+            onLocationsChanged={() => setLocationRevision(n => n + 1)}
           />
         </div>
       )}
       {creating && (
         <ProductCreationDialog
           onCancel={() => setCreating(false)}
+          onLocationsChanged={() => setLocationRevision(n => n + 1)}
           onChoose={(product, created) => {
             setProductRevision(n => n + 1)
             setCreating(false)

@@ -27,6 +27,8 @@ export type IconName =
   | 'list'
   | 'calendar'
   | 'arrow-left'
+  | 'map-pin'
+  | 'snowflake'
 
 const PATHS: Record<IconName, string> = {
   home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5Z',
@@ -58,6 +60,8 @@ const PATHS: Record<IconName, string> = {
   undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   palette: 'M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1-2-2 2 2 0 0 1 2-2h5a4 4 0 0 0 4-4 5 5 0 0 0-9-5ZM7.5 11.5h.01M9.5 7.5h.01M14.5 7.5h.01',
   list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  'map-pin': 'M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Zm-8 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+  snowflake: 'M12 2v20M2 12h20m-4.93-7.07L6.93 19.07m0-14.14 10.14 14.14M9 4l3 2 3-2M9 20l3-2 3 2M4 9l2 3-2 3m16-6-2 3 2 3',
 }
 
 export default function Icon({ name, className = '' }: { name: IconName; className?: string }) {

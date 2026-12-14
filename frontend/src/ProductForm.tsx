@@ -1,17 +1,21 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { NewProduct, ProductDetails, ProductFields, ProductSetup } from './api'
 import { key } from './productNames'
 import useUnsavedChanges from './useUnsavedChanges'
 import { asString, clearSessionDraft, useSessionDraft } from './sessionDraft'
+import LocationCreateForm from './LocationCreateForm'
+import type { LocationDetails } from './locationsApi'
 import MeasurementManager from './MeasurementManager'
 import type { MeasurementUnit } from './measurementCatalog'
 import { CollapsibleSection } from './components/ui'
+import './Locations.css'
 
 export default function ProductForm({
   product,
   initialName,
   setup,
+  locations,
   catalog,
   disabled,
   similarRequired,
@@ -20,11 +24,14 @@ export default function ProductForm({
   onChoose,
   draftKey,
   onMeasurement,
+  onLocation,
+  onLocationsRefreshed,
   onBusy,
 }: {
   product: ProductDetails | null
   initialName: string
   setup: ProductSetup
+  locations?: LocationDetails[]
   catalog: ProductDetails[]
   disabled: boolean
   similarRequired: boolean
@@ -33,9 +40,25 @@ export default function ProductForm({
   onChoose: (product: ProductDetails) => void
   draftKey: string
   onMeasurement: (unit: MeasurementUnit) => void
+  onLocation?: (location: LocationDetails, created: boolean) => void
+  onLocationsRefreshed?: (locations: LocationDetails[]) => void
   onBusy?: (busy: boolean) => void
 }) {
   const [addingUnit, setAddingUnit] = useState(false)
+  const [addingLocation, setAddingLocation] = useState(false)
+  const locationSelectRef = useRef<HTMLSelectElement>(null)
+  const addLocationButtonRef = useRef<HTMLButtonElement>(null)
+  const pendingFocusTarget = useRef<'select' | 'button' | null>(null)
+
+  useEffect(() => {
+    if (addingLocation || !pendingFocusTarget.current) return
+    const target = pendingFocusTarget.current
+    pendingFocusTarget.current = null
+    requestAnimationFrame(() => {
+      if (target === 'select') locationSelectRef.current?.focus()
+      else addLocationButtonRef.current?.focus()
+    })
+  }, [addingLocation])
   const initial = {
     name: product?.name ?? initialName, unit: '', location: String(product?.location_id ?? ''),
     minimum: String(product?.min_stock_amount ?? 0), days: String(product?.default_best_before_days ?? 0), allowSimilar: false,
@@ -69,7 +92,26 @@ export default function ProductForm({
       ? catalog.filter(p => p.id !== product?.id && (key(p.name).includes(key(name)) || key(name).includes(key(p.name))))
       : []
   const exact = matches.some(p => key(p.name) === key(name))
-  const missingSetup = !setup.units.length || !setup.locations.length
+  const locationMetaById = new Map((locations ?? []).map(item => [item.id, item]))
+  const selectableLocations = locations
+    ? locations.filter(item => item.active || String(item.id) === location || item.id === product?.location_id)
+    : setup.locations.map(item => ({
+        id: item.id,
+        name: item.name,
+        description: null,
+        is_freezer: false,
+        active: true,
+        version: '',
+      }))
+  const activeLocationCount = locations
+    ? locations.filter(item => item.active).length
+    : setup.locations.length
+  const selectedLocationMeta = location ? locationMetaById.get(Number(location)) ?? null : null
+  const hasMissingAssignedLocation = Boolean(
+    product?.location_id &&
+      !selectableLocations.some(item => item.id === product.location_id),
+  )
+  const missingSetup = !setup.units.length || activeLocationCount === 0
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -103,6 +145,30 @@ export default function ProductForm({
       setUnit(String(created.id))
       setAddingUnit(false)
     }} onCancel={() => setAddingUnit(false)} onBusy={onBusy} />
+  }
+
+  if (addingLocation) {
+    return (
+      <LocationCreateForm
+        recoveryScope={`product.${draftKey}`}
+        existingLocations={locations}
+        heading="Add a storage location"
+        cancelLabel="Return to product"
+        allowSelectExisting={true}
+        onBusy={onBusy}
+        onLocationsRefreshed={onLocationsRefreshed}
+        onChoose={(chosen, created) => {
+          onLocation?.(chosen, created)
+          setLocation(String(chosen.id))
+          pendingFocusTarget.current = 'select'
+          setAddingLocation(false)
+        }}
+        onCancel={() => {
+          pendingFocusTarget.current = 'button'
+          setAddingLocation(false)
+        }}
+      />
+    )
   }
 
   return (
@@ -188,27 +254,49 @@ export default function ProductForm({
         <label>
           <span className="mono-meta">Where do you normally keep it?</span>
           <select
+            ref={locationSelectRef}
             required
             value={location}
             onChange={e => setLocation(e.target.value)}
             aria-describedby={`${formId}-location-explanation`}
           >
             <option value="">Choose a place</option>
-            {setup.locations.map(l => (
-              <option key={l.id} value={l.id}>
+            {hasMissingAssignedLocation && product?.location_id && (
+              <option value={product.location_id}>
+                {product.location_name ?? 'Location unavailable'} (unavailable)
+              </option>
+            )}
+            {selectableLocations.map(l => (
+              <option
+                key={l.id}
+                value={l.id}
+                disabled={!l.active && String(l.id) !== location && l.id !== product?.location_id}
+              >
                 {l.name}
+                {!l.active ? ' (inactive)' : ''}
               </option>
             ))}
           </select>
         </label>
         <p id={`${formId}-location-explanation`} className="product-help">
           Its usual home. Existing stock stays where it is.
+          {selectedLocationMeta && !selectedLocationMeta.active
+            ? ' This location is currently inactive — it stays assigned unless you choose another active place.'
+            : ''}
         </p>
+        <button
+          ref={addLocationButtonRef}
+          type="button"
+          className="btn-sm contextual-location-trigger"
+          onClick={() => setAddingLocation(true)}
+        >
+          Add a storage location
+        </button>
 
         {!product && missingSetup && (
           <p role="alert" className="message error">
             {!setup.units.length && 'Add a measurement to use for inventory. '}
-            {!setup.locations.length && 'A household administrator needs to add a storage place in Grocy.'}
+            {activeLocationCount === 0 && 'Add a storage location above before saving this product.'}
           </p>
         )}
 

@@ -4,7 +4,18 @@ import { addStock, consumeStock, formatDay, getInventory, getStockDetails, Inven
 import type { InventoryOverview, ProductOption, StockAdd, StockConsume, StockDetails, StockEntry } from './api'
 import Icon from './Icon'
 import { Badge, CollapsibleSection, EmptyState, Fab, QuantityStepper, SearchField } from './components/ui'
+import LocationCreateForm from './LocationCreateForm'
+import { getLocations } from './locationsApi'
+import type { LocationDetails } from './locationsApi'
+import {
+  buildLocationFilters,
+  groupInventoryByLocation,
+  productLocationBadges,
+  productMatchesLocationFilter,
+} from './pantryLocations'
 import ProductPicker from './ProductPicker'
+import { usePreferences } from './theme/usePreferences'
+import './Locations.css'
 import { getSavedListDetail, getSavedLists, SavedListError } from './savedListsApi'
 import type { SavedListDetail, SavedListSummary } from './savedListsApi'
 import { isAttentionStatus, reconcileInventoryMember, stockStatusLabel } from './stockStatus'
@@ -53,15 +64,6 @@ function isColdLocation(name: string | null): boolean {
   return /\b(fridge|refrigerator|freezer|chiller|cold)\b/i.test(name)
 }
 
-function locationGroupSlug(label: string): string {
-  const slug = label
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  return slug || 'other'
-}
-
 function batchSummary(entries: StockEntry[], today: string, trackDates: boolean): string {
   const opened = entries.filter(entry => entry.opened).length
   const parts: string[] = []
@@ -83,8 +85,10 @@ function batchSummary(entries: StockEntry[], today: string, trackDates: boolean)
 export default function Inventory({
   productRevision,
   savedListRevision = 0,
+  locationRevision = 0,
   onProductCreated,
   onInventoryChanged,
+  onLocationsChanged,
   prefill,
   onPrefillHandled,
   onShopFor,
@@ -92,14 +96,19 @@ export default function Inventory({
 }: {
   productRevision: number
   savedListRevision?: number
+  locationRevision?: number
   onProductCreated: () => void
   onInventoryChanged?: () => void
+  onLocationsChanged?: () => void
   prefill?: InventoryHandoff | null
   onPrefillHandled?: () => void
   onShopFor?: (product: ProductOption) => void
   onReturn?: (origin: WorkflowOrigin) => void
 }) {
+  const { migratePantryLocations } = usePreferences()
   const [inventory, setInventory] = useState<InventoryOverview | null>(null)
+  const [knownLocations, setKnownLocations] = useState<LocationDetails[] | undefined>(undefined)
+  const [addingLocation, setAddingLocation] = useState(false)
   const [mode, setMode] = useSessionDraft<'browse' | 'add' | 'consume'>('inventory.mode', 'browse', value => value === 'add' || value === 'consume' ? value : 'browse')
   const [search, setSearch] = useState('')
   const [selectedLocation, setSelectedLocation] = useState('')
@@ -153,7 +162,20 @@ export default function Inventory({
   const reviewButton = useRef<HTMLButtonElement>(null)
   const formHeading = useRef<HTMLHeadingElement>(null)
   const amountInput = useRef<HTMLInputElement>(null)
+  const locationSelectRef = useRef<HTMLSelectElement>(null)
+  const addLocationButtonRef = useRef<HTMLButtonElement>(null)
+  const pendingLocationFocus = useRef<'select' | 'button' | null>(null)
   const lastPrefillId = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (addingLocation || !pendingLocationFocus.current) return
+    const target = pendingLocationFocus.current
+    pendingLocationFocus.current = null
+    requestAnimationFrame(() => {
+      if (target === 'select') locationSelectRef.current?.focus()
+      else addLocationButtonRef.current?.focus()
+    })
+  }, [addingLocation])
 
   const hasDraft = Boolean(product || query || amount !== '1' || due || never || note || measurementDraft)
   useUnsavedChanges(hasDraft)
@@ -176,8 +198,51 @@ export default function Inventory({
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false)
       })
+    getLocations(controller.signal)
+      .then(list => {
+        if (!controller.signal.aborted) setKnownLocations(list)
+      })
+      .catch(() => undefined)
     return () => controller.abort()
   }, [setLocked])
+
+  useEffect(() => {
+    if (!locationRevision) return
+    const controller = new AbortController()
+    getInventory(controller.signal)
+      .then(next => {
+        if (!controller.signal.aborted) setInventory(next)
+      })
+      .catch(() => undefined)
+    getLocations(controller.signal)
+      .then(list => {
+        if (!controller.signal.aborted) setKnownLocations(list)
+      })
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [locationRevision])
+
+  useEffect(() => {
+    const pairs: { id: number; name: string }[] = []
+    const seenIds = new Set<number>()
+    for (const loc of knownLocations ?? []) {
+      if (!seenIds.has(loc.id)) {
+        seenIds.add(loc.id)
+        pairs.push({ id: loc.id, name: loc.name })
+      }
+    }
+    for (const item of inventory?.products ?? []) {
+      for (const entry of item.entries) {
+        if (entry.location_id && entry.location_name && !seenIds.has(entry.location_id)) {
+          seenIds.add(entry.location_id)
+          pairs.push({ id: entry.location_id, name: entry.location_name })
+        }
+      }
+    }
+    if (pairs.length > 0 || (inventory !== null && inventory.products.length > 0)) {
+      migratePantryLocations(pairs)
+    }
+  }, [knownLocations, inventory, migratePantryLocations])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -260,7 +325,7 @@ export default function Inventory({
         }
       })
     return () => controller.abort()
-  }, [product, productRevision, setProduct, setLocation, setBatch, setLocked])
+  }, [product, productRevision, locationRevision, setProduct, setLocation, setBatch, setLocked])
 
   useEffect(() => {
     if (review) confirmButton.current?.focus()
@@ -318,6 +383,7 @@ export default function Inventory({
 
   function open(action: 'browse' | 'add' | 'consume') {
     if (pending.current || productBusy) return
+    setAddingLocation(false)
     setMode(action)
     setReview(null)
     if (action !== 'browse') requestAnimationFrame(() => formHeading.current?.focus())
@@ -330,10 +396,14 @@ export default function Inventory({
     setError('')
     setReview(null)
     try {
-      const next = await getInventory()
-      const current = product ? await getStockDetails(product.id) : null
+      const [next, current, freshLocations] = await Promise.all([
+        getInventory(),
+        product ? getStockDetails(product.id) : Promise.resolve(null),
+        getLocations().catch(() => undefined),
+      ])
       setInventory(next)
       setDetails(current)
+      if (freshLocations) setKnownLocations(freshLocations)
       setRefreshEpoch(n => n + 1)
       setLocked(false)
       if (current && !current.product.entries.some(entry => String(entry.id) === batch)) setBatch('')
@@ -479,6 +549,9 @@ export default function Inventory({
   }
 
   const disabled = busy || locked || productBusy
+  const locationMetaById = new Map((knownLocations ?? []).map(item => [item.id, item]))
+  const isColdPlace = (locationId: number | null, name: string | null) =>
+    (locationId !== null && Boolean(locationMetaById.get(locationId)?.is_freezer)) || isColdLocation(name)
   const selectedBatch = details?.product.entries.find(entry => String(entry.id) === batch)
   const activeSavedList = selectedListId ? savedLists?.find(list => list.id === selectedListId) ?? null : null
   const stockedById = new Map((inventory?.products ?? []).map(item => [item.id, item]))
@@ -487,10 +560,7 @@ export default function Inventory({
     inventory?.products.filter(item => {
       if (!item.name.toLocaleLowerCase().includes(searchLower)) return false
       if (lowOnly && !item.running_low) return false
-      if (selectedLocation) {
-        const places = item.entries.map(e => e.location_name ?? 'Location unavailable')
-        if (!places.includes(selectedLocation)) return false
-      }
+      if (selectedLocation && !productMatchesLocationFilter(item, selectedLocation)) return false
       return true
     }) ?? []
   const filteredSavedItems =
@@ -502,42 +572,30 @@ export default function Inventory({
         })
       : []
 
-  // Dynamic location counts from actual stocked entries
-  const locationCounts = new Map<string, number>()
-  let lowCount = 0
-  for (const item of inventory?.products ?? []) {
-    if (item.running_low) lowCount += 1
-    const seen = new Set<string>()
-    for (const entry of item.entries) {
-      const place = entry.location_name ?? 'Location unavailable'
-      if (!seen.has(place)) {
-        seen.add(place)
-        locationCounts.set(place, (locationCounts.get(place) ?? 0) + 1)
-      }
-    }
-  }
+  // Dynamic location counts keyed by stable Grocy location ID (and reserved synthetic keys).
+  const { filters: locationFilters, lowCount } = buildLocationFilters(inventory?.products ?? [])
 
-  // Group filtered products into mutually exclusive storage-location sections (zero duplicates).
-  const locationGroups: { key: string; label: string; items: typeof products }[] = []
-  const groupMap = new Map<string, { key: string; label: string; items: typeof products }>()
-  for (const item of products) {
-    const places = [...new Set(item.entries.map(e => e.location_name ?? 'Location unavailable'))]
-    const label =
-      places.length === 1
-        ? places[0]
-        : places.length > 1
-          ? 'Multiple locations'
-          : 'Location unavailable'
-    const key = locationGroupSlug(label)
-    const existing = groupMap.get(key)
-    if (existing) {
-      existing.items.push(item)
-    } else {
-      const group = { key, label, items: [item] }
-      groupMap.set(key, group)
-      locationGroups.push(group)
-    }
-  }
+  // Group filtered products into mutually exclusive storage-location sections keyed by stable IDs.
+  const locationGroups = groupInventoryByLocation(products)
+
+  const addSelectableLocations = details
+    ? knownLocations
+      ? knownLocations.filter(
+          item =>
+            item.active ||
+            String(item.id) === location ||
+            item.id === details.product.default_location_id,
+        )
+      : details.locations.map(item => ({
+          id: item.id,
+          name: item.name,
+          description: null,
+          is_freezer: false,
+          active: true,
+          version: '',
+        }))
+    : []
+  const selectedAddLocationMeta = location ? locationMetaById.get(Number(location)) ?? null : null
 
   return (
     <main className="inventory-page" tabIndex={-1}>
@@ -658,7 +716,56 @@ export default function Inventory({
             <span>{mode === 'add' ? 'Add to pantry' : 'Record use'}</span>
           </div>
           <div className="panel-body">
-            {!review ? (
+            {mode === 'add' && addingLocation && !review ? (
+              <LocationCreateForm
+                recoveryScope="inventory.add"
+                existingLocations={knownLocations}
+                heading="Add a storage location"
+                cancelLabel="Return to pantry"
+                allowSelectExisting={true}
+                onBusy={setProductBusy}
+                onLocationsRefreshed={refreshed => {
+                  setKnownLocations(refreshed)
+                  if (product) {
+                    void getStockDetails(product.id)
+                      .then(setDetails)
+                      .catch(() => undefined)
+                  }
+                }}
+                onChoose={(chosen, created) => {
+                  setLocation(String(chosen.id))
+                  setKnownLocations(previous =>
+                    [...(previous ?? []).filter(item => item.id !== chosen.id), chosen].sort(
+                      (a, b) => a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase()) || a.id - b.id,
+                    ),
+                  )
+                  setDetails(previous =>
+                    previous && {
+                      ...previous,
+                      locations: [
+                        ...previous.locations.filter(item => item.id !== chosen.id),
+                        { id: chosen.id, name: chosen.name },
+                      ],
+                    },
+                  )
+                  if (created) {
+                    setStatus(`Added storage location: ${chosen.name}.`)
+                    onLocationsChanged?.()
+                  }
+                  if (product) {
+                    void getStockDetails(product.id)
+                      .then(setDetails)
+                      .catch(() => undefined)
+                  }
+                  pendingLocationFocus.current = 'select'
+                  setAddingLocation(false)
+                }}
+                onCancel={() => {
+                  pendingLocationFocus.current = 'button'
+                  setAddingLocation(false)
+                }}
+              />
+            ) : !review ? (
               <form onSubmit={prepare}>
                 <fieldset disabled={disabled}>
                   <legend className="sr-only">{mode === 'add' ? 'New stock' : 'Used stock'}</legend>
@@ -671,6 +778,7 @@ export default function Inventory({
                       disabled={disabled}
                       revision={productRevision}
                       onCreated={onProductCreated}
+                      onLocationsChanged={onLocationsChanged}
                       onBusy={setProductBusy}
                       onAfterCreate={() => formHeading.current?.focus()}
                     />
@@ -802,21 +910,43 @@ export default function Inventory({
                           {mode === 'add' && (
                             <>
                               {details.track_locations ? (
-                                <label>
-                                  <span className="mono-meta">Where it&apos;s stored</span>
-                                  <select
-                                    value={location}
-                                    required
-                                    onChange={event => setLocation(event.target.value)}
+                                <>
+                                  <label>
+                                    <span className="mono-meta">Where it&apos;s stored</span>
+                                    <select
+                                      ref={locationSelectRef}
+                                      value={location}
+                                      required
+                                      onChange={event => setLocation(event.target.value)}
+                                    >
+                                      <option value="">Choose a place</option>
+                                      {addSelectableLocations.map(l => (
+                                        <option
+                                          key={l.id}
+                                          value={l.id}
+                                          disabled={!l.active && String(l.id) !== location && l.id !== details.product.default_location_id}
+                                        >
+                                          {l.name}
+                                          {!l.active ? ' (inactive)' : ''}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                  {selectedAddLocationMeta && !selectedAddLocationMeta.active && (
+                                    <small className="muted">
+                                      This default location is inactive — keep it or choose an active storage location.
+                                    </small>
+                                  )}
+                                  <button
+                                    ref={addLocationButtonRef}
+                                    type="button"
+                                    className="btn-sm contextual-location-trigger"
+                                    disabled={disabled}
+                                    onClick={() => setAddingLocation(true)}
                                   >
-                                    <option value="">Choose a place</option>
-                                    {details.locations.map(l => (
-                                      <option key={l.id} value={l.id}>
-                                        {l.name}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </label>
+                                    Add a storage location
+                                  </button>
+                                </>
                               ) : (
                                 <p className="muted">
                                   Where it&apos;s stored:{' '}
@@ -986,7 +1116,7 @@ export default function Inventory({
               </div>
             )}
           </div>
-          {!selectedListId && (locationCounts.size > 0 || lowCount > 0) && (
+          {!selectedListId && (locationFilters.length > 0 || lowCount > 0) && (
             <div className="ui-chips filter-legend" role="group" aria-label="Filter by storage place or status">
               <button
                 type="button"
@@ -999,15 +1129,16 @@ export default function Inventory({
               >
                 All ({inventory?.products.length ?? 0})
               </button>
-              {[...locationCounts.entries()].map(([place, count]) => (
+              {locationFilters.map(filter => (
                 <button
-                  key={place}
+                  key={filter.key}
                   type="button"
                   className="ui-chip"
-                  aria-pressed={selectedLocation === place}
-                  onClick={() => setSelectedLocation(current => (current === place ? '' : place))}
+                  data-location-filter-key={filter.key}
+                  aria-pressed={selectedLocation === filter.key}
+                  onClick={() => setSelectedLocation(current => (current === filter.key ? '' : filter.key))}
                 >
-                  {place} ({count})
+                  {filter.label} ({filter.count})
                 </button>
               ))}
               {lowCount > 0 && (
@@ -1177,8 +1308,8 @@ export default function Inventory({
                     }
 
                     if (view.showOwnBatches && rawStocked) {
-                      const places = [...new Set(rawStocked.entries.map(e => e.location_name ?? 'Location unavailable'))]
-                      const primaryCold = places.some(isColdLocation)
+                      const places = productLocationBadges(rawStocked.entries)
+                      const primaryCold = places.some(place => isColdPlace(place.locationId, place.label))
                       const statusStamp = stockStatusLabel(view.status, view.displayAmount !== null)
                       return (
                         <li className="canister" key={member.grocy_product_id}>
@@ -1190,10 +1321,10 @@ export default function Inventory({
                                 <div className="stock-stamps">
                                   {places.map(place => (
                                     <span
-                                      key={place}
-                                      className={`stamp ${isColdLocation(place) ? 'stamp-cold' : 'stamp-dry'}`}
+                                      key={place.key}
+                                      className={`stamp ${isColdPlace(place.locationId, place.label) ? 'stamp-cold' : 'stamp-dry'}`}
                                     >
-                                      {place}
+                                      {place.label}
                                     </span>
                                   ))}
                                   {view.isAggregated && <span className="stamp">Linked stock</span>}
@@ -1464,17 +1595,23 @@ export default function Inventory({
                 .join(', ')
               const summaryText =
                 group.items.length > 3 ? `${previewNames} +${group.items.length - 3} more` : previewNames
+              const groupIsFreezer =
+                group.locationId !== null && Boolean(locationMetaById.get(group.locationId)?.is_freezer)
               return (
                 <CollapsibleSection
                   key={group.key}
-                  id={`pantry.location.${group.key}`}
+                  id={group.sectionId}
                   title={group.label}
-                  icon="pantry"
+                  icon={groupIsFreezer ? 'snowflake' : 'pantry'}
                   count={group.items.length}
                   status={
                     lowInGroup > 0 ? (
                       <Badge tone="warn" icon="alert">
                         {lowInGroup} running low
+                      </Badge>
+                    ) : groupIsFreezer ? (
+                      <Badge tone="cold" icon="snowflake">
+                        Freezer
                       </Badge>
                     ) : undefined
                   }
@@ -1485,8 +1622,8 @@ export default function Inventory({
                 >
                   <ul className="inventory-cards">
                     {group.items.map(item => {
-                      const places = [...new Set(item.entries.map(e => e.location_name ?? 'Location unavailable'))]
-                      const primaryCold = places.some(isColdLocation)
+                      const places = productLocationBadges(item.entries)
+                      const primaryCold = places.some(place => isColdPlace(place.locationId, place.label))
                       return (
                         <li className="canister" key={item.id}>
                           <div className={`canister-stripe${primaryCold ? '' : ' is-dry'}`} aria-hidden="true" />
@@ -1497,10 +1634,10 @@ export default function Inventory({
                                 <div className="stock-stamps">
                                   {places.map(place => (
                                     <Badge
-                                      key={place}
-                                      tone={isColdLocation(place) ? 'cold' : 'dry'}
+                                      key={place.key}
+                                      tone={isColdPlace(place.locationId, place.label) ? 'cold' : 'dry'}
                                     >
-                                      {place}
+                                      {place.label}
                                     </Badge>
                                   ))}
                                   {item.running_low && (

@@ -5,6 +5,71 @@ const VALID_SECTION_ID_RE = /^[a-z0-9][a-z0-9:._-]{0,127}$/i
 const SAVED_LIST_SECTION_EXPANSION_RE =
   /^home\.saved-list:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const PANTRY_LOCATION_PREFIX = 'pantry.location.'
+
+export function legacyLocationGroupSlug(label: string): string {
+  const slug = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return slug || 'other'
+}
+
+/**
+ * Migrate unambiguous legacy slug-based Pantry location expansion preferences
+ * (`pantry.location.<slug>`) to stable ID-based keys (`pantry.location.id:<id>`
+ * and `pantry.location.special:*`). Ambiguous slugs (matching 0 or 2+ locations)
+ * are never guessed and leave those sections on their default expansion.
+ */
+export function migratePantryLocationExpansion(
+  state: SectionExpansionPrefs,
+  locations: ReadonlyArray<{ id: number; name: string }>,
+): SectionExpansionPrefs {
+  const slugToIds = new Map<string, number[]>()
+  for (const loc of locations) {
+    if (!Number.isSafeInteger(loc.id) || loc.id <= 0 || !loc.name.trim()) continue
+    const slug = legacyLocationGroupSlug(loc.name)
+    const list = slugToIds.get(slug)
+    if (list) {
+      if (!list.includes(loc.id)) list.push(loc.id)
+    } else {
+      slugToIds.set(slug, [loc.id])
+    }
+  }
+
+  let changed = false
+  const nextSections: Record<string, boolean> = { ...state.sections }
+
+  for (const [key, value] of Object.entries(state.sections)) {
+    if (!key.startsWith(PANTRY_LOCATION_PREFIX)) continue
+    const suffix = key.slice(PANTRY_LOCATION_PREFIX.length)
+    if (suffix.startsWith('id:') || suffix.startsWith('special:')) continue
+
+    let targetKey: string | null = null
+    if (suffix === 'multiple-locations') {
+      targetKey = `${PANTRY_LOCATION_PREFIX}special:multiple`
+    } else if (suffix === 'location-unavailable') {
+      targetKey = `${PANTRY_LOCATION_PREFIX}special:unavailable`
+    } else {
+      const ids = slugToIds.get(suffix)
+      if (ids && ids.length === 1) {
+        targetKey = `${PANTRY_LOCATION_PREFIX}id:${ids[0]}`
+      }
+    }
+
+    if (targetKey) {
+      if (!Object.hasOwn(nextSections, targetKey)) {
+        nextSections[targetKey] = value
+      }
+      delete nextSections[key]
+      changed = true
+    }
+  }
+
+  if (!changed) return state
+  return normalizeSectionExpansion({ version: 1, sections: nextSections })
+}
 
 export interface SectionExpansionPrefs {
   version: 1

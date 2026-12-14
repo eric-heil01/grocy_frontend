@@ -15,6 +15,7 @@ type Props = {
   disabled: boolean
   revision: number
   onCreated: () => void
+  onLocationsChanged?: () => void
   onBusy?: (busy: boolean) => void
   onAfterCreate?: () => void
   inputRef?: Ref<HTMLInputElement>
@@ -29,6 +30,7 @@ export default function ProductPicker({
   disabled,
   revision,
   onCreated,
+  onLocationsChanged,
   onBusy,
   onAfterCreate,
   inputRef,
@@ -159,6 +161,7 @@ export default function ProductPicker({
         <ProductCreationDialog
           initialName={query.trim()}
           contextKey={returnContext && `${returnContext.draftKey}.${returnContext.fieldKey}`}
+          onLocationsChanged={onLocationsChanged}
           onBusy={onBusy}
           onCancel={() => {
             setCreating(false)

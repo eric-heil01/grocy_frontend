@@ -22,6 +22,7 @@ import type {
 import {
   DEFAULT_SECTION_EXPANSION,
   loadSectionExpansion,
+  migratePantryLocationExpansion,
   resolveSectionExpanded,
   saveSectionExpansion,
   setSectionExpansionEntry,
@@ -71,6 +72,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
 
   const setSectionExpanded = useCallback((id: string, expanded: boolean) => {
     setSectionState(previous => setSectionExpansionEntry(previous, id, expanded))
+  }, [])
+
+  const migratePantryLocations = useCallback((locations: ReadonlyArray<{ id: number; name: string }>) => {
+    setSectionState(previous => migratePantryLocationExpansion(previous, locations))
   }, [])
 
   const resetSectionExpansion = useCallback(() => {
@@ -168,6 +173,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       sectionExpansion: sectionState.sections,
       getSectionExpanded,
       setSectionExpanded,
+      migratePantryLocations,
       resetSectionExpansion,
       updatePreferences,
       moveDashboardSection,
@@ -184,6 +190,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       sectionState.sections,
       getSectionExpanded,
       setSectionExpanded,
+      migratePantryLocations,
       resetSectionExpansion,
       updatePreferences,
       moveDashboardSection,

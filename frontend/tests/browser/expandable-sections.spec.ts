@@ -157,7 +157,7 @@ test('Pantry: groups products without duplicates, collapses batch details cleanl
 
   // Milk has batches in both Fridge and Cupboard -> grouped under "Multiple locations" with ZERO duplicates.
   await expect(page.locator('.canister')).toHaveCount(1)
-  const groupTrigger = page.locator('[data-section-id="pantry.location.multiple-locations"] > .ui-collapsible-heading > .ui-collapsible-trigger')
+  const groupTrigger = page.locator('[data-section-id="pantry.location.special:multiple"] > .ui-collapsible-heading > .ui-collapsible-trigger')
   await expect(groupTrigger).toHaveAttribute('aria-expanded', 'true')
 
   // Inline batch details disclosure collapses while keeping name, total, badges, and primary actions visible.

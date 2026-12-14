@@ -5,6 +5,8 @@ import PurchaseMeasurementSetup from './PurchaseMeasurementSetup'
 import { key } from './productNames'
 import { createProduct, editProduct, getProductCatalog, getProductDetails, getProductSetup, ProductRequestError } from './api'
 import type { NewProduct, ProductDetails, ProductFields, ProductSetup } from './api'
+import { getLocations } from './locationsApi'
+import type { LocationDetails } from './locationsApi'
 import { getProductMeasurements } from './measurementConversions'
 import type { MeasurementOption } from './measurementConversions'
 import { getSavedLists } from './savedListsApi'
@@ -28,7 +30,9 @@ export default function Products({
   onInventoryAction,
   revision = 0,
   savedListRevision = 0,
+  locationRevision = 0,
   onSavedListsChanged,
+  onLocationsChanged,
 }: {
   embedded?: boolean
   initialName?: string
@@ -41,10 +45,13 @@ export default function Products({
   onInventoryAction?: (product: ProductDetails, action: 'add' | 'consume') => void
   revision?: number
   savedListRevision?: number
+  locationRevision?: number
   onSavedListsChanged?: () => void
+  onLocationsChanged?: () => void
 }) {
   const [catalog, setCatalog] = useState<ProductDetails[]>([])
   const [setup, setSetup] = useState<ProductSetup | null>(null)
+  const [locations, setLocations] = useState<LocationDetails[] | undefined>(undefined)
   const [query, setQuery] = useState('')
   const [savedLists, setSavedLists] = useState<SavedListSummary[] | null>(null)
   const [savedListsUnavailable, setSavedListsUnavailable] = useState(false)
@@ -150,16 +157,42 @@ export default function Products({
     return () => controller.abort()
   }, [revision])
 
+  useEffect(() => {
+    if (!locationRevision) return
+    const controller = new AbortController()
+    Promise.all([
+      getProductSetup(controller.signal),
+      getProductCatalog(controller.signal),
+      getLocations(controller.signal).catch(() => undefined),
+    ])
+      .then(([nextSetup, nextCatalog, nextLocations]) => {
+        if (controller.signal.aborted || !active.current) return
+        setSetup(nextSetup)
+        setCatalog(nextCatalog)
+        if (nextLocations) setLocations(nextLocations)
+        setDetail(current => (current ? nextCatalog.find(item => item.id === current.id) ?? current : null))
+      })
+      .catch(() => {
+        // Keep current setup and drafts intact if background refresh fails.
+      })
+    return () => controller.abort()
+  }, [locationRevision])
+
   const load = useCallback(async (keepEditor = false, explicit = false) => {
     if (pending.current) return
     pending.current = true
     setBusy(true)
     setError('')
     try {
-      const [products, options] = await Promise.all([getProductCatalog(), getProductSetup()])
+      const [products, options, fullLocations] = await Promise.all([
+        getProductCatalog(),
+        getProductSetup(),
+        getLocations().catch(() => undefined),
+      ])
       if (active.current) {
         setCatalog(products)
         setSetup(options)
+        if (fullLocations) setLocations(fullLocations)
         if (explicit || !startupRecovery.current) setLocked(false)
         setConflict(null)
         setDetail(null)
@@ -336,9 +369,44 @@ export default function Products({
           product={editor === 'new' ? null : editor}
           initialName={initialName}
           setup={setup}
+          locations={locations}
           onMeasurement={unit => setSetup(previous => previous && ({
             ...previous, units: [...previous.units.filter(item => item.id !== unit.id), unit],
           }))}
+          onLocation={(chosen, created) => {
+            setSetup(previous => previous && ({
+              ...previous,
+              locations: [
+                ...previous.locations.filter(item => item.id !== chosen.id),
+                { id: chosen.id, name: chosen.name },
+              ].sort((a, b) => a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase()) || a.id - b.id),
+            }))
+            setLocations(previous =>
+              [...(previous ?? []).filter(item => item.id !== chosen.id), chosen].sort(
+                (a, b) => a.name.toLocaleLowerCase().localeCompare(b.name.toLocaleLowerCase()) || a.id - b.id,
+              ),
+            )
+            if (created) {
+              setStatus(`Added storage location: ${chosen.name}.`)
+              onLocationsChanged?.()
+              void Promise.all([getProductSetup(), getLocations()])
+                .then(([nextSetup, nextLocations]) => {
+                  if (!active.current) return
+                  setSetup(nextSetup)
+                  setLocations(nextLocations)
+                })
+                .catch(() => undefined)
+            }
+          }}
+          onLocationsRefreshed={refreshed => {
+            setLocations(refreshed)
+            setSetup(previous =>
+              previous && {
+                ...previous,
+                locations: refreshed.map(item => ({ id: item.id, name: item.name })),
+              },
+            )
+          }}
           onBusy={onBusy}
           catalog={catalog}
           disabled={disabled}

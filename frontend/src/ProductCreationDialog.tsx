@@ -10,12 +10,14 @@ export function ProductCreationDialog({
   onCancel,
   onChoose,
   onBusy,
+  onLocationsChanged,
 }: {
   initialName?: string
   contextKey?: string
   onCancel: () => void
   onChoose: (product: ProductDetails, created: boolean) => void
   onBusy?: (busy: boolean) => void
+  onLocationsChanged?: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const saving = useRef(false)
@@ -44,7 +46,7 @@ export function ProductCreationDialog({
       onKeyDown={event => {
         if (event.key !== 'Tab') return
         const controls = [
-          ...event.currentTarget.querySelectorAll<HTMLElement>('button, input, select, summary, [tabindex="0"]'),
+          ...event.currentTarget.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, [tabindex="0"]'),
         ].filter(element => !element.matches(':disabled') && element.getClientRects().length > 0)
         const first = controls[0]
         const last = controls.at(-1)
@@ -85,6 +87,7 @@ export function ProductCreationDialog({
           onCancel={onCancel}
           onChoose={product => onChoose(product, false)}
           onSaved={product => onChoose(product, true)}
+          onLocationsChanged={onLocationsChanged}
           onBusy={busy => {
             saving.current = busy
             onBusy?.(busy)
