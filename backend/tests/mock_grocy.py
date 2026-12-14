@@ -97,7 +97,31 @@ class MockGrocy:
         if path == 'user/settings':
             return httpx.Response(200, json=self.settings)
         if path == 'objects/locations':
-            return httpx.Response(200, json=self.locations)
+            if request.method == 'GET':
+                return httpx.Response(200, json=self.locations)
+            if request.method == 'POST':
+                if any(r['name'] == payload['name'] for r in self.locations):
+                    return httpx.Response(400, json={'error_message': 'UNIQUE constraint failed: locations.name'})
+                record = {
+                    'id': self.next_id,
+                    'name': payload['name'],
+                    'description': payload.get('description'),
+                    'is_freezer': payload.get('is_freezer', 0),
+                    'active': payload.get('active', 1),
+                }
+                self.next_id += 1
+                self.locations.append(record)
+                return httpx.Response(200, json={'created_object_id': record['id']})
+        if path.startswith('objects/locations/') and request.method in ('GET', 'PUT'):
+            location = next((l for l in self.locations if str(l['id']) == path.split('/')[-1]), None)
+            if request.method == 'GET':
+                return httpx.Response(200, json=location) if location else httpx.Response(404)
+            if not location:
+                return httpx.Response(400, json={'error_message': 'Object not found'})
+            if 'name' in payload and any(r is not location and r['name'] == payload['name'] for r in self.locations):
+                return httpx.Response(400, json={'error_message': 'UNIQUE constraint failed: locations.name'})
+            location.update(payload)
+            return httpx.Response(204)
         if path == 'objects/products':
             if request.method == 'GET':
                 records = self.products
