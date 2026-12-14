@@ -146,7 +146,8 @@
   min-width: 0;
 }
 
-.location-form label {
+.location-form label,
+.location-field {
   display: grid;
   gap: 5px;
   min-width: 0;

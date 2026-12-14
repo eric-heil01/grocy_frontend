@@ -309,8 +309,10 @@ export default function LocationCreateForm({
         <fieldset disabled={busy || locked}>
           <legend className="sr-only">{heading}</legend>
 
-          <label htmlFor={`${formId}-name`}>
-            <span className="mono-meta">Location name</span>
+          <div className="location-field">
+            <label htmlFor={`${formId}-name`} className="mono-meta">
+              Location name
+            </label>
             <input
               ref={nameInputRef}
               id={`${formId}-name`}
@@ -324,10 +326,12 @@ export default function LocationCreateForm({
                 setDuplicateMatch(null)
               }}
             />
-          </label>
+          </div>
 
-          <label htmlFor={`${formId}-description`}>
-            <span className="mono-meta">Description (optional)</span>
+          <div className="location-field">
+            <label htmlFor={`${formId}-description`} className="mono-meta">
+              Description (optional)
+            </label>
             <textarea
               ref={descriptionInputRef}
               id={`${formId}-description`}
@@ -337,7 +341,7 @@ export default function LocationCreateForm({
               placeholder="Optional notes, like top shelf or basement"
               onChange={event => setDescription(event.target.value)}
             />
-          </label>
+          </div>
 
           <label className="location-check" htmlFor={`${formId}-freezer`}>
             <input

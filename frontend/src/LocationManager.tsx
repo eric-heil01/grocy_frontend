@@ -548,8 +548,10 @@ export default function LocationManager({
                     <fieldset disabled={busy || editLocked}>
                       <legend className="sr-only">Edit {editing.name}</legend>
 
-                      <label htmlFor={`${editFormId}-name-${loc.id}`}>
-                        <span className="mono-meta">Location name</span>
+                      <div className="location-field">
+                        <label htmlFor={`${editFormId}-name-${loc.id}`} className="mono-meta">
+                          Location name
+                        </label>
                         <input
                           ref={editNameRef}
                           id={`${editFormId}-name-${loc.id}`}
@@ -559,10 +561,12 @@ export default function LocationManager({
                           value={editName}
                           onChange={event => setEditName(event.target.value)}
                         />
-                      </label>
+                      </div>
 
-                      <label htmlFor={`${editFormId}-desc-${loc.id}`}>
-                        <span className="mono-meta">Description (optional)</span>
+                      <div className="location-field">
+                        <label htmlFor={`${editFormId}-desc-${loc.id}`} className="mono-meta">
+                          Description (optional)
+                        </label>
                         <textarea
                           ref={editDescRef}
                           id={`${editFormId}-desc-${loc.id}`}
@@ -572,7 +576,7 @@ export default function LocationManager({
                           placeholder="Leave blank to clear description"
                           onChange={event => setEditDescription(event.target.value)}
                         />
-                      </label>
+                      </div>
 
                       <label className="location-check" htmlFor={`${editFormId}-freezer-${loc.id}`}>
                         <input
